@@ -305,7 +305,8 @@ namespace Ichor {
                     }
 
 #ifdef ICHOR_HAVE_STD_STACKTRACE
-                    if(v1::Detail::_captureCoroutineStackTraces) [[unlikely]] {
+                    // final_suspend (co_return) also ends up here, only co_yield is a place worth recording
+                    if(v1::Detail::_captureCoroutineStackTraces && !_promise.finished()) [[unlikely]] {
                         _promise.set_stacktrace(std::stacktrace::current());
                     }
 #endif
@@ -332,7 +333,8 @@ namespace Ichor {
                     INTERNAL_COROUTINE_DEBUG("AsyncGeneratorYieldOperation::await_suspend3");
 
 #ifdef ICHOR_HAVE_STD_STACKTRACE
-                    if(v1::Detail::_captureCoroutineStackTraces) [[unlikely]] {
+                    // final_suspend (co_return) also ends up here, only co_yield is a place worth recording
+                    if(v1::Detail::_captureCoroutineStackTraces && !_promise.finished()) [[unlikely]] {
                         _promise.set_stacktrace(std::stacktrace::current());
                     }
 #endif
