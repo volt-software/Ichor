@@ -108,7 +108,7 @@ TEST_CASE("DependencyManager: Get services functions") {
     auto queue = std::make_unique<PriorityQueue>();
     auto &dm = queue->getManager();
     ServiceIdType uselessSvcId{};
-    sole::uuid loggerUuid{};
+    Uuid loggerUuid{};
 
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;

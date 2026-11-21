@@ -652,7 +652,7 @@ namespace Ichor {
         /// Get IService by global ID, much slower than getting by local ID
         /// \param id service uuid
         /// \return optional
-        [[nodiscard]] tl::optional<v1::NeverNull<const IService*>> getIService(sole::uuid id) const noexcept;
+        [[nodiscard]] tl::optional<v1::NeverNull<const IService*>> getIService(Uuid id) const noexcept;
 
 
         template <typename Interface>

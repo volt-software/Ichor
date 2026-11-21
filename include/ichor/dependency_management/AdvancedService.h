@@ -35,12 +35,12 @@ namespace Ichor {
         friend T;
 
         template <typename U = T> requires (!RequestsProperties<U> && !RequestsDependencies<U>)
-        AdvancedService() noexcept : IService(), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _servicePriority(INTERNAL_EVENT_PRIORITY), _serviceGid(sole::uuid4()), _serviceState(ServiceState::INSTALLED) {
+        AdvancedService() noexcept : IService(), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _servicePriority(INTERNAL_EVENT_PRIORITY), _serviceGid(v1::Detail::generateRandomUuid()), _serviceState(ServiceState::INSTALLED) {
 
         }
 
         template <typename U = T> requires (RequestsProperties<U> || RequestsDependencies<U>)
-        explicit AdvancedService(Properties&& props) noexcept : IService(), _properties(std::move(props)), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _servicePriority(INTERNAL_EVENT_PRIORITY), _serviceGid(sole::uuid4()), _serviceState(ServiceState::INSTALLED) {
+        explicit AdvancedService(Properties&& props) noexcept : IService(), _properties(std::move(props)), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _servicePriority(INTERNAL_EVENT_PRIORITY), _serviceGid(v1::Detail::generateRandomUuid()), _serviceState(ServiceState::INSTALLED) {
 
         }
 
@@ -64,7 +64,7 @@ namespace Ichor {
 
         /// Global unique service id
         /// \return gid
-        [[nodiscard]] ICHOR_PURE_FUNC_ATTR sole::uuid getServiceGid() const noexcept final {
+        [[nodiscard]] ICHOR_PURE_FUNC_ATTR Uuid getServiceGid() const noexcept final {
             return _serviceGid;
         }
 
@@ -181,7 +181,7 @@ namespace Ichor {
 
         ServiceIdType const _serviceId;
         uint64_t _servicePriority;
-        sole::uuid const _serviceGid;
+        Uuid const _serviceGid;
         ServiceState _serviceState;
 
         template<class ServiceType, typename... IFaces>

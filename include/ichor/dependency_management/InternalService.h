@@ -12,7 +12,7 @@ namespace Ichor::v1::Detail {
     template <typename OriginalType>
     class InternalService : public IService {
     public:
-        InternalService() noexcept : IService(), _properties(), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _serviceGid(sole::uuid4()) {
+        InternalService() noexcept : IService(), _properties(), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _serviceGid(v1::Detail::generateRandomUuid()) {
         }
 
         ~InternalService() noexcept override {
@@ -32,7 +32,7 @@ namespace Ichor::v1::Detail {
 
         /// Global unique service id
         /// \return gid
-        [[nodiscard]] ICHOR_PURE_FUNC_ATTR sole::uuid getServiceGid() const noexcept final {
+        [[nodiscard]] ICHOR_PURE_FUNC_ATTR Uuid getServiceGid() const noexcept final {
             return _serviceGid;
         }
 
@@ -80,7 +80,7 @@ namespace Ichor::v1::Detail {
 
         ServiceIdType _serviceId;
         uint64_t _servicePriority{INTERNAL_EVENT_PRIORITY};
-        sole::uuid _serviceGid;
+        Uuid _serviceGid;
         ServiceState _serviceState{ServiceState::INSTALLED};
     };
 }

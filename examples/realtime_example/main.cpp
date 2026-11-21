@@ -16,6 +16,9 @@
 
 #include <chrono>
 #include <stdexcept>
+#if !(defined(WIN32) || defined(_WIN32) || defined(__WIN32) || defined(__APPLE__)) || defined(__CYGWIN__)
+#include <unistd.h>
+#endif
 
 using namespace std::string_literals;
 

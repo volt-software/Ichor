@@ -2,11 +2,11 @@
 
 #include <cstdint>
 #include <string_view>
-#include <sole/sole.h>
 #include <ichor/Common.h>
 #include <ichor/Enums.h>
 #include <ichor/stl/CompilerSpecific.h>
 #include <ichor/CoreTypes.h>
+#include <ichor/Uuid.h>
 
 namespace Ichor {
     class IService {
@@ -19,7 +19,7 @@ namespace Ichor {
 
         /// Global unique service id
         /// \return gid
-        [[nodiscard]] ICHOR_PURE_FUNC_ATTR virtual sole::uuid getServiceGid() const noexcept = 0;
+        [[nodiscard]] ICHOR_PURE_FUNC_ATTR virtual Uuid getServiceGid() const noexcept = 0;
 
         /// Name of the user-specified service (e.g. CoutFrameworkLogger)
         /// \return

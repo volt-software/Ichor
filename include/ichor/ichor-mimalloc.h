@@ -4,6 +4,11 @@
 #include <mimalloc-new-delete.h>
 
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+// mm_malloc.h (included by e.g. <random> through the x86 intrinsics headers) declares posix_memalign without glibc's throw(). Clang only
+// accepts that when the previous declaration is in a system header, so it has to be included before the definition below.
+#if __has_include(<mm_malloc.h>)
+#include <mm_malloc.h>
+#endif
 extern "C" {
     void *malloc(size_t size) {
         return mi_malloc(size);

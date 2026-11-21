@@ -3,6 +3,7 @@
 #include <ichor/services/logging/Logger.h>
 #include <ichor/services/timer/ITimerFactory.h>
 #include <ichor/event_queues/IEventQueue.h>
+#include <random>
 #include <thread>
 
 using namespace Ichor;

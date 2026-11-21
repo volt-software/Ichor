@@ -231,7 +231,7 @@ namespace Ichor {
     class ConstructorInjectionService<T> final : public IService {
     public:
         // NOLINTNEXTLINE(bugprone-exception-escape): only libstdc++'s mutex lock errors can escape, which terminate
-        ConstructorInjectionService(DependencyRegister &reg, Properties props) noexcept : IService(), _properties(std::move(props)), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _serviceGid(sole::uuid4()) {
+        ConstructorInjectionService(DependencyRegister &reg, Properties props) noexcept : IService(), _properties(std::move(props)), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _serviceGid(v1::Detail::generateRandomUuid()) {
             registerDependenciesSpecialSauce(reg, tl::optional<refl::as_variant<T>>());
         }
 
@@ -252,7 +252,7 @@ namespace Ichor {
 
         /// Global unique service id
         /// \return gid
-        [[nodiscard]] ICHOR_PURE_FUNC_ATTR sole::uuid getServiceGid() const noexcept final {
+        [[nodiscard]] ICHOR_PURE_FUNC_ATTR Uuid getServiceGid() const noexcept final {
             return _serviceGid;
         }
 
@@ -525,7 +525,7 @@ namespace Ichor {
 
         ServiceIdType const _serviceId;
         uint64_t _servicePriority{INTERNAL_EVENT_PRIORITY};
-        sole::uuid const _serviceGid;
+        Uuid const _serviceGid;
         ServiceState _serviceState{ServiceState::INSTALLED};
         unordered_map<uint64_t, refl::rewrap_dependencies_t<refl::as_variant<T>>> _deps{};
         alignas(T) std::array<std::byte, sizeof(T)> buf;
@@ -543,7 +543,7 @@ namespace Ichor {
     template <DoesNotHaveConstructorInjectionDependencies T>
     class ConstructorInjectionService<T> final : public IService {
     public:
-        explicit ConstructorInjectionService(Properties props) noexcept : IService(), _properties(std::move(props)), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _serviceGid(sole::uuid4()) {
+        explicit ConstructorInjectionService(Properties props) noexcept : IService(), _properties(std::move(props)), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _serviceGid(v1::Detail::generateRandomUuid()) {
         }
 
         ~ConstructorInjectionService() noexcept final {
@@ -563,7 +563,7 @@ namespace Ichor {
 
         /// Global unique service id
         /// \return gid
-        [[nodiscard]] ICHOR_PURE_FUNC_ATTR sole::uuid getServiceGid() const noexcept final {
+        [[nodiscard]] ICHOR_PURE_FUNC_ATTR Uuid getServiceGid() const noexcept final {
             return _serviceGid;
         }
 
@@ -670,7 +670,7 @@ namespace Ichor {
 
         ServiceIdType _serviceId;
         uint64_t _servicePriority{INTERNAL_EVENT_PRIORITY};
-        sole::uuid _serviceGid;
+        Uuid _serviceGid;
         ServiceState _serviceState{ServiceState::INSTALLED};
         alignas(T) std::array<std::byte, sizeof(T)> buf;
 
