@@ -46,6 +46,8 @@ run_benchmarks ()
   start_stop="$1"/ichor_start_stop_benchmark
   utils="$1"/ichor_utils_benchmark
   eval taskset -c 0-7 $coroutine || exit 1
+  eval taskset -c 0-7 $coroutine -g || exit 1
+  eval taskset -c 0-7 $coroutine -g -t || exit 1
   eval taskset -c 0-7 $event || exit 1
   echo -n "uring: "
   eval taskset -c 0-7 $event -u || exit 1

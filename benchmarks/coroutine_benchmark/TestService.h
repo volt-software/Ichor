@@ -45,6 +45,25 @@ public:
 
 private:
     Task<tl::expected<void, Ichor::StartError>> start() final {
+        auto const generatorProp = getProperties().find("AwaitGenerator");
+        if(generatorProp != getProperties().end() && Ichor::v1::any_cast<bool>(generatorProp->second)) {
+            // Every iteration co_awaits a generator that has to wait for _evt before it can co_yield. That's where a coroutine
+            // stack trace is recorded when DependencyManager::setCoroutineStackTracesEnabled(true) was called.
+            _q->pushEvent<RunFunctionEventAsync>(getServiceId(), [this]() -> AsyncGenerator<IchorBehaviour> {
+                for(uint32_t i = 0; i < EVENT_COUNT; i++) {
+                    auto gen = waitForEvent(i);
+                    GetThreadLocalEventQueue().pushEvent<RunFunctionEventAsync>(getServiceId(), [this]() -> AsyncGenerator<IchorBehaviour> {
+                        _evt.set();
+                        co_return {};
+                    });
+                    co_await gen.begin();
+                }
+                _q->pushEvent<QuitEvent>(getServiceId());
+                co_return {};
+            });
+            co_return {};
+        }
+
         _q->pushEvent<RunFunctionEventAsync>(getServiceId(), [this]() -> AsyncGenerator<IchorBehaviour> {
             for(uint32_t i = 0; i < EVENT_COUNT; i++) {
                 co_await _evt;
@@ -65,6 +84,12 @@ private:
 
     Task<void> stop() final {
         co_return;
+    }
+
+    AsyncGenerator<uint32_t> waitForEvent(uint32_t i) {
+        co_await _evt;
+        co_yield i;
+        co_return i;
     }
 
     void addDependencyInstance(Ichor::ScopedServiceProxy<ILogger*> logger, IService &) {
