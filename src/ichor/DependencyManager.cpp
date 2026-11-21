@@ -21,6 +21,7 @@ std::atomic<uint64_t> Ichor::v1::_rfpCounter = 0;
 thread_local Ichor::unordered_set<Ichor::ServiceIdType, Ichor::ServiceIdHash> Ichor::v1::Detail::emptyDependencies{}; // TODO modify ankerl's implementation to have enough constexpr functions to have this be constinit as well.
 
 constinit thread_local Ichor::DependencyManager *Ichor::v1::Detail::_local_dm = nullptr;
+constinit thread_local bool Ichor::v1::Detail::_captureCoroutineStackTraces = false;
 
 #ifdef ICHOR_USE_BACKWARD
 #include <backward/backward.h>
@@ -48,6 +49,8 @@ void Ichor::DependencyManager::start() {
     ICHOR_LOG_DEBUG(_logger, "starting dm {}", _id);
 
     _quitEventReceived = false;
+    // start() runs on the manager's thread, which may not be the thread setCoroutineStackTracesEnabled() was called on
+    Ichor::v1::Detail::_captureCoroutineStackTraces = _coroutineStackTracesEnabled;
     _started.store(true, std::memory_order_release);
 
     ICHOR_LOG_TRACE(_logger, "depman {} has {} events", _id, _eventQueue.size());
@@ -187,6 +190,16 @@ void Ichor::DependencyManager::stop() {
 
     _started.store(false, std::memory_order_release);
     Ichor::v1::Detail::_local_dm = nullptr;
+    Ichor::v1::Detail::_captureCoroutineStackTraces = false;
+}
+
+void Ichor::DependencyManager::setCoroutineStackTracesEnabled(bool enabled) noexcept {
+    ICHOR_ASSERT(!_started.load(std::memory_order_acquire) || this == Ichor::v1::Detail::_local_dm, "setCoroutineStackTracesEnabled() called on another thread than the one manager {} runs on", _id);
+
+    _coroutineStackTracesEnabled = enabled;
+    if(this == Ichor::v1::Detail::_local_dm) {
+        Ichor::v1::Detail::_captureCoroutineStackTraces = enabled;
+    }
 }
 
 void Ichor::DependencyManager::addInternalServiceManager(std::unique_ptr<ILifecycleManager> svc) {

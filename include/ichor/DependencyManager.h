@@ -742,8 +742,19 @@ namespace Ichor {
         [[nodiscard]] TrackersView getTrackersForService(ServiceIdType svcId) const noexcept;
 
 #ifdef ICHOR_HAVE_STD_STACKTRACE
+        /// The events and services of coroutines that haven't finished yet, with the stack trace of where each last suspended.
+        /// The stack traces are empty unless setCoroutineStackTracesEnabled(true) was called before the coroutine suspended.
         [[nodiscard]] std::vector<std::tuple<Ichor::Event const &, ServiceIdType, std::stacktrace const &>> getServiceIdsWhichHaveActiveCoroutines() const noexcept;
 #endif
+
+        /// Record a stack trace every time a coroutine of this manager suspends, see getServiceIdsWhichHaveActiveCoroutines().
+        /// Off by default, as capturing a stack trace on every suspension is expensive (in the order of a microsecond).
+        /// Only has an effect when Ichor was compiled with std::stacktrace support (ICHOR_HAVE_STD_STACKTRACE).
+        /// Call before starting the manager's queue, or from the manager's thread.
+        void setCoroutineStackTracesEnabled(bool enabled) noexcept;
+        [[nodiscard]] bool coroutineStackTracesEnabled() const noexcept {
+            return _coroutineStackTracesEnabled;
+        }
 
         /// Returns a non-allocating view of currently known services and their status.
         /// Do not use in coroutines or other threads. Not thread-safe.
@@ -1002,6 +1013,7 @@ namespace Ichor {
         uint64_t _intercepterIdCounter{1};
         bool _quitEventReceived{};
         bool _quitDone{};
+        bool _coroutineStackTracesEnabled{};
         constinit static std::atomic<uint64_t> _managerIdCounter;
 
         friend class IEventQueue;

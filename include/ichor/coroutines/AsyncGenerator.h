@@ -81,7 +81,9 @@ namespace Ichor {
                         INTERNAL_COROUTINE_DEBUG("AsyncGeneratorAdvanceOperation::await_suspend1");
 
 #ifdef ICHOR_HAVE_STD_STACKTRACE
-                        _promise->set_stacktrace(std::stacktrace::current());
+                        if(v1::Detail::_captureCoroutineStackTraces) [[unlikely]] {
+                            _promise->set_stacktrace(std::stacktrace::current());
+                        }
 #endif
 
                         return true;
@@ -110,7 +112,9 @@ namespace Ichor {
                     INTERNAL_COROUTINE_DEBUG("AsyncGeneratorAdvanceOperation::await_suspend3");
 
 #ifdef ICHOR_HAVE_STD_STACKTRACE
-                    _promise->set_stacktrace(std::stacktrace::current());
+                    if(v1::Detail::_captureCoroutineStackTraces) [[unlikely]] {
+                        _promise->set_stacktrace(std::stacktrace::current());
+                    }
 #endif
                     return true;
                 }
@@ -301,7 +305,9 @@ namespace Ichor {
                     }
 
 #ifdef ICHOR_HAVE_STD_STACKTRACE
-                    _promise.set_stacktrace(std::stacktrace::current());
+                    if(v1::Detail::_captureCoroutineStackTraces) [[unlikely]] {
+                        _promise.set_stacktrace(std::stacktrace::current());
+                    }
 #endif
 
                     return true;
@@ -326,7 +332,9 @@ namespace Ichor {
                     INTERNAL_COROUTINE_DEBUG("AsyncGeneratorYieldOperation::await_suspend3");
 
 #ifdef ICHOR_HAVE_STD_STACKTRACE
-                    _promise.set_stacktrace(std::stacktrace::current());
+                    if(v1::Detail::_captureCoroutineStackTraces) [[unlikely]] {
+                        _promise.set_stacktrace(std::stacktrace::current());
+                    }
 #endif
                     return true;
                 }

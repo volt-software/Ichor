@@ -26,6 +26,8 @@ public:
     ~DebugService() final = default;
 private:
     Task<tl::expected<void, Ichor::StartError>> start() final {
+        // printServices() shows where coroutines that haven't finished last suspended
+        GetThreadLocalManager().setCoroutineStackTracesEnabled(true);
         _timer = _timerFactory->createTimer();
         _timer->setCallback([this]() {
             printServices();

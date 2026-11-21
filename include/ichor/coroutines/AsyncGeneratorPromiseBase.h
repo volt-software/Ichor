@@ -35,6 +35,8 @@ namespace Ichor {
 
 namespace Ichor::v1::Detail {
     constinit thread_local extern DependencyManager *_local_dm;
+    /// Whether coroutines on this thread record where they suspend, set by the thread's DependencyManager, see DependencyManager::setCoroutineStackTracesEnabled()
+    constinit thread_local extern bool _captureCoroutineStackTraces;
 
     template<typename T>
     class AsyncGeneratorIterator;
