@@ -34,7 +34,7 @@ LD_PATH=
 FORCE_32=0
 FORCE_32_TOOLCHAIN=
 NO_BUILD=0
-CXX_STANDARD=20
+CXX_STANDARD=23
 C_STANDARD=17
 OPTIMIZE_FMT_FOR_SIZE=0
 MIMALLOC=1
@@ -141,6 +141,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --no-build)
       NO_BUILD=1
+      shift # past value
+      ;;
+    --cpp20)
+      CXX_STANDARD=20
       shift # past value
       ;;
     --cpp23)
