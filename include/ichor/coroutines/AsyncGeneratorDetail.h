@@ -12,8 +12,11 @@
 
 namespace Ichor::v1::Detail {
     inline void AsyncGeneratorPromiseBase::terminate_if_on_wrong_thread() const noexcept {
+        // _dmAtTimeOfCreation only exists with hardening. ICHOR_ASSERT discards its check with if constexpr, which still needs the names in it to exist here.
+#ifdef ICHOR_USE_HARDENING
         // check if currently on a different thread than creation time (which would be undefined behaviour)
         ICHOR_ASSERT(_dmAtTimeOfCreation == _local_dm, "generator {} used on another thread than the one it was created on", get_id());
+#endif
     }
 
     template <typename T>
