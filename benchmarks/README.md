@@ -6,10 +6,21 @@ Listed numbers are for the multi-threaded runs where contention is likely.
 
 | Compile Options        |     coroutines      |                 events |                  start |          start & stop |
 |------------------------|:-------------------:|-----------------------:|-----------------------:|----------------------:|
-| std alloc              | 311,771 µs<br/>5MB  | 542,549 µs<br/>2485MB |   920,534 µs<br/>268MB | 1,161,734 µs<br/> 5MB |
-| mimalloc               | 403,659 µs<br/>8MB  | 389,795 µs<br/>2557MB | 1,241,226 µs<br/>290MB | 1,335,953 µs<br/>10MB |
-| mimalloc, no hardening | 312,972 µs<br/>5MB  | 204,483 µs<br/>1908MB | 1,053,080 µs<br/>263MB |   992,525 µs<br/> 5MB |
-| libcpp mimalloc        | 318,979 µs<br/>7MB  | 385,985 µs<br/>2536MB | 1,223,402 µs<br/>282MB | 1,131,304 µs<br/>11MB |
+| std alloc              | 348,087 µs<br/>5MB  | 621,682 µs<br/>2474MB |   927,359 µs<br/>268MB | 1,147,240 µs<br/> 5MB |
+| mimalloc               | 411,083 µs<br/>8MB  | 394,442 µs<br/>2557MB | 1,226,529 µs<br/>290MB | 1,367,045 µs<br/>10MB |
+| mimalloc, no hardening | 294,862 µs<br/>6MB  | 216,452 µs<br/>1886MB | 1,070,673 µs<br/>264MB | 1,019,091 µs<br/> 6MB |
+| libcpp mimalloc        | 325,125 µs<br/>6MB  | 388,141 µs<br/>2537MB | 1,290,922 µs<br/>282MB | 1,195,929 µs<br/>10MB |
+
+The cost of recording where coroutines suspend (`DependencyManager::setCoroutineStackTracesEnabled(true)`, off by default), multi-threaded.
+`generator await` co_awaits a generator that has to wait in every iteration (`ichor_coroutine_benchmark -g`), which records a stack trace when enabled (`-t`).
+libc++ has no `std::stacktrace`, so nothing is recorded there.
+
+| Compile Options        | coroutines | generator await | generator await<br/>with stack traces |
+|------------------------|-----------:|----------------:|--------------------------------------:|
+| std alloc              | 348,087 µs |      685,515 µs |                          7,047,315 µs |
+| mimalloc               | 411,083 µs |      771,700 µs |                          7,171,168 µs |
+| mimalloc, no hardening | 294,862 µs |      562,658 µs |                          6,314,575 µs |
+| libcpp mimalloc        | 325,125 µs |      633,975 µs |                       (643,594 µs) |
 
 Raspberry Pi Model 4B, Debian 12 Bookworm, gcc 12.2. (very old results, not trustworthy anymore)
 Listed numbers are for the multi-threaded runs where contention is likely. Note that the benchmarks use 8 threads and the Pi Model 4B only has 4 cores.
@@ -23,54 +34,70 @@ It used to be that disabling hardening would not bring any performance gains lar
 
 Detailed data 7950X:
 ```text
-../std_std/ichor_coroutine_benchmark single threaded ran for 297,554 µs with 4,841,472 peak memory usage 16,803,672 coroutines/s
-../std_std/ichor_coroutine_benchmark multi threaded ran for 311,771 µs with 5,382,144 peak memory usage 128,299,296 coroutines/s
-../std_std/ichor_event_benchmark single threaded ran for 212,743 µs with 285,126,656 peak memory usage 23,502,535 events/s
-../std_std/ichor_event_benchmark multi threaded ran for 542,549 µs with 2,484,740,096 peak memory usage 73,726,059 events/s
-../std_std/ichor_serializer_benchmark single threaded glaze ran for 185,084 µs with 4,841,472 peak memory usage 837 MB/s
-../std_std/ichor_serializer_benchmark multi threaded glaze ran for 192,723 µs (median thread, fastest 187,514 µs, slowest 197,958 µs) with 5,103,616 peak memory usage 6,434 MB/s
-../std_std/ichor_start_benchmark single threaded advanced injection ran for 595,603 µs with 26,394,624 peak memory usage
-../std_std/ichor_start_benchmark multi threaded advanced injection ran for 924,628 µs with 197,128,192 peak memory usage
-../std_std/ichor_start_benchmark single threaded constructor injection ran for 634,004 µs with 34,275,328 peak memory usage
-../std_std/ichor_start_benchmark multi threaded constructor injection ran for 920,534 µs with 267,804,672 peak memory usage
-../std_std/ichor_start_stop_benchmark single threaded ran for 1,113,690 µs with 5,005,312 peak memory usage 897,915 start & stop /s
-../std_std/ichor_start_stop_benchmark multi threaded ran for 1,161,734 µs with 5,267,456 peak memory usage 6,886,257 start & stop /s
-../std_mimalloc/ichor_coroutine_benchmark single threaded ran for 374,963 µs with 5,419,008 peak memory usage 13,334,649 coroutines/s
-../std_mimalloc/ichor_coroutine_benchmark multi threaded ran for 403,659 µs with 8,040,448 peak memory usage 99,093,541 coroutines/s
-../std_mimalloc/ichor_event_benchmark single threaded ran for 289,824 µs with 286,343,168 peak memory usage 17,251,849 events/s
-../std_mimalloc/ichor_event_benchmark multi threaded ran for 389,795 µs with 2,556,895,232 peak memory usage 102,618,042 events/s
-../std_mimalloc/ichor_serializer_benchmark single threaded glaze ran for 257,636 µs with 5,455,872 peak memory usage 601 MB/s
-../std_mimalloc/ichor_serializer_benchmark multi threaded glaze ran for 265,259 µs (median thread, fastest 260,799 µs, slowest 274,861 µs) with 5,980,160 peak memory usage 4,674 MB/s
-../std_mimalloc/ichor_start_benchmark single threaded advanced injection ran for 554,033 µs with 29,319,168 peak memory usage
-../std_mimalloc/ichor_start_benchmark multi threaded advanced injection ran for 1,556,459 µs with 212,033,536 peak memory usage
-../std_mimalloc/ichor_start_benchmark single threaded constructor injection ran for 625,787 µs with 36,814,848 peak memory usage
-../std_mimalloc/ichor_start_benchmark multi threaded constructor injection ran for 1,241,226 µs with 289,677,312 peak memory usage
-../std_mimalloc/ichor_start_stop_benchmark single threaded ran for 1,267,701 µs with 5,935,104 peak memory usage 788,829 start & stop /s
-../std_mimalloc/ichor_start_stop_benchmark multi threaded ran for 1,335,953 µs with 10,391,552 peak memory usage 5,988,234 start & stop /s
-../std_no_hardening/ichor_coroutine_benchmark single threaded ran for 272,311 µs with 4,890,624 peak memory usage 18,361,358 coroutines/s
-../std_no_hardening/ichor_coroutine_benchmark multi threaded ran for 312,972 µs with 5,414,912 peak memory usage 127,806,960 coroutines/s
-../std_no_hardening/ichor_event_benchmark single threaded ran for 146,382 µs with 238,669,824 peak memory usage 34,157,205 events/s
-../std_no_hardening/ichor_event_benchmark multi threaded ran for 204,483 µs with 1,907,613,696 peak memory usage 195,615,283 events/s
-../std_no_hardening/ichor_serializer_benchmark single threaded glaze ran for 165,767 µs with 5,197,824 peak memory usage 935 MB/s
-../std_no_hardening/ichor_serializer_benchmark multi threaded glaze ran for 170,946 µs (median thread, fastest 169,385 µs, slowest 173,407 µs) with 5,459,968 peak memory usage 7,253 MB/s
-../std_no_hardening/ichor_start_benchmark single threaded advanced injection ran for 502,814 µs with 25,354,240 peak memory usage
-../std_no_hardening/ichor_start_benchmark multi threaded advanced injection ran for 1,631,846 µs with 188,547,072 peak memory usage
-../std_no_hardening/ichor_start_benchmark single threaded constructor injection ran for 568,191 µs with 34,025,472 peak memory usage
-../std_no_hardening/ichor_start_benchmark multi threaded constructor injection ran for 1,053,080 µs with 263,499,776 peak memory usage
-../std_no_hardening/ichor_start_stop_benchmark single threaded ran for 923,434 µs with 4,882,432 peak memory usage 1,082,914 start & stop /s
-../std_no_hardening/ichor_start_stop_benchmark multi threaded ran for 992,525 µs with 5,406,720 peak memory usage 8,060,250 start & stop /s
-../clang_libcpp_mimalloc/ichor_coroutine_benchmark single threaded ran for 306,032 µs with 4,329,472 peak memory usage 16,338,160 coroutines/s
-../clang_libcpp_mimalloc/ichor_coroutine_benchmark multi threaded ran for 318,979 µs with 6,701,056 peak memory usage 125,400,104 coroutines/s
-../clang_libcpp_mimalloc/ichor_event_benchmark single threaded ran for 271,684 µs with 285,200,384 peak memory usage 18,403,733 events/s
-../clang_libcpp_mimalloc/ichor_event_benchmark multi threaded ran for 385,985 µs with 2,536,431,616 peak memory usage 103,630,970 events/s
-../clang_libcpp_mimalloc/ichor_serializer_benchmark single threaded glaze ran for 294,372 µs with 4,378,624 peak memory usage 526 MB/s
-../clang_libcpp_mimalloc/ichor_serializer_benchmark multi threaded glaze ran for 299,784 µs (median thread, fastest 299,434 µs, slowest 300,899 µs) with 4,640,768 peak memory usage 4,136 MB/s
-../clang_libcpp_mimalloc/ichor_start_benchmark single threaded advanced injection ran for 634,951 µs with 27,742,208 peak memory usage
-../clang_libcpp_mimalloc/ichor_start_benchmark multi threaded advanced injection ran for 2,281,622 µs with 215,961,600 peak memory usage
-../clang_libcpp_mimalloc/ichor_start_benchmark single threaded constructor injection ran for 633,739 µs with 36,044,800 peak memory usage
-../clang_libcpp_mimalloc/ichor_start_benchmark multi threaded constructor injection ran for 1,223,402 µs with 282,132,480 peak memory usage
-../clang_libcpp_mimalloc/ichor_start_stop_benchmark single threaded ran for 1,077,584 µs with 4,878,336 peak memory usage 928,001 start & stop /s
-../clang_libcpp_mimalloc/ichor_start_stop_benchmark multi threaded ran for 1,131,304 µs with 10,645,504 peak memory usage 7,071,485 start & stop /s
+../std_std/ichor_coroutine_benchmark single threaded ran for 284,766 µs with 4,993,024 peak memory usage 17,558,275 coroutines/s
+../std_std/ichor_coroutine_benchmark multi threaded ran for 348,087 µs with 5,255,168 peak memory usage 114,913,800 coroutines/s
+../std_std/ichor_coroutine_benchmark single threaded generator await ran for 583,589 µs with 5,005,312 peak memory usage 8,567,673 coroutines/s
+../std_std/ichor_coroutine_benchmark multi threaded generator await ran for 685,515 µs with 5,267,456 peak memory usage 58,350,291 coroutines/s
+../std_std/ichor_coroutine_benchmark single threaded generator await with stack traces ran for 6,790,938 µs with 4,882,432 peak memory usage 736,275 coroutines/s
+../std_std/ichor_coroutine_benchmark multi threaded generator await with stack traces ran for 7,047,315 µs with 5,443,584 peak memory usage 5,675,920 coroutines/s
+../std_std/ichor_event_benchmark single threaded ran for 206,756 µs with 284,848,128 peak memory usage 24,183,095 events/s
+../std_std/ichor_event_benchmark multi threaded ran for 621,682 µs with 2,473,877,504 peak memory usage 64,341,576 events/s
+../std_std/ichor_serializer_benchmark single threaded glaze ran for 182,865 µs with 4,952,064 peak memory usage 847 MB/s
+../std_std/ichor_serializer_benchmark multi threaded glaze ran for 189,834 µs (median thread, fastest 187,989 µs, slowest 193,482 µs) with 5,218,304 peak memory usage 6,532 MB/s
+../std_std/ichor_start_benchmark single threaded advanced injection ran for 579,730 µs with 26,447,872 peak memory usage
+../std_std/ichor_start_benchmark multi threaded advanced injection ran for 880,453 µs with 197,525,504 peak memory usage
+../std_std/ichor_start_benchmark single threaded constructor injection ran for 651,035 µs with 34,361,344 peak memory usage
+../std_std/ichor_start_benchmark multi threaded constructor injection ran for 927,359 µs with 267,890,688 peak memory usage
+../std_std/ichor_start_stop_benchmark single threaded ran for 1,070,228 µs with 4,923,392 peak memory usage 934,380 start & stop /s
+../std_std/ichor_start_stop_benchmark multi threaded ran for 1,147,240 µs with 5,201,920 peak memory usage 6,973,257 start & stop /s
+../std_mimalloc/ichor_coroutine_benchmark single threaded ran for 385,607 µs with 5,496,832 peak memory usage 12,966,569 coroutines/s
+../std_mimalloc/ichor_coroutine_benchmark multi threaded ran for 411,083 µs with 7,593,984 peak memory usage 97,303,950 coroutines/s
+../std_mimalloc/ichor_coroutine_benchmark single threaded generator await ran for 746,583 µs with 5,689,344 peak memory usage 6,697,179 coroutines/s
+../std_mimalloc/ichor_coroutine_benchmark multi threaded generator await ran for 771,700 µs with 8,048,640 peak memory usage 51,833,614 coroutines/s
+../std_mimalloc/ichor_coroutine_benchmark single threaded generator await with stack traces ran for 6,645,643 µs with 5,697,536 peak memory usage 752,372 coroutines/s
+../std_mimalloc/ichor_coroutine_benchmark multi threaded generator await with stack traces ran for 7,171,168 µs with 8,581,120 peak memory usage 5,577,891 coroutines/s
+../std_mimalloc/ichor_event_benchmark single threaded ran for 292,752 µs with 286,277,632 peak memory usage 17,079,302 events/s
+../std_mimalloc/ichor_event_benchmark multi threaded ran for 394,442 µs with 2,556,907,520 peak memory usage 101,409,079 events/s
+../std_mimalloc/ichor_serializer_benchmark single threaded glaze ran for 261,160 µs with 5,222,400 peak memory usage 593 MB/s
+../std_mimalloc/ichor_serializer_benchmark multi threaded glaze ran for 267,806 µs (median thread, fastest 260,679 µs, slowest 269,382 µs) with 6,008,832 peak memory usage 4,630 MB/s
+../std_mimalloc/ichor_start_benchmark single threaded advanced injection ran for 558,252 µs with 29,327,360 peak memory usage
+../std_mimalloc/ichor_start_benchmark multi threaded advanced injection ran for 1,825,724 µs with 210,731,008 peak memory usage
+../std_mimalloc/ichor_start_benchmark single threaded constructor injection ran for 643,680 µs with 37,470,208 peak memory usage
+../std_mimalloc/ichor_start_benchmark multi threaded constructor injection ran for 1,226,529 µs with 290,115,584 peak memory usage
+../std_mimalloc/ichor_start_stop_benchmark single threaded ran for 1,263,143 µs with 5,963,776 peak memory usage 791,676 start & stop /s
+../std_mimalloc/ichor_start_stop_benchmark multi threaded ran for 1,367,045 µs with 10,420,224 peak memory usage 5,852,038 start & stop /s
+../std_no_hardening/ichor_coroutine_benchmark single threaded ran for 267,086 µs with 4,890,624 peak memory usage 18,720,561 coroutines/s
+../std_no_hardening/ichor_coroutine_benchmark multi threaded ran for 294,862 µs with 5,705,728 peak memory usage 135,656,680 coroutines/s
+../std_no_hardening/ichor_coroutine_benchmark single threaded generator await ran for 552,407 µs with 5,181,440 peak memory usage 9,051,297 coroutines/s
+../std_no_hardening/ichor_coroutine_benchmark multi threaded generator await ran for 562,658 µs with 5,443,584 peak memory usage 71,091,142 coroutines/s
+../std_no_hardening/ichor_coroutine_benchmark single threaded generator await with stack traces ran for 5,843,991 µs with 5,197,824 peak memory usage 855,579 coroutines/s
+../std_no_hardening/ichor_coroutine_benchmark multi threaded generator await with stack traces ran for 6,314,575 µs with 5,722,112 peak memory usage 6,334,551 coroutines/s
+../std_no_hardening/ichor_event_benchmark single threaded ran for 150,679 µs with 239,132,672 peak memory usage 33,183,124 events/s
+../std_no_hardening/ichor_event_benchmark multi threaded ran for 216,452 µs with 1,886,081,024 peak memory usage 184,798,477 events/s
+../std_no_hardening/ichor_serializer_benchmark single threaded glaze ran for 199,091 µs with 4,911,104 peak memory usage 778 MB/s
+../std_no_hardening/ichor_serializer_benchmark multi threaded glaze ran for 173,384 µs (median thread, fastest 170,598 µs, slowest 186,087 µs) with 5,492,736 peak memory usage 7,151 MB/s
+../std_no_hardening/ichor_start_benchmark single threaded advanced injection ran for 503,233 µs with 25,243,648 peak memory usage
+../std_no_hardening/ichor_start_benchmark multi threaded advanced injection ran for 1,477,348 µs with 188,248,064 peak memory usage
+../std_no_hardening/ichor_start_benchmark single threaded constructor injection ran for 550,009 µs with 34,189,312 peak memory usage
+../std_no_hardening/ichor_start_benchmark multi threaded constructor injection ran for 1,070,673 µs with 263,823,360 peak memory usage
+../std_no_hardening/ichor_start_stop_benchmark single threaded ran for 965,098 µs with 4,890,624 peak memory usage 1,036,164 start & stop /s
+../std_no_hardening/ichor_start_stop_benchmark multi threaded ran for 1,019,091 µs with 5,677,056 peak memory usage 7,850,133 start & stop /s
+../clang_libcpp_mimalloc/ichor_coroutine_benchmark single threaded ran for 317,171 µs with 4,280,320 peak memory usage 15,764,366 coroutines/s
+../clang_libcpp_mimalloc/ichor_coroutine_benchmark multi threaded ran for 325,125 µs with 6,377,472 peak memory usage 123,029,603 coroutines/s
+../clang_libcpp_mimalloc/ichor_coroutine_benchmark single threaded generator await ran for 601,607 µs with 4,390,912 peak memory usage 8,311,073 coroutines/s
+../clang_libcpp_mimalloc/ichor_coroutine_benchmark multi threaded generator await ran for 633,975 µs with 6,750,208 peak memory usage 63,093,970 coroutines/s
+../clang_libcpp_mimalloc/ichor_coroutine_benchmark single threaded generator await with stack traces (no std::stacktrace support, none recorded) ran for 601,035 µs with 4,374,528 peak memory usage 8,318,983 coroutines/s
+../clang_libcpp_mimalloc/ichor_coroutine_benchmark multi threaded generator await with stack traces (no std::stacktrace support, none recorded) ran for 643,594 µs with 6,209,536 peak memory usage 62,150,983 coroutines/s
+../clang_libcpp_mimalloc/ichor_event_benchmark single threaded ran for 271,958 µs with 285,229,056 peak memory usage 18,385,191 events/s
+../clang_libcpp_mimalloc/ichor_event_benchmark multi threaded ran for 388,141 µs with 2,537,082,880 peak memory usage 103,055,332 events/s
+../clang_libcpp_mimalloc/ichor_serializer_benchmark single threaded glaze ran for 296,921 µs with 4,337,664 peak memory usage 522 MB/s
+../clang_libcpp_mimalloc/ichor_serializer_benchmark multi threaded glaze ran for 302,062 µs (median thread, fastest 300,571 µs, slowest 311,070 µs) with 5,185,536 peak memory usage 4,105 MB/s
+../clang_libcpp_mimalloc/ichor_start_benchmark single threaded advanced injection ran for 607,886 µs with 27,537,408 peak memory usage
+../clang_libcpp_mimalloc/ichor_start_benchmark multi threaded advanced injection ran for 1,922,193 µs with 213,540,864 peak memory usage
+../clang_libcpp_mimalloc/ichor_start_benchmark single threaded constructor injection ran for 688,483 µs with 36,151,296 peak memory usage
+../clang_libcpp_mimalloc/ichor_start_benchmark multi threaded constructor injection ran for 1,290,922 µs with 282,411,008 peak memory usage
+../clang_libcpp_mimalloc/ichor_start_stop_benchmark single threaded ran for 1,062,889 µs with 4,812,800 peak memory usage 940,832 start & stop /s
+../clang_libcpp_mimalloc/ichor_start_stop_benchmark multi threaded ran for 1,195,929 µs with 10,317,824 peak memory usage 6,689,360 start & stop /s
 ```
 
 Detailed data Raspberry Pi 4B w/ mimalloc:
