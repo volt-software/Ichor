@@ -23,7 +23,7 @@ namespace Ichor::v1 {
         SpdlogSharedService() = default;
         ~SpdlogSharedService() final = default;
 
-        std::vector<std::shared_ptr<spdlog::sinks::sink>> const& getSinks() const noexcept final;
+        [[nodiscard]] std::vector<std::shared_ptr<spdlog::sinks::sink>> const& getSinks() const noexcept final;
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
         Task<void> stop() final;
