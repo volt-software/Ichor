@@ -153,6 +153,19 @@ void Ichor::DependencyManager::finishStoppingService(StopServiceEvent const &evt
         _pendingStopsDueToDependencies.erase(pendingSvcIt);
     }
 
+    clearServiceRegistrations(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy, evt.serviceId);
+    // service is stopped, a stop that was postponed due to existing coroutines is no longer relevant
+    _pendingStopsDueToCoroutine.erase(evt.serviceId);
+
+    INTERNAL_DEBUG("service->stop() {}:{} removeAfter {}", evt.serviceId, svc.implementationName(), evt.removeAfter);
+    // removes svc, it must not be used after this
+    if(evt.removeAfter) {
+        forgetDependenciesOfRemovedService(evt.serviceId, svc);
+        removeInternalService(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy, evt.serviceId);
+    }
+}
+
+void Ichor::DependencyManager::forgetDependenciesOfRemovedService(ServiceIdType svcId, ILifecycleManager &svc) {
     auto &dependencies = svc.getDependencies();
     for (auto serviceId : dependencies) {
         auto const depIt = _services.find(serviceId);
@@ -161,16 +174,7 @@ void Ichor::DependencyManager::finishStoppingService(StopServiceEvent const &evt
             continue;
         }
 
-        depIt->second->getDependees().erase(evt.serviceId);
+        depIt->second->getDependees().erase(svcId);
     }
     dependencies.clear();
-    clearServiceRegistrations(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy, evt.serviceId);
-    // service is stopped, a stop that was postponed due to existing coroutines is no longer relevant
-    _pendingStopsDueToCoroutine.erase(evt.serviceId);
-
-    INTERNAL_DEBUG("service->stop() {}:{} removeAfter {}", evt.serviceId, svc.implementationName(), evt.removeAfter);
-    // removes svc, it must not be used after this
-    if(evt.removeAfter) {
-        removeInternalService(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy, evt.serviceId);
-    }
 }

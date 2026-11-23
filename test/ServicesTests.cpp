@@ -1246,6 +1246,101 @@ TEST_CASE("ServicesTests") {
         t.join();
     }
 
+    SECTION("A service that was stopped and started again is still told about its dependencies going away") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        ServiceIdType uselessId{};
+        ServiceIdType depSvcId{};
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+            uselessId = dm.createServiceManager<UselessService, IUselessService>()->getServiceId();
+            depSvcId = dm.createServiceManager<DependencyService<IUselessService, DependencyFlags::REQUIRED>, ICountService>()->getServiceId();
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+
+        waitForRunning(dm);
+
+        // only to be called on the thread of the dm
+        auto depState = [&]() {
+            return dm.getIService(depSvcId).value()->getServiceState();
+        };
+        auto injectedIntoDep = [&]() {
+            return dm.getService<ICountService>(depSvcId)->first->getSvcCount();
+        };
+
+        waitOnDm(*queue, [&]() {
+            return depState() == ServiceState::ACTIVE;
+        });
+
+        // stopped, not removed: it keeps its dependency
+        queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, depSvcId);
+        waitOnDm(*queue, [&]() {
+            return depState() == ServiceState::INSTALLED;
+        });
+        runOnDm(*queue, [&]() {
+            REQUIRE(injectedIntoDep() == 1);
+        });
+
+        queue->pushEvent<StartServiceEvent>(ServiceIdType{0}, depSvcId);
+        waitOnDm(*queue, [&]() {
+            return depState() == ServiceState::ACTIVE;
+        });
+
+        // the dependency going away has to stop the service and take the dependency out of it, or it would use a stopped service.
+        // Not removed: removing a dependency also removes the services it stops.
+        queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, uselessId);
+        waitOnDm(*queue, [&]() {
+            return dm.getIService(uselessId).value()->getServiceState() == ServiceState::INSTALLED;
+        });
+        runOnDm(*queue, [&]() {
+            REQUIRE(depState() == ServiceState::INSTALLED);
+            REQUIRE(injectedIntoDep() == 0);
+        });
+
+        queue->pushEvent<StartServiceEvent>(ServiceIdType{0}, uselessId);
+        queue->pushEvent<StartServiceEvent>(ServiceIdType{0}, depSvcId);
+        waitOnDm(*queue, [&]() {
+            return depState() == ServiceState::ACTIVE;
+        });
+        runOnDm(*queue, [&]() {
+            REQUIRE(injectedIntoDep() == 1);
+        });
+
+        // a stopped service that still has its dependency can be removed, after which the dependency doesn't count it as a dependee anymore
+        queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, depSvcId);
+        waitOnDm(*queue, [&]() {
+            return depState() == ServiceState::INSTALLED;
+        });
+        queue->pushEvent<RemoveServiceEvent>(ServiceIdType{0}, depSvcId);
+        waitOnDm(*queue, [&]() {
+            return !dm.getIService(depSvcId).has_value();
+        });
+        runOnDm(*queue, [&]() {
+            REQUIRE(dm.getDependentsForService(uselessId).empty());
+        });
+
+        queue->pushEvent<QuitEvent>(ServiceIdType{0});
+
+        t.join();
+    }
+
 #if !defined(TEST_URING)
     SECTION("Stopping or destroying a Timer right after starting it") {
         auto queue = std::make_unique<QIMPL>(500);

@@ -961,6 +961,9 @@ namespace Ichor {
         void finishAsyncEvent(ContinuableDependencyOfflineEvent &origEvt, ContinuableStartEvent const &evt, StartBehaviour result, ProcessEventContext &ctx);
         /// Cleanup once svc has stopped, whether stop() finished immediately or asynchronously (stoppedAsynchronously, only used in diagnostics). Removes svc if evt.removeAfter is set.
         void finishStoppingService(StopServiceEvent const &evt, ILifecycleManager &svc, bool stoppedAsynchronously, ProcessEventContext &ctx);
+        /// Before removing svc: it is no longer a dependee of the services injected into it. Only for a service that is going to be removed, a
+        /// stopped service keeps its injected dependencies and has to hear about them going offline.
+        void forgetDependenciesOfRemovedService(ServiceIdType svcId, ILifecycleManager &svc);
         /// Runs svc's start coroutine now that its dependencies are online. Pushes a DependencyOnlineEvent for it once started, parks the coroutine in _scopedGenerators if it suspends.
         void startAfterDependencyOnline(ILifecycleManager &svc, uint64_t priority);
         /// Called from the queue implementation
