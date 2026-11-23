@@ -21,6 +21,7 @@ namespace Ichor::v1 {
     }
 
     /// Timer with a thread per running timer, that pushes the callback as an event into the queue on every expiry.
+    // NOLINTNEXTLINE(cppcoreguidelines-virtual-class-destructor): final, and ITimer's destructor is protected: nothing deletes it through another type. Also on the forward declaration in TimerFactoryFactory.h.
     class Timer final : public ITimer {
     public:
         ///

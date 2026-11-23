@@ -22,6 +22,11 @@ namespace Ichor::v1 {
                 _requestingSvcId(any_cast<ServiceIdType>(AdvancedService<TimerFactory<TIMER, QUEUE>>::getProperties()["requestingSvcId"])) {
             reg.registerDependency<QUEUE>(this, DependencyFlags::REQUIRED);
         }
+        // The TimerRefStates of the created timers refer to the factory
+        TimerFactory(const TimerFactory&) = delete;
+        TimerFactory(TimerFactory&&) = delete;
+        TimerFactory& operator=(const TimerFactory&) = delete;
+        TimerFactory& operator=(TimerFactory&&) = delete;
         ~TimerFactory() final {
             for(auto &state : _states) {
                 state->timer = nullptr;

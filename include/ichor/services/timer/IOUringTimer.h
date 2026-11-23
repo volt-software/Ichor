@@ -13,6 +13,7 @@ namespace Ichor::v1 {
     template <typename TIMER, typename QUEUE>
     class TimerFactory;
 
+    // NOLINTNEXTLINE(cppcoreguidelines-virtual-class-destructor): final, and ITimer's destructor is protected: nothing deletes it through another type. Also on the forward declaration in IOUringTimerFactoryFactory.h.
     class IOUringTimer final : public ITimer {
     public:
         ///

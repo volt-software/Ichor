@@ -13,6 +13,7 @@
 #include <ichor/ScopedServiceProxy.h>
 
 namespace Ichor::v1 {
+    // NOLINTNEXTLINE(cppcoreguidelines-virtual-class-destructor): final, and ITimer's destructor is protected: nothing deletes it through another type. clang-tidy reports it on whichever declaration comes first.
     class IOUringTimer;
 
     /// This class creates timer factories for requesting services, providing the requesting services' serviceId to the factory/timers

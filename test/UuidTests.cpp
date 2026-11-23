@@ -8,16 +8,16 @@
 
 using namespace Ichor;
 
-static_assert(Uuid{1, 2} == Uuid{1, 2});
-static_assert(Uuid{1, 2} != Uuid{1, 3});
-static_assert(Uuid{1, 9} < Uuid{2, 0});
+static_assert(Uuid{.high = 1, .low = 2} == Uuid{.high = 1, .low = 2});
+static_assert(Uuid{.high = 1, .low = 2} != Uuid{.high = 1, .low = 3});
+static_assert(Uuid{.high = 1, .low = 9} < Uuid{.high = 2, .low = 0});
 
 TEST_CASE("UuidTests: formats as 8-4-4-4-12 lowercase hexadecimal") {
-    REQUIRE(fmt::format("{}", Uuid{0x0F8F'AD5B'D9CB'469Fu, 0xA165'7086'7728'950Eu}) == "0f8fad5b-d9cb-469f-a165-70867728950e");
+    REQUIRE(fmt::format("{}", Uuid{.high = 0x0F8F'AD5B'D9CB'469Fu, .low = 0xA165'7086'7728'950Eu}) == "0f8fad5b-d9cb-469f-a165-70867728950e");
     // leading zeroes in every group
     REQUIRE(fmt::format("{}", Uuid{}) == "00000000-0000-0000-0000-000000000000");
-    REQUIRE(fmt::format("{}", Uuid{0x0000'0001'0002'0003u, 0x0004'0000'0000'0005u}) == "00000001-0002-0003-0004-000000000005");
-    REQUIRE(fmt::format("{}", Uuid{~uint64_t{}, ~uint64_t{}}) == "ffffffff-ffff-ffff-ffff-ffffffffffff");
+    REQUIRE(fmt::format("{}", Uuid{.high = 0x0000'0001'0002'0003u, .low = 0x0004'0000'0000'0005u}) == "00000001-0002-0003-0004-000000000005");
+    REQUIRE(fmt::format("{}", Uuid{.high = ~uint64_t{}, .low = ~uint64_t{}}) == "ffffffff-ffff-ffff-ffff-ffffffffffff");
 }
 
 TEST_CASE("UuidTests: random uuids are version 4, RFC 9562 variant") {
@@ -53,8 +53,8 @@ TEST_CASE("UuidTests: random uuids are unique, also between threads") {
     for(auto &threadIds : ids) {
         all.insert(all.end(), threadIds.begin(), threadIds.end());
     }
-    std::sort(all.begin(), all.end());
-    REQUIRE(std::adjacent_find(all.begin(), all.end()) == all.end());
+    std::ranges::sort(all);
+    REQUIRE(std::ranges::adjacent_find(all) == all.end());
     REQUIRE(all.size() == threadCount * perThread);
 }
 
@@ -66,7 +66,7 @@ TEST_CASE("UuidTests: every service gets its own gid") {
     gids.push_back(dm.createServiceManager<UselessService, IUselessService>()->getServiceGid());
     gids.push_back(dm.createServiceManager<UselessService, IUselessService>()->getServiceGid());
 
-    std::sort(gids.begin(), gids.end());
-    REQUIRE(std::adjacent_find(gids.begin(), gids.end()) == gids.end());
-    REQUIRE(std::find(gids.begin(), gids.end(), Uuid{}) == gids.end());
+    std::ranges::sort(gids);
+    REQUIRE(std::ranges::adjacent_find(gids) == gids.end());
+    REQUIRE(std::ranges::find(gids, Uuid{}) == gids.end());
 }

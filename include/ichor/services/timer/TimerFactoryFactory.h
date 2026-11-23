@@ -8,6 +8,7 @@
 #include <ichor/DependencyManager.h>
 
 namespace Ichor::v1 {
+    // NOLINTNEXTLINE(cppcoreguidelines-virtual-class-destructor): final, and ITimer's destructor is protected: nothing deletes it through another type. clang-tidy reports it on whichever declaration comes first.
     class Timer;
 
     // Oh god, we're turning into java

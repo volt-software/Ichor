@@ -121,7 +121,7 @@ void Ichor::DependencyManager::processEvent(std::unique_ptr<Event> &uniqueEvt) {
 
     if (allowProcessing) {
         // One handler per internal event type, see src/ichor/event_handlers. Anything else is a user event and gets broadcast to its handlers.
-        ProcessEventContext ctx{uniqueEvt, evt, allEventInterceptorsCopy, eventInterceptorsCopy};
+        ProcessEventContext ctx{.uniqueEvt = uniqueEvt, .evt = evt, .allEventInterceptorsCopy = allEventInterceptorsCopy, .eventInterceptorsCopy = eventInterceptorsCopy};
         switch (evtType) {
             case DependencyOnlineEvent::TYPE: handleEvent(static_cast<DependencyOnlineEvent &>(*evt), ctx); break;
             case DependencyOfflineEvent::TYPE: handleEvent(static_cast<DependencyOfflineEvent &>(*evt), ctx); break;
