@@ -4,6 +4,7 @@
 #include <ichor/dependency_management/DependencyRegistrations.h>
 #include <ichor/services/logging/Logger.h>
 #include <ichor/services/timer/ITimerFactory.h>
+#include <ichor/services/clock/IClock.h>
 #include <chrono>
 #include <ichor/ScopedServiceProxy.h>
 
@@ -54,6 +55,9 @@ namespace Ichor::v1 {
         void addDependencyInstance(Ichor::ScopedServiceProxy<ITimerFactory*> factory, IService &);
         void removeDependencyInstance(Ichor::ScopedServiceProxy<ITimerFactory*> factory, IService&);
 
+        void addDependencyInstance(Ichor::ScopedServiceProxy<IClock*> clock, IService &);
+        void removeDependencyInstance(Ichor::ScopedServiceProxy<IClock*> clock, IService&);
+
         void calculateAverage();
 
         Task<tl::expected<void, Ichor::StartError>> start() final;
@@ -71,6 +75,7 @@ namespace Ichor::v1 {
         EventInterceptorRegistration _interceptorRegistration{};
         Ichor::ScopedServiceProxy<ILogger*> _logger {};
         Ichor::ScopedServiceProxy<ITimerFactory*> _timerFactory {};
+        Ichor::ScopedServiceProxy<IClock*> _clock {};
         tl::optional<TimerRef> _timer{};
     };
 }

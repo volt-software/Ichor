@@ -21,6 +21,7 @@
 #include "TestServices/StopUsingDependencyService.h"
 #include "TestServices/AwaitingDependencyService.h"
 #include "TestServices/PrivateHandlersService.h"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/CoutLogger.h>
@@ -1193,6 +1194,7 @@ TEST_CASE("ServicesTests") {
 #endif
             dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
             dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
+            dm.createServiceManager<ChronoClock, IClock>();
             statsId = dm.createServiceManager<EventStatisticsService, IEventStatisticsService>(Properties{{"ShowStatisticsOnStop", Ichor::v1::make_any<bool>(false)}})->getServiceId();
             tffId = dm.createServiceManager<TFFIMPL, ITimerTimerFactory>()->getServiceId();
             queue->start(CaptureSigInt);
@@ -1239,6 +1241,59 @@ TEST_CASE("ServicesTests") {
         });
         runOnDm(*queue, [&]() {
             REQUIRE(timersOfStatsService() == 1);
+        });
+
+        queue->pushEvent<QuitEvent>(ServiceIdType{0});
+
+        t.join();
+    }
+
+    SECTION("EventStatisticsService losing its clock") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        ServiceIdType statsId{};
+        ServiceIdType clockId{};
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+            dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
+            clockId = dm.createServiceManager<ChronoClock, IClock>()->getServiceId();
+            statsId = dm.createServiceManager<EventStatisticsService, IEventStatisticsService>(Properties{{"ShowStatisticsOnStop", Ichor::v1::make_any<bool>(false)}})->getServiceId();
+            dm.createServiceManager<TFFIMPL, ITimerTimerFactory>();
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+
+        waitForRunning(dm);
+
+        // only to be called on the thread of the dm
+        auto statsServiceState = [&]() {
+            return dm.getIService(statsId).value()->getServiceState();
+        };
+
+        waitOnDm(*queue, [&]() {
+            return statsServiceState() == ServiceState::ACTIVE;
+        });
+
+        // stops the service, which intercepts every event, and takes the clock out of it
+        queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, clockId, true);
+        waitOnDm(*queue, [&]() {
+            return !dm.getIService(clockId).has_value();
         });
 
         queue->pushEvent<QuitEvent>(ServiceIdType{0});

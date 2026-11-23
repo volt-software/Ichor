@@ -151,6 +151,7 @@ Ichor::v1::HiredisService::HiredisService(DependencyRegister &reg, Properties pr
     reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED);
     reg.registerDependency<ITimerFactory>(this, DependencyFlags::REQUIRED);
     reg.registerDependency<IEventQueue>(this, DependencyFlags::REQUIRED);
+    reg.registerDependency<IClock>(this, DependencyFlags::REQUIRED);
 }
 
 Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HiredisService::start() {
@@ -176,7 +177,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HiredisService::st
         _debug = Ichor::v1::any_cast<bool>(propIt->second);
     }
 
-    _timeWhenDisconnected = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    _timeWhenDisconnected = _clock->steadyNow();
     _timeoutTimer = _timerFactory->createTimer();
     _timeoutTimer->setCallbackAsync([this]() -> AsyncGenerator<IchorBehaviour> {
         ICHOR_LOG_INFO(_logger, "Trying to (re)connect");
@@ -188,12 +189,12 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HiredisService::st
         bool error{};
         _timeoutTimerRunning = true;
         ScopeGuard sg([this, &error = error]() {
-            uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            auto const now = _clock->steadyNow();
             if(_redisContext != nullptr) {
                 ICHOR_LOG_INFO(_logger, "Connected");
                 _timeoutTimer->stopTimer({});
                 _startEvt.set();
-            } else if(error || now > _timeWhenDisconnected + _timeoutMs) {
+            } else if(error || now > _timeWhenDisconnected + std::chrono::milliseconds(_timeoutMs)) {
                 ICHOR_LOG_INFO(_logger, "Could not connect within {:L} ms", _timeoutMs);
                 _timeoutTimer->stopTimer({});
                 _startEvt.set();
@@ -290,6 +291,14 @@ void Ichor::v1::HiredisService::addDependencyInstance(Ichor::ScopedServiceProxy<
 
 void Ichor::v1::HiredisService::removeDependencyInstance(Ichor::ScopedServiceProxy<ITimerFactory*>, IService&) {
     _timerFactory = nullptr;
+}
+
+void Ichor::v1::HiredisService::addDependencyInstance(Ichor::ScopedServiceProxy<IClock*> clock, IService&) {
+    _clock = std::move(clock);
+}
+
+void Ichor::v1::HiredisService::removeDependencyInstance(Ichor::ScopedServiceProxy<IClock*>, IService&) {
+    _clock = nullptr;
 }
 
 void Ichor::v1::HiredisService::addDependencyInstance(Ichor::ScopedServiceProxy<IEventQueue*> queue, IService&) {
@@ -813,7 +822,7 @@ void Ichor::v1::HiredisService::onRedisConnect(int status) {
                 ICHOR_LOG_ERROR(_logger, "Couldn't connect reason unknown (allocation error?)");
             }
             _redisContext = nullptr;
-            _timeWhenDisconnected = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            _timeWhenDisconnected = _clock->steadyNow();
             _timeoutTimer->startTimer();
         } else {
             _redisContext = nullptr;
@@ -838,7 +847,7 @@ void Ichor::v1::HiredisService::onRedisDisconnect(int status) {
         if(_timeoutTimer->getState() == TimerState::STOPPED) {
             _disconnectEvt.reset();
             _redisContext = nullptr;
-            _timeWhenDisconnected = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            _timeWhenDisconnected = _clock->steadyNow();
             _timeoutTimer->startTimer();
         } else {
             _redisContext = nullptr;

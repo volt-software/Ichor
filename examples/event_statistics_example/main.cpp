@@ -1,3 +1,4 @@
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/event_queues/PriorityQueue.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullFrameworkLogger.h>
@@ -79,6 +80,7 @@ int main(int argc, char *argv[]) {
 
     uint64_t priorityToEnsureStartingFirst = 51;
 
+    dm.createServiceManager<ChronoClock, IClock>(Properties{}, priorityToEnsureStartingFirst);
 #ifdef ICHOR_USE_SPDLOG
     dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>(Properties{}, priorityToEnsureStartingFirst);
 #endif

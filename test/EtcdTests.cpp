@@ -1,4 +1,5 @@
 #include "Common.h"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/etcd/EtcdV2Service.h>
 #include <ichor/services/etcd/EtcdV3Service.h>
@@ -78,6 +79,7 @@ TEST_CASE("EtcdTests_boost") {
             REQUIRE(queue->createEventLoop());
 #endif
             dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, 10);
+            dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
             dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
 #endif
@@ -111,6 +113,7 @@ TEST_CASE("EtcdTests_boost") {
             REQUIRE(queue->createEventLoop());
 #endif
             dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, 10);
+            dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
             dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
 #endif

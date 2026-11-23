@@ -311,6 +311,16 @@ int main() {
 The newly added `TimerFactoryFactory` listens for any services requesting a `ITimerFactory` and creates one on-the-fly. Timers impersonate the requesting service when inserting events into the queue and therefore need the underlying service id of the requesting service. The FactoryFactory seemlessly solves this without the requesting service ever knowing.
 The flipside is that if the `TimerFactoryFactory` is not instantiated, the `MyTimerService` never starts, as its dependency never gets created.
 
+### The time
+
+Services that need the time, such as `HttpHostService`, `HiredisService`, `EventStatisticsService` and `SpdlogSharedService`, ask for an `IClock` instead of calling `std::chrono::steady_clock::now()` or `std::chrono::system_clock::now()` themselves. `IClock` has a `steadyNow()` and a `systemNow()` that return `std::chrono`'s own time points, so everything else from `<chrono>` works as usual. The program decides what time is by registering one implementation:
+
+* `ChronoClock` (`ichor/services/clock/ChronoClock.h`) is `std::chrono::steady_clock` and `std::chrono::system_clock`, what normal programs register: `dm.createServiceManager<ChronoClock, IClock>();`
+* `ManualClock` (`ichor/services/clock/ManualClock.h`) only moves when a test calls `advance()` or `setSystemNow()`, so tests of timeouts don't have to sleep and don't fail when the machine is busy.
+* Your own, e.g. a monotonic clock that counts the ticks of a hardware timer and returns `std::chrono::steady_clock::time_point{ticks * tickDuration}` from `steadyNow()`.
+
+Like with the timer factory, a service that needs an `IClock` doesn't start until one is registered.
+
 ### Coroutines
 
 Now that we have a timer, we've got everything necessary to setup and use coroutines, a fancy new c++20 feature.

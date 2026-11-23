@@ -815,7 +815,7 @@ namespace Ichor::v1::Detail {
                            static_cast<int>(ymd.year()), time.hours().count(), time.minutes().count(), time.seconds().count());
     }
 
-    tl::optional<std::chrono::sys_seconds> parseHttpDate(std::string_view date) {
+    tl::optional<std::chrono::sys_seconds> parseHttpDate(std::string_view date, std::chrono::system_clock::time_point now) {
         auto const comma = date.find(',');
         if(comma == std::string_view::npos) {
             // asctime-date = day-name SP month SP ( 2DIGIT / ( SP DIGIT ) ) SP time-of-day SP year, e.g. "Sun Nov  6 08:49:37 1994"
@@ -862,7 +862,7 @@ namespace Ichor::v1::Detail {
                 return tl::nullopt;
             }
             // A two-digit year more than 50 years in the future is the most recent year in the past with those digits (RFC 9110 5.6.7)
-            auto const currentYear = static_cast<unsigned>(static_cast<int>(std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(std::chrono::system_clock::now())}.year()));
+            auto const currentYear = static_cast<unsigned>(static_cast<int>(std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(now)}.year()));
             auto year = currentYear - currentYear % 100 + *shortYear;
             if(year > currentYear + 50) {
                 year -= 100;

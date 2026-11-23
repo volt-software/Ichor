@@ -1,4 +1,5 @@
 #include "UsingTimerService.h"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullFrameworkLogger.h>
 #include <ichor/ichor-mimalloc.h>
@@ -51,6 +52,7 @@ int main(int argc, char *argv[]) {
     }
 #endif
     auto &dm = queue->getManager();
+    dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
     dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
 #endif

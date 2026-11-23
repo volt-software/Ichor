@@ -1,6 +1,7 @@
 #include "PingService.h"
 #include "PingMsgJsonSerializer.h"
 #include "../common/lyra.hpp"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/event_queues/BoostAsioQueue.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/network/boost/HttpConnectionService.h>
@@ -76,6 +77,7 @@ int main(int argc, char *argv[]) {
     auto queue = std::make_unique<BoostAsioQueue>();
     auto &dm = queue->getManager();
 
+    dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
     dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
 #endif

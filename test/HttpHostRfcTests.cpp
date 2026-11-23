@@ -10,6 +10,8 @@
 #include "Mocks/ConnectionServiceMock.h"
 #include "Mocks/HostServiceMock.h"
 #include "Mocks/TimerFactoryMock.h"
+#include <ichor/services/clock/ManualClock.h>
+#include <ichor/dependency_management/LifecycleManager.h>
 #include <list>
 
 using namespace std::literals;
@@ -54,7 +56,7 @@ namespace {
             ret.headers.emplace(std::string{name}, std::string{value});
             if(name == "Date") {
                 REQUIRE(value.size() == 29);
-                REQUIRE(Detail::parseHttpDate(value));
+                REQUIRE(Detail::parseHttpDate(value, std::chrono::system_clock::now()));
             } else {
                 ret.head += std::string{line} + "\r\n";
             }
@@ -83,6 +85,7 @@ namespace {
 
             REQUIRE(svc->dependencyOnline(&q) == StartBehaviour::DONE);
             REQUIRE(svc->dependencyOnline(&logger) == StartBehaviour::DONE);
+            REQUIRE(svc->dependencyOnline(&clockManager) == StartBehaviour::DONE);
             REQUIRE(svc->dependencyOnline(host.get()) == StartBehaviour::STARTED);
             REQUIRE(svc->dependencyOnline(conn.get()) == StartBehaviour::STARTED);
             if(withTimerFactory) {
@@ -97,6 +100,11 @@ namespace {
 
         HttpHostService &service() {
             return svc->getService();
+        }
+
+        /// The time HttpHostService sees, only moves when advanced
+        ManualClock &clock() {
+            return clockManager.getService();
         }
 
         void addRoute(HttpMethod method, std::string_view route, std::function<Task<HttpResponse>(HttpRequest&)> handler) {
@@ -192,6 +200,7 @@ namespace {
         QueueMock qm{};
         Ichor::v1::Detail::InternalServiceLifecycleManager<IEventQueue> q{&qm};
         Ichor::v1::Detail::DependencyLifecycleManager<LoggerMock, ILogger> logger{{}};
+        Ichor::v1::Detail::LifecycleManager<ManualClock, IClock> clockManager{{}};
         std::unique_ptr<Ichor::v1::Detail::DependencyLifecycleManager<HostServiceMock, IHostService>> host;
         std::unique_ptr<Ichor::v1::Detail::DependencyLifecycleManager<ConnectionServiceMock<IHostConnectionService>, IHostConnectionService>> conn;
         std::unique_ptr<Ichor::v1::Detail::DependencyLifecycleManager<TimerFactoryMock, ITimerFactory>> timerFactory;
@@ -232,18 +241,40 @@ TEST_CASE("HttpHostRfcTests: HTTP-date") {
     REQUIRE(Detail::formatHttpDate(std::chrono::system_clock::time_point{}) == "Thu, 01 Jan 1970 00:00:00 GMT");
 
     auto const expected = std::chrono::sys_seconds{std::chrono::seconds{784111777}};
-    REQUIRE(Detail::parseHttpDate("Sun, 06 Nov 1994 08:49:37 GMT") == expected);
-    REQUIRE(Detail::parseHttpDate("Sunday, 06-Nov-94 08:49:37 GMT") == expected);
-    REQUIRE(Detail::parseHttpDate("Sun Nov  6 08:49:37 1994") == expected);
-    REQUIRE(Detail::parseHttpDate("Sun Nov 16 08:49:37 1994") == expected + std::chrono::days{10});
+    std::chrono::system_clock::time_point const now = std::chrono::sys_days{std::chrono::year{2026} / 1 / 1};
+    REQUIRE(Detail::parseHttpDate("Sun, 06 Nov 1994 08:49:37 GMT", now) == expected);
+    REQUIRE(Detail::parseHttpDate("Sunday, 06-Nov-94 08:49:37 GMT", now) == expected);
+    REQUIRE(Detail::parseHttpDate("Sun Nov  6 08:49:37 1994", now) == expected);
+    REQUIRE(Detail::parseHttpDate("Sun Nov 16 08:49:37 1994", now) == expected + std::chrono::days{10});
 
-    REQUIRE(!Detail::parseHttpDate(""));
-    REQUIRE(!Detail::parseHttpDate("Sun, 06 Nov 1994 08:49:37 UTC"));
-    REQUIRE(!Detail::parseHttpDate("Sun, 31 Nov 1994 08:49:37 GMT"));
-    REQUIRE(!Detail::parseHttpDate("Sun, 06 Nov 1994 24:00:00 GMT"));
-    REQUIRE(!Detail::parseHttpDate("Sun, 6 Nov 1994 08:49:37 GMT"));
-    REQUIRE(!Detail::parseHttpDate("Sunday, 06 Nov 1994 08:49:37 GMT"));
-    REQUIRE(!Detail::parseHttpDate("Xyz Nov  6 08:49:37 1994"));
+    REQUIRE(!Detail::parseHttpDate("", now));
+    REQUIRE(!Detail::parseHttpDate("Sun, 06 Nov 1994 08:49:37 UTC", now));
+    REQUIRE(!Detail::parseHttpDate("Sun, 31 Nov 1994 08:49:37 GMT", now));
+    REQUIRE(!Detail::parseHttpDate("Sun, 06 Nov 1994 24:00:00 GMT", now));
+    REQUIRE(!Detail::parseHttpDate("Sun, 6 Nov 1994 08:49:37 GMT", now));
+    REQUIRE(!Detail::parseHttpDate("Sunday, 06 Nov 1994 08:49:37 GMT", now));
+    REQUIRE(!Detail::parseHttpDate("Xyz Nov  6 08:49:37 1994", now));
+}
+
+TEST_CASE("HttpHostRfcTests: the century of a two-digit year depends on the current date") {
+    // More than 50 years in the future is the most recent year in the past with those digits (RFC 9110 5.6.7)
+    auto const time = std::chrono::hours{8} + std::chrono::minutes{49} + std::chrono::seconds{37};
+    auto const in = [](int year) -> std::chrono::system_clock::time_point { return std::chrono::sys_days{std::chrono::year{year} / 1 / 1}; };
+    REQUIRE(Detail::parseHttpDate("Sunday, 06-Nov-94 08:49:37 GMT", in(2026)) == std::chrono::sys_days{std::chrono::year{1994} / 11 / 6} + time);
+    REQUIRE(Detail::parseHttpDate("Thursday, 06-Nov-25 08:49:37 GMT", in(2026)) == std::chrono::sys_days{std::chrono::year{2025} / 11 / 6} + time);
+    REQUIRE(Detail::parseHttpDate("Friday, 06-Nov-76 08:49:37 GMT", in(2026)) == std::chrono::sys_days{std::chrono::year{2076} / 11 / 6} + time);
+    REQUIRE(Detail::parseHttpDate("Sunday, 06-Nov-77 08:49:37 GMT", in(2026)) == std::chrono::sys_days{std::chrono::year{1977} / 11 / 6} + time);
+    REQUIRE(Detail::parseHttpDate("Saturday, 06-Nov-94 08:49:37 GMT", in(2050)) == std::chrono::sys_days{std::chrono::year{2094} / 11 / 6} + time);
+}
+
+TEST_CASE("HttpHostRfcTests: Date comes from the clock") {
+    HttpHostFixture f;
+    RecordedRequest req{};
+    f.addRoute(HttpMethod::get, "/r", recordingHandler(req));
+    f.clock().setSystemNow(std::chrono::system_clock::time_point{std::chrono::seconds{784111777}});
+    f.receive("GET /r HTTP/1.1\r\nHost: example.org\r\n\r\n");
+    REQUIRE(f.sent().size() == 1);
+    REQUIRE(f.sent()[0].find("\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\n") != std::string::npos);
 }
 
 TEST_CASE("HttpHostRfcTests: request line") {
@@ -1161,7 +1192,10 @@ TEST_CASE("HttpHostRfcTests: graceful close") {
         REQUIRE(f.sent().size() == 1);
         f.tick();
         REQUIRE(!f.stopped());
-        std::this_thread::sleep_for(20ms);
+        f.clock().advance(4ms);
+        f.tick();
+        REQUIRE(!f.stopped());
+        f.clock().advance(1ms);
         f.tick();
         REQUIRE(f.stopped());
     }
@@ -1206,7 +1240,10 @@ TEST_CASE("HttpHostRfcTests: timeouts") {
         HttpHostFixture f{timeouts(5, 60'000, 60'000), {}, true};
         f.tick();
         REQUIRE(!f.closed());
-        std::this_thread::sleep_for(20ms);
+        f.clock().advance(4ms);
+        f.tick();
+        REQUIRE(!f.closed());
+        f.clock().advance(1ms);
         f.tick();
         REQUIRE(f.closed());
         REQUIRE(f.sent().empty());
@@ -1215,12 +1252,16 @@ TEST_CASE("HttpHostRfcTests: timeouts") {
     SECTION("the idle timeout starts again after a response") {
         HttpHostFixture f{timeouts(50, 60'000, 60'000), {}, true};
         f.addRoute(HttpMethod::get, "/r", recordingHandler(req));
-        std::this_thread::sleep_for(30ms);
+        f.clock().advance(30ms);
         f.receive("GET /r HTTP/1.1\r\nHost: example.org\r\n\r\n");
-        std::this_thread::sleep_for(30ms);
+        // past the idle timeout from the start of the connection
+        f.clock().advance(30ms);
         f.tick();
         REQUIRE(!f.closed());
-        std::this_thread::sleep_for(40ms);
+        f.clock().advance(19ms);
+        f.tick();
+        REQUIRE(!f.closed());
+        f.clock().advance(1ms);
         f.tick();
         REQUIRE(f.closed());
     }
@@ -1231,7 +1272,10 @@ TEST_CASE("HttpHostRfcTests: timeouts") {
         f.receive("GET /r HTTP/1.1\r\nHost: exam");
         f.tick();
         REQUIRE(f.sent().empty());
-        std::this_thread::sleep_for(20ms);
+        f.clock().advance(4ms);
+        f.tick();
+        REQUIRE(f.sent().empty());
+        f.clock().advance(1ms);
         f.tick();
         auto resp = f.response();
         REQUIRE(resp.status == 408);
@@ -1247,7 +1291,7 @@ TEST_CASE("HttpHostRfcTests: timeouts") {
         f.addRoute(HttpMethod::get, "/r", recordingHandler(req));
         f.receive("GET /r HTTP/1.1\r\n");
         for(int i = 0; i < 4; i++) {
-            std::this_thread::sleep_for(10ms);
+            f.clock().advance(10ms);
             f.receive("X: y\r\n");
         }
         f.tick();
@@ -1262,7 +1306,7 @@ TEST_CASE("HttpHostRfcTests: timeouts") {
             co_return HttpResponse{};
         });
         f.receive("GET /slow HTTP/1.1\r\nHost: example.org\r\n\r\n");
-        std::this_thread::sleep_for(20ms);
+        f.clock().advance(20ms);
         f.tick();
         REQUIRE(f.sent().empty());
         mayFinish.set();
@@ -1273,7 +1317,7 @@ TEST_CASE("HttpHostRfcTests: timeouts") {
     SECTION("0 disables a timeout") {
         HttpHostFixture f{timeouts(0, 0, 5), {}, true};
         f.receive("GET /r HTTP/1.1\r\nHo");
-        std::this_thread::sleep_for(20ms);
+        f.clock().advance(24h);
         f.tick();
         REQUIRE(f.sent().empty());
         REQUIRE(!f.closed());
@@ -1768,7 +1812,7 @@ TEST_CASE("HttpHostRfcTests: closing an upgraded connection in the handler linge
     REQUIRE(f.response().status == 200);
     REQUIRE(f.conn->getService().sendShutdown);
     REQUIRE(!f.stopped());
-    std::this_thread::sleep_for(20ms);
+    f.clock().advance(5ms);
     f.tick();
     REQUIRE(f.stopped());
 }
@@ -1922,6 +1966,31 @@ TEST_CASE("HttpHostRfcTests: absolute-form OPTIONS without a path is OPTIONS *")
     REQUIRE(resps[1].status == 200);
     REQUIRE(resps[1].headers.find("Allow")->second == resps[0].headers.find("Allow")->second);
     REQUIRE(resps[2].status == 404);
+}
+
+TEST_CASE("HttpHostRfcTests: a handler that finishes after the host lost its clock") {
+    // The IClock is required: losing it stops the host, but a handler that was waiting still finishes afterwards
+    HttpHostFixture f{timeouts(60'000, 60'000, 60'000), {}, true};
+    AsyncManualResetEvent mayFinish;
+    f.addRoute(HttpMethod::get, "/slow", [&mayFinish](HttpRequest &) -> Task<HttpResponse> {
+        co_await mayFinish;
+        co_return HttpResponse{.status = HttpStatus::ok, .contentType = {}, .body = {}, .headers = {{"ETag", "\"a\""}}};
+    });
+    f.receive("GET /slow HTTP/1.1\r\nHost: example.org\r\nIf-None-Match: \"a\"\r\n\r\n");
+    REQUIRE(f.sent().empty());
+    // like the DependencyManager: a required dependency going away stops the host first
+    REQUIRE(f.svc->setInjected());
+    REQUIRE(f.svc->setUninjected());
+    auto stop = f.svc->stop();
+    REQUIRE(stop.begin().get_finished());
+    f.removeDependency(f.clockManager);
+    mayFinish.set();
+    f.runEvents();
+    // without a clock there is no Date (RFC 9110 6.6.1), and the preconditions aren't evaluated anymore
+    for(auto const &msg : f.sent()) {
+        REQUIRE(msg.find("\r\nDate:") == std::string::npos);
+        REQUIRE(msg.starts_with("HTTP/1.1 200 "));
+    }
 }
 
 TEST_CASE("HttpHostRfcTests: lingering connections are closed when the timer factory goes away") {
@@ -2156,7 +2225,7 @@ TEST_CASE("HttpHostRfcTests: errors to HEAD requests have no content") {
     SECTION("a HEAD request that takes too long") {
         HttpHostFixture f{timeouts(60'000, 5, 60'000), {}, true};
         f.receive("HEAD /r HTTP/1.1\r\nHost: exa");
-        std::this_thread::sleep_for(20ms);
+        f.clock().advance(5ms);
         f.tick();
         auto resp = f.response();
         REQUIRE(resp.status == 408);

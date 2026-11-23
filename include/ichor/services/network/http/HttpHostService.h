@@ -7,6 +7,7 @@
 #include <ichor/services/network/IConnectionService.h>
 #include <ichor/services/logging/Logger.h>
 #include <ichor/services/timer/ITimerFactory.h>
+#include <ichor/services/clock/IClock.h>
 #include <ichor/event_queues/IEventQueue.h>
 #include <tl/expected.h>
 #include <ichor/ScopedServiceProxy.h>
@@ -32,6 +33,8 @@ namespace Ichor::v1 {
      *   according to If-None-Match, If-Modified-Since, If-Match and If-Unmodified-Since. Routes for other methods have to evaluate those themselves.
      * - Streaming routes (addStreamingRoute) send their content chunked, or close-delimited to HTTP/1.0 clients, and can take a connection over
      *   after a 101 Switching Protocols or a 2xx response to CONNECT.
+     * - The time comes from an IClock (a required dependency, e.g. a ChronoClock): the Date of responses, the timeouts below and the century of
+     *   two-digit years in conditional requests.
      * - With an ITimerFactory (an optional dependency), idle connections are closed, requests that take too long to arrive are answered with
      *   408 Request Timeout, and connections are closed gracefully: the sending side first, then waiting for the client to close, so that a client
      *   that is still sending doesn't lose the last response to a reset (RFC 9112 9.6). Without one, connections are closed right away.
@@ -167,6 +170,9 @@ namespace Ichor::v1 {
         void addDependencyInstance(Ichor::ScopedServiceProxy<IEventQueue*> q, IService &isvc);
         void removeDependencyInstance(Ichor::ScopedServiceProxy<IEventQueue*> q, IService &isvc);
 
+        void addDependencyInstance(Ichor::ScopedServiceProxy<IClock*> clock, IService &isvc);
+        void removeDependencyInstance(Ichor::ScopedServiceProxy<IClock*> clock, IService &isvc);
+
         void addDependencyInstance(Ichor::ScopedServiceProxy<IHostService*> c, IService &isvc);
         void removeDependencyInstance(Ichor::ScopedServiceProxy<IHostService*> c, IService &isvc);
 
@@ -215,6 +221,7 @@ namespace Ichor::v1 {
         unordered_map<HttpMethod, unordered_map<std::unique_ptr<RouteMatcher>, RouteHandler>> _handlers{};
         Ichor::ScopedServiceProxy<ILogger*> _logger {};
         Ichor::ScopedServiceProxy<IEventQueue*> _queue ;
+        Ichor::ScopedServiceProxy<IClock*> _clock {};
         Ichor::ScopedServiceProxy<ITimerFactory*> _timerFactory {};
         tl::optional<TimerRef> _timeoutTimer{};
         unordered_set<ServiceIdType, ServiceIdHash> _hostServiceIds;

@@ -1,5 +1,6 @@
 #include "OneService.h"
 #include "OtherService.h"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullFrameworkLogger.h>
 #include <ichor/ichor-mimalloc.h>
@@ -69,6 +70,7 @@ int main(int argc, char *argv[]) {
 #elif defined(SDEVENT_EXAMPLE)
         auto *loop = queue->createEventLoop();
 #endif
+        dmOne.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
         dmOne.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
 #endif
@@ -90,6 +92,7 @@ int main(int argc, char *argv[]) {
 #elif defined(SDEVENT_EXAMPLE)
         auto *loop = queue->createEventLoop();
 #endif
+        dmTwo.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
         dmTwo.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
 #endif

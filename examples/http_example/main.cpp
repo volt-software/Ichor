@@ -1,6 +1,7 @@
 #include "UsingHttpService.h"
 #include "../common/TestMsgGlazeSerializer.h"
 #include "../common/lyra.hpp"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/services/logging/NullLogger.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/network/ClientFactory.h>
@@ -99,6 +100,7 @@ int main(int argc, char *argv[]) {
         return -1;
     }
 #endif
+    dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
     dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
 #endif

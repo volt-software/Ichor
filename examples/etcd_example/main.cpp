@@ -1,4 +1,5 @@
 #include "UsingEtcdService.h"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullFrameworkLogger.h>
 #include <ichor/services/etcd/EtcdV2Service.h>
@@ -60,6 +61,7 @@ int main(int argc, char *argv[]) {
         return -1;
     }
 #endif
+    dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
     dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
 #endif

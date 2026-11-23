@@ -1,6 +1,7 @@
 // HttpHostService over real sockets, with a raw socket as client: what only shows up in the TCP stack, such as closing gracefully.
 #include "Common.h"
 #include "Support/FreePort.h"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullLogger.h>
@@ -185,6 +186,7 @@ TEST_CASE("HttpHostSocketTests") {
         dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, priorityToEnsureHostStartingFirst);
         dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>({}, priorityToEnsureHostStartingFirst);
         dm.createServiceManager<TFFIMPL>(Properties{}, priorityToEnsureHostStartingFirst);
+        dm.createServiceManager<ChronoClock, IClock>(Properties{}, priorityToEnsureHostStartingFirst);
         dm.createServiceManager<HOSTIMPL, IHostService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(port)}}, priorityToEnsureHostStartingFirst);
         dm.createServiceManager<HttpHostService, IHttpHostService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(port)},
                                                                               {"IdleTimeoutMs", Ichor::v1::make_any<uint64_t>(300ULL)}, {"RequestTimeoutMs", Ichor::v1::make_any<uint64_t>(300ULL)},

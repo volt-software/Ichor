@@ -5,6 +5,8 @@
 // #include "FakeLifecycleManager.h"
 // #include "Mocks/ServiceMock.h"
 #include <ichor/services/network/http/HttpHostService.h>
+#include <ichor/services/clock/ManualClock.h>
+#include <ichor/dependency_management/LifecycleManager.h>
 #include <ichor/services/network/http/HttpRequestParser.h>
 
 #include <ichor/dependency_management/InternalServiceLifecycleManager.h>
@@ -439,7 +441,7 @@ std::string withoutDate(std::string_view msg) {
     auto const start = msg.find("\r\nDate: ");
     REQUIRE(start != std::string_view::npos);
     auto const end = msg.find("\r\n", start + 2);
-    REQUIRE(Ichor::v1::Detail::parseHttpDate(msg.substr(start + 8, end - start - 8)));
+    REQUIRE(Ichor::v1::Detail::parseHttpDate(msg.substr(start + 8, end - start - 8), std::chrono::system_clock::now()));
     return std::string{msg.substr(0, start)} + std::string{msg.substr(end)};
 }
 
@@ -453,6 +455,7 @@ TEST_CASE("HttpHostTests Missing properties") {
     Ichor::v1::Detail::DependencyLifecycleManager<LoggerMock, ILogger> logger{{}};
     Ichor::v1::Detail::DependencyLifecycleManager<ConnectionServiceMock<IHostConnectionService>, IHostConnectionService> conn{{}};
     Ichor::v1::Detail::DependencyLifecycleManager<HostServiceMock, IHostService> host{Properties{props}};
+    Ichor::v1::Detail::LifecycleManager<ManualClock, IClock> clock{{}};
     Ichor::v1::Detail::DependencyLifecycleManager<HttpHostService, IHttpHostService> svc{std::move(props)};
 
     conn.getService().is_client = false;
@@ -460,6 +463,8 @@ TEST_CASE("HttpHostTests Missing properties") {
     auto ret = svc.dependencyOnline(&q);
     REQUIRE(ret == StartBehaviour::DONE);
     ret = svc.dependencyOnline(&logger);
+    REQUIRE(ret == StartBehaviour::DONE);
+    ret = svc.dependencyOnline(&clock);
     REQUIRE(ret == StartBehaviour::DONE);
     ret = svc.dependencyOnline(&host);
     REQUIRE(ret == StartBehaviour::STARTED);
@@ -483,6 +488,7 @@ TEST_CASE("HttpHostTests") {
     Ichor::v1::Detail::DependencyLifecycleManager<LoggerMock, ILogger> logger{{}};
     Ichor::v1::Detail::DependencyLifecycleManager<HostServiceMock, IHostService> host{Properties{props}};
     Ichor::v1::Detail::DependencyLifecycleManager<ConnectionServiceMock<IHostConnectionService>, IHostConnectionService> conn{{{"TcpHostService", Ichor::v1::make_any<ServiceIdType>(host.getService().getServiceId())}}};
+    Ichor::v1::Detail::LifecycleManager<ManualClock, IClock> clock{{}};
     Ichor::v1::Detail::DependencyLifecycleManager<HttpHostService, IHttpHostService> svc{std::move(props)};
 
     conn.getService().is_client = false;
@@ -490,6 +496,8 @@ TEST_CASE("HttpHostTests") {
     auto ret = svc.dependencyOnline(&q);
     REQUIRE(ret == StartBehaviour::DONE);
     ret = svc.dependencyOnline(&logger);
+    REQUIRE(ret == StartBehaviour::DONE);
+    ret = svc.dependencyOnline(&clock);
     REQUIRE(ret == StartBehaviour::DONE);
     ret = svc.dependencyOnline(&host);
     REQUIRE(ret == StartBehaviour::STARTED);

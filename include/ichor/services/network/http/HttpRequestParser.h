@@ -95,8 +95,9 @@ namespace Ichor::v1::Detail {
 
     /// Formats t as an IMF-fixdate, e.g. "Sun, 06 Nov 1994 08:49:37 GMT" (RFC 9110 5.6.7)
     [[nodiscard]] std::string formatHttpDate(std::chrono::system_clock::time_point t);
-    /// Parses an HTTP-date in any of the three formats a recipient has to accept: IMF-fixdate, RFC 850 and asctime (RFC 9110 5.6.7)
-    [[nodiscard]] tl::optional<std::chrono::sys_seconds> parseHttpDate(std::string_view date);
+    /// Parses an HTTP-date in any of the three formats a recipient has to accept: IMF-fixdate, RFC 850 and asctime (RFC 9110 5.6.7).
+    /// now decides the century of the two-digit years of RFC 850 dates.
+    [[nodiscard]] tl::optional<std::chrono::sys_seconds> parseHttpDate(std::string_view date, std::chrono::system_clock::time_point now);
 
     /// tchar (RFC 9110 5.6.2)
     [[nodiscard]] bool isHttpTokenChar(char c) noexcept;

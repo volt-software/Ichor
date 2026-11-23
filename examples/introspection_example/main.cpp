@@ -1,3 +1,4 @@
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/event_queues/PriorityQueue.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullFrameworkLogger.h>
@@ -34,6 +35,7 @@ int main(int argc, char *argv[]) {
     auto start = std::chrono::steady_clock::now();
     auto queue = std::make_unique<PriorityQueue>();
     auto &dm = queue->getManager();
+    dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
     dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
 #endif

@@ -96,11 +96,11 @@ namespace {
     }
 
     /// Evaluates the preconditions of a GET or HEAD request against its 2xx response, in the order of RFC 9110 13.2.2
-    tl::optional<HttpStatus> evaluatePreconditions(HttpHeaders const &request, HttpHeaders const &response) {
+    tl::optional<HttpStatus> evaluatePreconditions(HttpHeaders const &request, HttpHeaders const &response, std::chrono::system_clock::time_point now) {
         auto const etagIt = response.find("ETag");
         auto const etag = etagIt == response.end() ? tl::nullopt : parseEntityTag(etagIt->second);
         auto const lastModifiedIt = response.find("Last-Modified");
-        auto const lastModified = lastModifiedIt == response.end() ? tl::nullopt : Ichor::v1::Detail::parseHttpDate(lastModifiedIt->second);
+        auto const lastModified = lastModifiedIt == response.end() ? tl::nullopt : Ichor::v1::Detail::parseHttpDate(lastModifiedIt->second, now);
 
         auto const ifMatch = request.find("If-Match");
         if(ifMatch != request.end()) {
@@ -109,7 +109,7 @@ namespace {
             }
         } else if(auto const ifUnmodifiedSince = request.find("If-Unmodified-Since"); ifUnmodifiedSince != request.end() && lastModified) {
             // An invalid date is ignored
-            auto const date = Ichor::v1::Detail::parseHttpDate(ifUnmodifiedSince->second);
+            auto const date = Ichor::v1::Detail::parseHttpDate(ifUnmodifiedSince->second, now);
             if(date && *lastModified > *date) {
                 return HttpStatus::precondition_failed;
             }
@@ -121,7 +121,7 @@ namespace {
                 return HttpStatus::not_modified;
             }
         } else if(auto const ifModifiedSince = request.find("If-Modified-Since"); ifModifiedSince != request.end() && lastModified) {
-            auto const date = Ichor::v1::Detail::parseHttpDate(ifModifiedSince->second);
+            auto const date = Ichor::v1::Detail::parseHttpDate(ifModifiedSince->second, now);
             if(date && *lastModified <= *date) {
                 return HttpStatus::not_modified;
             }
@@ -417,6 +417,7 @@ namespace Ichor::v1::Detail {
 Ichor::v1::HttpHostService::HttpHostService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)) {
     reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED);
     reg.registerDependency<IEventQueue>(this, DependencyFlags::REQUIRED);
+    reg.registerDependency<IClock>(this, DependencyFlags::REQUIRED);
     reg.registerDependency<IHostService>(this, DependencyFlags::REQUIRED, getProperties());
     reg.registerDependency<IHostConnectionService>(this, DependencyFlags::ALLOW_MULTIPLE);
     // Optional: without one there are no timeouts and connections are closed right away
@@ -499,6 +500,14 @@ void Ichor::v1::HttpHostService::addDependencyInstance(Ichor::ScopedServiceProxy
 
 void Ichor::v1::HttpHostService::removeDependencyInstance(Ichor::ScopedServiceProxy<ILogger*>, IService &) {
     _logger = nullptr;
+}
+
+void Ichor::v1::HttpHostService::addDependencyInstance(Ichor::ScopedServiceProxy<IClock*> clock, IService &) {
+    _clock = std::move(clock);
+}
+
+void Ichor::v1::HttpHostService::removeDependencyInstance(Ichor::ScopedServiceProxy<IClock*>, IService &) {
+    _clock = nullptr;
 }
 
 void Ichor::v1::HttpHostService::addDependencyInstance(Ichor::ScopedServiceProxy<IEventQueue*> q, IService &) {
@@ -783,8 +792,9 @@ Ichor::Task<bool> Ichor::v1::HttpHostService::handleRequest(ServiceIdType id, De
     auto response = co_await handler(httpRequest);
 
     auto const status = static_cast<uint_fast16_t>(response.status);
-    if((request.method == HttpMethod::get || request.method == HttpMethod::head) && status >= 200 && status < 300) {
-        if(auto precondition = evaluatePreconditions(httpRequest.headers, response.headers)) {
+    // Without an IClock this host stopped while the handler ran
+    if(_clock != nullptr && (request.method == HttpMethod::get || request.method == HttpMethod::head) && status >= 200 && status < 300) {
+        if(auto precondition = evaluatePreconditions(httpRequest.headers, response.headers, _clock->systemNow())) {
             response.status = *precondition;
             // A Content-Length the handler set for content it did send isn't the host's to pass on, only a HEAD route's (RFC 9110 8.6)
             if(!response.body.empty()) {
@@ -929,9 +939,10 @@ Ichor::v1::HttpHostService::SerializedResponse Ichor::v1::HttpHostService::seria
     auto statusText = ICHOR_STATUS_MATCHING.find(response.status);
     // The reason phrase can be empty (RFC 9112 4)
     fmt::format_to(FmtU8Inserter(msg), "HTTP/1.1 {} {}\r\n", status, statusText == ICHOR_STATUS_MATCHING.end() ? ""sv : statusText->second);
-    // An origin server with a clock has to send Date (RFC 9110 6.6.1)
-    if(response.headers.find("Date") == response.headers.end()) {
-        fmt::format_to(FmtU8Inserter(msg), "Date: {}\r\n", Detail::formatHttpDate(std::chrono::system_clock::now()));
+    // An origin server with a clock has to send Date, one without must not (RFC 9110 6.6.1). Only a handler that finishes after this host
+    // stopped and its IClock went away gets here without one.
+    if(_clock != nullptr && response.headers.find("Date") == response.headers.end()) {
+        fmt::format_to(FmtU8Inserter(msg), "Date: {}\r\n", Detail::formatHttpDate(_clock->systemNow()));
     }
     if(_sendServerHeader && response.headers.find("Server") == response.headers.end()) {
         fmt::format_to(FmtU8Inserter(msg), "Server: Ichor\r\n");
@@ -1057,7 +1068,8 @@ void Ichor::v1::HttpHostService::closeConnection(ServiceIdType id) {
     // its side, which stops the connection service, or the linger timeout (RFC 9112 9.6)
     connection->second->shutdownSend();
     state.phase = ConnectionPhase::LINGERING;
-    state.deadline = std::chrono::steady_clock::now() + _lingerTimeout;
+    // _timeoutTimer is only set while started, when there is an IClock
+    state.deadline = _clock->steadyNow() + _lingerTimeout;
 }
 
 void Ichor::v1::HttpHostService::stopConnection(ServiceIdType id) {
@@ -1073,12 +1085,10 @@ void Ichor::v1::HttpHostService::stopConnection(ServiceIdType id) {
 }
 
 void Ichor::v1::HttpHostService::setIdleOrRequestPhase(ConnectionState &state) {
-    if(state.pending().empty()) {
-        state.phase = ConnectionPhase::IDLE;
-        state.deadline = std::chrono::steady_clock::now() + _idleTimeout;
-    } else {
-        state.phase = ConnectionPhase::REQUEST;
-        state.deadline = std::chrono::steady_clock::now() + _requestTimeout;
+    state.phase = state.pending().empty() ? ConnectionPhase::IDLE : ConnectionPhase::REQUEST;
+    // A handler can finish after this host stopped and its IClock went away, nothing checks the deadlines anymore by then
+    if(_clock != nullptr) {
+        state.deadline = _clock->steadyNow() + (state.phase == ConnectionPhase::IDLE ? _idleTimeout : _requestTimeout);
     }
 }
 
@@ -1114,7 +1124,7 @@ void Ichor::v1::HttpHostService::checkTimeouts() {
     if(!_started) {
         return;
     }
-    auto const now = std::chrono::steady_clock::now();
+    auto const now = _clock->steadyNow();
     std::vector<ServiceIdType> idle;
     std::vector<ServiceIdType> requests;
     std::vector<ServiceIdType> lingering;

@@ -5,6 +5,7 @@
 #include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <ichor/coroutines/AsyncReturningManualResetEvent.h>
 #include <ichor/services/logging/Logger.h>
+#include <ichor/services/clock/IClock.h>
 #include <boost/beast.hpp>
 #include <boost/beast/ssl.hpp>
 #include <boost/asio/spawn.hpp>
@@ -61,6 +62,8 @@ namespace Ichor::Boost::v1 {
         void removeDependencyInstance(Ichor::ScopedServiceProxy<Ichor::v1::ILogger*> logger, IService&);
         void addDependencyInstance(Ichor::ScopedServiceProxy<IBoostAsioQueue*> q, IService&);
         void removeDependencyInstance(Ichor::ScopedServiceProxy<IBoostAsioQueue*> q, IService&);
+        void addDependencyInstance(Ichor::ScopedServiceProxy<Ichor::v1::IClock*> clock, IService&);
+        void removeDependencyInstance(Ichor::ScopedServiceProxy<Ichor::v1::IClock*> clock, IService&);
 
         void fail(beast::error_code, char const* what);
         void connect(tcp::endpoint const &endpoint, net::yield_context yield);
@@ -81,6 +84,7 @@ namespace Ichor::Boost::v1 {
         boost::circular_buffer<Detail::ConnectionOutboxMessage> _outbox{10};
         AsyncManualResetEvent _startStopEvent{};
         Ichor::ScopedServiceProxy<IBoostAsioQueue*> _queue ;
+        Ichor::ScopedServiceProxy<Ichor::v1::IClock*> _clock {};
         bool _debug{};
         uint64_t _tryConnectIntervalMs{100};
         uint64_t _timeoutMs{10'000};

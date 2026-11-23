@@ -1,5 +1,6 @@
 #include "Common.h"
 #include "Support/FreePort.h"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <ichor/services/logging/LoggerFactory.h>
@@ -94,6 +95,7 @@ TEST_CASE("HttpEndToEndTests_boost") {
             dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
             dm.createServiceManager<TestMsgGlazeSerializer, ISerializer<TestMsg>>();
             dm.createServiceManager<RegexJsonMsgSerializer, ISerializer<RegexJsonMsg>>();
+            dm.createServiceManager<ChronoClock, IClock>();
             dm.createServiceManager<HTTPHOSTIMPL, IHttpHostService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1")}, {"Port", Ichor::v1::make_any<uint16_t>(port)}});
             dm.createServiceManager<ClientFactory<HTTPCONNIMPL, IHttpConnectionService>, IClientFactory<IHttpConnectionService>>();
 #ifdef TEST_URING
@@ -227,6 +229,7 @@ TEST_CASE("HttpEndToEndTests_boost") {
             dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
             dm.createServiceManager<TestMsgGlazeSerializer, ISerializer<TestMsg>>();
             dm.createServiceManager<RegexJsonMsgSerializer, ISerializer<RegexJsonMsg>>();
+            dm.createServiceManager<ChronoClock, IClock>();
             dm.createServiceManager<Boost::v1::HttpHostService, IHttpHostService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1")}, {"Port", Ichor::v1::make_any<uint16_t>(port)}, {"SslKey", Ichor::v1::make_any<std::string>(key)}, {"SslCert", Ichor::v1::make_any<std::string>(cert)}});
             dm.createServiceManager<ClientFactory<Boost::v1::HttpConnectionService, IHttpConnectionService>, IClientFactory<IHttpConnectionService>>();
             dm.createServiceManager<HttpThreadService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1")}, {"Port", Ichor::v1::make_any<uint16_t>(port)}, {"ConnectOverSsl", Ichor::v1::make_any<bool>(true)}, {"RootCA", Ichor::v1::make_any<std::string>(cert)}});

@@ -1,6 +1,7 @@
 #include "PongService.h"
 #include "PingMsgJsonSerializer.h"
 #include "../common/lyra.hpp"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullLogger.h>
 #include <ichor/ichor-mimalloc.h>
@@ -96,6 +97,7 @@ int main(int argc, char *argv[]) {
     }
 #endif
 
+    dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
     dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
 #endif

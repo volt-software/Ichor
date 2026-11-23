@@ -123,6 +123,8 @@ With an `ITimerFactory` available (e.g. a `TimerFactoryFactory` or `IOUringTimer
 
 A timeout of 0 disables it. Without an `ITimerFactory`, there are no timeouts and connections are closed right away.
 
+The timeouts and the `Date` of responses use the `IClock` that `HttpHostService` requires, normally a `ChronoClock`. Tests can register a `ManualClock` instead and advance it, rather than sleeping.
+
 ## Streaming responses
 
 A streaming route sends its response in parts, e.g. for server-sent events or large generated content:

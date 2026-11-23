@@ -8,6 +8,7 @@
 Ichor::v1::EventStatisticsService::EventStatisticsService(DependencyRegister &reg, Properties props) : AdvancedService<EventStatisticsService>(std::move(props)) {
     reg.registerDependency<ITimerFactory>(this, DependencyFlags::REQUIRED);
     reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED);
+    reg.registerDependency<IClock>(this, DependencyFlags::REQUIRED);
 }
 
 Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::EventStatisticsService::start() {
@@ -71,7 +72,7 @@ Ichor::Task<void> Ichor::v1::EventStatisticsService::stop() {
 }
 
 bool Ichor::v1::EventStatisticsService::preInterceptEvent(Event const &evt) {
-    _startProcessingTimestamp = std::chrono::steady_clock::now();
+    _startProcessingTimestamp = _clock->steadyNow();
 
     auto evtType = evt.get_type();
     if(!_eventTypeToNameMapper.contains(evtType)) {
@@ -86,7 +87,7 @@ void Ichor::v1::EventStatisticsService::postInterceptEvent(Event const &evt, boo
         return;
     }
 
-    auto now = std::chrono::steady_clock::now();
+    auto now = _clock->steadyNow();
     auto processingTime = now - _startProcessingTimestamp;
     auto evtType = evt.get_type();
     auto statistics = _recentEventStatistics.find(evtType);
@@ -130,8 +131,16 @@ void Ichor::v1::EventStatisticsService::removeDependencyInstance(Ichor::ScopedSe
     _timerFactory = nullptr;
 }
 
+void Ichor::v1::EventStatisticsService::addDependencyInstance(Ichor::ScopedServiceProxy<IClock*> clock, IService &) {
+    _clock = std::move(clock);
+}
+
+void Ichor::v1::EventStatisticsService::removeDependencyInstance(Ichor::ScopedServiceProxy<IClock*>, IService &) {
+    _clock = nullptr;
+}
+
 void Ichor::v1::EventStatisticsService::calculateAverage() {
-    int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(_clock->steadyNow().time_since_epoch()).count();
     decltype(_recentEventStatistics) newVec{};
     newVec.swap(_recentEventStatistics);
     _recentEventStatistics.clear();

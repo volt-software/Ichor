@@ -1,6 +1,7 @@
 #ifdef ICHOR_USE_HIREDIS
 
 #include "Common.h"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/event_queues/PriorityQueue.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/redis/HiredisService.h>
@@ -25,6 +26,7 @@ TEST_CASE("RedisTests") {
         std::thread t([&]() {
             Ichor::v1::Detail::_local_dm = &dm;
             dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>(Properties{{"LogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}}, 10);
+            dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
             dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
 #endif

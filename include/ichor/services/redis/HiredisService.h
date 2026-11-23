@@ -8,6 +8,7 @@
 #include <ichor/event_queues/IEventQueue.h>
 #include <ichor/services/logging/Logger.h>
 #include <ichor/services/timer/ITimerFactory.h>
+#include <ichor/services/clock/IClock.h>
 #include <ichor/stl/StringUtils.h>
 #include <hiredis/hiredis.h>
 #include <ichor/ScopedServiceProxy.h>
@@ -64,6 +65,9 @@ namespace Ichor::v1 {
         void addDependencyInstance(Ichor::ScopedServiceProxy<ITimerFactory*> logger, IService&);
         void removeDependencyInstance(Ichor::ScopedServiceProxy<ITimerFactory*> logger, IService&);
 
+        void addDependencyInstance(Ichor::ScopedServiceProxy<IClock*> clock, IService&);
+        void removeDependencyInstance(Ichor::ScopedServiceProxy<IClock*> clock, IService&);
+
         void addDependencyInstance(Ichor::ScopedServiceProxy<IEventQueue*> queue, IService&);
         void removeDependencyInstance(Ichor::ScopedServiceProxy<IEventQueue*> queue, IService&);
 
@@ -77,6 +81,7 @@ namespace Ichor::v1 {
         AsyncManualResetEvent _disconnectEvt{};
         Ichor::ScopedServiceProxy<ITimerFactory*> _timerFactory {};
         Ichor::ScopedServiceProxy<IEventQueue*> _queue {};
+        Ichor::ScopedServiceProxy<IClock*> _clock {};
         tl::optional<TimerRef> _timeoutTimer{};
         tl::optional<TimerRef> _pollTimer{};
         std::vector<NameHashType> _queuedResponseTypes{};
@@ -86,7 +91,7 @@ namespace Ichor::v1 {
         uint64_t _pollIntervalMs{10};
         uint64_t _tryConnectIntervalMs{100};
         uint64_t _timeoutMs{10'000};
-        uint64_t _timeWhenDisconnected{};
+        std::chrono::steady_clock::time_point _timeWhenDisconnected{};
     };
 }
 

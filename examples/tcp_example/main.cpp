@@ -1,5 +1,6 @@
 #include "UsingTcpService.h"
 #include "../common/TestMsgGlazeSerializer.h"
+#include <ichor/services/clock/ChronoClock.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/network/ClientFactory.h>
 #include <ichor/services/serialization/ISerializer.h>
@@ -65,6 +66,7 @@ int main(int argc, char *argv[]) {
 
     uint64_t priorityToEnsureHostStartingFirst = 51;
 
+    dm.createServiceManager<ChronoClock, IClock>(Properties{}, priorityToEnsureHostStartingFirst);
 #ifdef ICHOR_USE_SPDLOG
     dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>(Properties{}, priorityToEnsureHostStartingFirst);
 #endif

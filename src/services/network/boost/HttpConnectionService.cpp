@@ -9,6 +9,7 @@
 Ichor::Boost::v1::HttpConnectionService::HttpConnectionService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)) {
     reg.registerDependency<Ichor::v1::ILogger>(this, DependencyFlags::REQUIRED);
     reg.registerDependency<IBoostAsioQueue>(this, DependencyFlags::REQUIRED);
+    reg.registerDependency<Ichor::v1::IClock>(this, DependencyFlags::REQUIRED);
 }
 
 Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::Boost::v1::HttpConnectionService::start() {
@@ -98,6 +99,14 @@ void Ichor::Boost::v1::HttpConnectionService::addDependencyInstance(Ichor::Scope
 
 void Ichor::Boost::v1::HttpConnectionService::removeDependencyInstance(Ichor::ScopedServiceProxy<IBoostAsioQueue*>, IService&) {
     _queue = nullptr;
+}
+
+void Ichor::Boost::v1::HttpConnectionService::addDependencyInstance(Ichor::ScopedServiceProxy<Ichor::v1::IClock*> clock, IService&) {
+    _clock = std::move(clock);
+}
+
+void Ichor::Boost::v1::HttpConnectionService::removeDependencyInstance(Ichor::ScopedServiceProxy<Ichor::v1::IClock*>, IService&) {
+    _clock = nullptr;
 }
 
 void Ichor::Boost::v1::HttpConnectionService::setPriority(uint64_t priority) {
@@ -325,8 +334,8 @@ void Ichor::Boost::v1::HttpConnectionService::connect(tcp::endpoint const &endpo
 
         // Make the connection on the IP address we get from a lookup
         bool connected{};
-        auto timeoutAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(_timeoutMs);
-        while(!_quit && !_queue->fibersShouldStop() && std::chrono::steady_clock::now() < timeoutAt) {
+        auto timeoutAt = _clock->steadyNow() + std::chrono::milliseconds(_timeoutMs);
+        while(!_quit && !_queue->fibersShouldStop() && _clock->steadyNow() < timeoutAt) {
             beast::get_lowest_layer(*_sslStream).async_connect(results, yield[ec]);
             if (ec) {
                 net::steady_timer t{_queue->getContext()};
@@ -360,8 +369,8 @@ void Ichor::Boost::v1::HttpConnectionService::connect(tcp::endpoint const &endpo
 
         // Make the connection on the IP address we get from a lookup
         bool connected{};
-        auto timeoutAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(_timeoutMs);
-        while(!_quit && !_queue->fibersShouldStop() && std::chrono::steady_clock::now() < timeoutAt) {
+        auto timeoutAt = _clock->steadyNow() + std::chrono::milliseconds(_timeoutMs);
+        while(!_quit && !_queue->fibersShouldStop() && _clock->steadyNow() < timeoutAt) {
             _httpStream->async_connect(results, yield[ec]);
             if (ec) {
                 net::steady_timer t{_queue->getContext()};
