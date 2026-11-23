@@ -335,8 +335,11 @@ TEST_CASE("QueueTests") {
             auto buf = queue->createProvidedBuffer(entries, 4096);
             REQUIRE(buf);
             REQUIRE(!abortsInChild([&]() { (void)buf->readMemory(entries - 1); }));
-            REQUIRE(abortsInChild([&]() { (void)buf->readMemory(entries); }));
-            REQUIRE(abortsInChild([&]() { buf->markEntryAvailableAgain(entries); }));
+            // The bounds are checked with ICHOR_ASSERT, without hardening or internal debugging these would just be out of bounds
+            if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
+                REQUIRE(abortsInChild([&]() { (void)buf->readMemory(entries); }));
+                REQUIRE(abortsInChild([&]() { buf->markEntryAvailableAgain(entries); }));
+            }
         }
     }
 
