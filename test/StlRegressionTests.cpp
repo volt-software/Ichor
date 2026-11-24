@@ -690,9 +690,12 @@ TEST_CASE("STL regression tests: errno mapping") {
         REQUIRE(mapErrnoToError(ECONNREFUSED) == IOError::CONNECTION_REFUSED);
         REQUIRE(mapErrnoToError(ETIMEDOUT) == IOError::TIMED_OUT);
         REQUIRE(mapErrnoToError(ENOENT) == IOError::FILE_DOES_NOT_EXIST);
+        // e.g. binding a port another socket has: used to be FAILED, which didn't say why
+        REQUIRE(mapErrnoToError(EADDRINUSE) == IOError::ADDRESS_IN_USE);
         REQUIRE(mapErrnoToError(0) == IOError::FAILED);
         REQUIRE(fmt::format("{}", IOError::TIMED_OUT) == "TIMED_OUT");
         REQUIRE(fmt::format("{}", IOError::BAD_ADDRESS) == "BAD_ADDRESS");
+        REQUIRE(fmt::format("{}", IOError::ADDRESS_IN_USE) == "ADDRESS_IN_USE");
     }
 
     REQUIRE(liveTracked.empty());

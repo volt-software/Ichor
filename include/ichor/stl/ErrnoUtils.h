@@ -57,7 +57,9 @@ namespace Ichor::v1 {
         // sockets/pipes
         BROKEN_PIPE,
         CONNECTION_REFUSED,
-        TIMED_OUT
+        TIMED_OUT,
+        // sockets
+        ADDRESS_IN_USE
     };
 
     /*
@@ -91,6 +93,8 @@ namespace Ichor::v1 {
             return IOError::CONNECTION_REFUSED;
         } else if(err == ETIMEDOUT) {
             return IOError::TIMED_OUT;
+        } else if(err == EADDRINUSE) {
+            return IOError::ADDRESS_IN_USE;
         } else if(err == ELOOP) {
             return IOError::TOO_MANY_SYMBOLIC_LINKS;
         } else if(err == EMFILE) {
@@ -224,6 +228,8 @@ struct fmt::formatter<Ichor::v1::IOError> {
                 return fmt::format_to(ctx.out(), "CONNECTION_REFUSED");
             case Ichor::v1::IOError::TIMED_OUT:
                 return fmt::format_to(ctx.out(), "TIMED_OUT");
+            case Ichor::v1::IOError::ADDRESS_IN_USE:
+                return fmt::format_to(ctx.out(), "ADDRESS_IN_USE");
         }
         return fmt::format_to(ctx.out(), "error, please file a bug in Ichor");
     }
