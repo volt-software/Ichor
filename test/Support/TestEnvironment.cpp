@@ -1,4 +1,7 @@
 // Linked into every test executable (test/CMakeLists.txt): what lets ctest run the tests in parallel, each test case being its own process.
+// With mimalloc, also what makes the tests use it: it replaces malloc, operator new and the others, which has to be done in exactly one file
+// of a program.
+#include <ichor/ichor-mimalloc.h>
 #include <catch2/catch_user_config.hpp>
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
