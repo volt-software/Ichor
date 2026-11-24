@@ -6,6 +6,11 @@ option(ICHOR_SKIP_EXTERNAL_TESTS "When running tests in containers, etcd and red
 file(GLOB_RECURSE PROJECT_TEST_SOURCES ${ICHOR_TOP_DIR}/test/*.cpp)
 # Not tests themselves
 list(FILTER PROJECT_TEST_SOURCES EXCLUDE REGEX "/test/Support/")
+# Tests split over several files, which are compiled in parallel: <test>.cpp and the files in <test>/
+foreach(splitTest ServicesTests)
+    list(FILTER PROJECT_TEST_SOURCES EXCLUDE REGEX "/test/${splitTest}/")
+    file(GLOB ICHOR_TEST_SOURCES_${splitTest} ${ICHOR_TOP_DIR}/test/${splitTest}/*.cpp)
+endforeach()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-maybe-uninitialized ") # Catch2 has something that triggers gcc.
 endif()
@@ -20,8 +25,7 @@ target_compile_definitions(ichor_test_support PRIVATE CATCH_CONFIG_FAST_COMPILE)
 # Every test starts with including Common.h, which is most of the work of compiling the smaller ones (Catch2, DependencyManager.h): precompiled
 # once and shared. Not with clang-tidy, which would then not check what Common.h includes. The variants of a test (TEST_URING, ...) define a
 # macro that Common.h doesn't use, which compilers allow when using a precompiled header.
-# The precompiled header has its own target: Common.h defines functions, which would end up twice in a test that links the object of a source
-# compiled with it.
+# The precompiled header has its own target, so that it doesn't depend on which tests are built.
 # Not with gcc without optimizations: fmt then does #pragma GCC optimize("Og") between a push_options and a pop_options, which defines __OPTIMIZE__
 # and takes it away again, but gcc's precompiled header keeps it defined. The tests (and glibc's headers) would think they are optimized.
 set(ICHOR_TEST_PCH OFF)
@@ -35,7 +39,8 @@ if(NOT ICHOR_RUN_CLANG_TIDY AND NOT CMAKE_DISABLE_PRECOMPILE_HEADERS AND
 endif()
 
 function(ichor_add_test target source)
-    add_executable(${target} ${source} $<TARGET_OBJECTS:ichor_test_support>)
+    get_filename_component(sourceName ${source} NAME_WE)
+    add_executable(${target} ${source} ${ICHOR_TEST_SOURCES_${sourceName}} $<TARGET_OBJECTS:ichor_test_support>)
     target_link_libraries(${target} ${CMAKE_THREAD_LIBS_INIT})
     target_link_libraries(${target} ichor)
     target_link_libraries(${target} Catch2::Catch2WithMain)

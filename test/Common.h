@@ -10,13 +10,13 @@
 using namespace Ichor;
 using namespace Ichor::v1;
 
-void waitForRunning(DependencyManager &dm) {
+inline void waitForRunning(DependencyManager &dm) {
     while(!dm.isRunning()) {
         std::this_thread::sleep_for(1ms);
     }
 }
 
-void runForOrQueueEmpty(DependencyManager &dm) {
+inline void runForOrQueueEmpty(DependencyManager &dm) {
 #ifdef ICHOR_MUSL
     // likely that is run on a slower device or in emulation, requiring more time.
     std::this_thread::sleep_for(50ms);
