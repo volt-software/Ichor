@@ -125,13 +125,13 @@ TEST_CASE("ClockTests: a monotonic tick based clock") {
 TEST_CASE("ClockTests: services get the clock registered as IClock") {
     auto queue = std::make_unique<PriorityQueue>();
     auto &dm = queue->getManager();
-    ManualClock *manualClock{};
+    ServiceIdType clockId{};
 
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<ClockUser, IClockUser>();
-        manualClock = dm.createServiceManager<ManualClock, IClock>().get();
+        clockId = dm.createServiceManager<ManualClock, IClock>()->getServiceId();
         queue->start(CaptureSigInt);
     });
     Ichor::v1::Detail::_local_dm = nullptr;
@@ -142,7 +142,9 @@ TEST_CASE("ClockTests: services get the clock registered as IClock") {
     queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
         auto users = dm.getStartedServices<IClockUser>();
         REQUIRE(users.size() == 1);
-        manualClock->advance(42s);
+        auto clock = dm.getService<IClock>(clockId);
+        REQUIRE(clock);
+        static_cast<ManualClock*>(clock->first)->advance(42s);
         REQUIRE(users[0]->clock().steadyNow() == std::chrono::steady_clock::time_point{42s});
         dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
     });
