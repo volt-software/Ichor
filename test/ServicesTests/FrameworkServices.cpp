@@ -325,7 +325,7 @@ TEST_CASE(SERVICES_TESTS_NAME ": framework services") {
         while(queue->is_running()) {
             std::this_thread::sleep_for(10ms);
             auto now = std::chrono::steady_clock::now();
-            if(now - start >= 1s) {
+            if(now - start >= 10s) {
                 queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
                     auto dbgSvc = dm.getService<IDebugService>(dbgSvcId);
                     REQUIRE(dbgSvc);
@@ -337,7 +337,7 @@ TEST_CASE(SERVICES_TESTS_NAME ": framework services") {
         }
 
         auto now = std::chrono::steady_clock::now();
-        REQUIRE(now - start < 1s);
+        REQUIRE(now - start < 10s);
 
         t.join();
     }

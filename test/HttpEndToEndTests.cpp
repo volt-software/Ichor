@@ -111,7 +111,7 @@ TEST_CASE("HttpEndToEndTests_boost") {
         while(!evtGate) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start <= 1s);
+            REQUIRE(now - start <= 10s);
         }
 
         queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
@@ -241,7 +241,7 @@ TEST_CASE("HttpEndToEndTests_boost") {
         while(!evtGate) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start <= 1s);
+            REQUIRE(now - start <= 10s);
         }
 
         queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {

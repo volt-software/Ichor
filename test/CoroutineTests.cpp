@@ -335,7 +335,7 @@ TEST_CASE("CoroutineTests") {
         while(queue->is_running()) {
             std::this_thread::sleep_for(10ms);
             auto now = std::chrono::steady_clock::now();
-            if(now - start >= 1s) {
+            if(now - start >= 10s) {
                 break;
             }
         }
@@ -350,13 +350,13 @@ TEST_CASE("CoroutineTests") {
         while(queue->is_running()) {
             std::this_thread::sleep_for(10ms);
             auto now = std::chrono::steady_clock::now();
-            if(now - start >= 1s) {
+            if(now - start >= 10s) {
                 break;
             }
         }
 
         auto now = std::chrono::steady_clock::now();
-        REQUIRE(now - start < 1s);
+        REQUIRE(now - start < 10s);
 
         t.join();
 

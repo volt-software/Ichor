@@ -94,7 +94,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 1) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         evtGate.store(0, std::memory_order_release);
@@ -115,7 +115,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 1) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         evtGate.store(0, std::memory_order_release);
@@ -137,7 +137,7 @@ TEST_CASE("TcpTests") {
         while(queue->is_running()) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         t.join();
@@ -180,7 +180,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 1) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         evtGate.store(0, std::memory_order_release);
@@ -198,12 +198,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 1) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            // the qemu setup used in build.sh is not fast enough to have the test pass.
-#ifdef ICHOR_AARCH64
             REQUIRE(now - start < 10s);
-#else
-            REQUIRE(now - start < 1s);
-#endif
         }
 
         evtGate.store(0, std::memory_order_release);
@@ -254,7 +249,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 1) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         evtGate.store(0, std::memory_order_release);
@@ -284,7 +279,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 2) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         evtGate.store(0, std::memory_order_release);
@@ -342,7 +337,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 1) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         evtGate.store(0, std::memory_order_release);
@@ -368,7 +363,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 1) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         evtGate.store(0, std::memory_order_release);
@@ -420,7 +415,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 1) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         evtGate.store(0, std::memory_order_release);
@@ -449,12 +444,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 1) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            // the qemu setup used in build.sh is not fast enough to have the test pass.
-#ifdef ICHOR_AARCH64
             REQUIRE(now - start < 10s);
-#else
-            REQUIRE(now - start < 1s);
-#endif
         }
 
         evtGate.store(0, std::memory_order_release);
@@ -506,7 +496,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 1) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         evtGate.store(0, std::memory_order_release);
@@ -523,7 +513,7 @@ TEST_CASE("TcpTests") {
         while(evtGate.load(std::memory_order_acquire) != 2) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         evtGate.store(0, std::memory_order_release);

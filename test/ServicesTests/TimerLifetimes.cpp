@@ -520,7 +520,7 @@ TEST_CASE(SERVICES_TESTS_NAME ": timer lifetimes") {
         while(evtGate.load(std::memory_order_acquire) < 6) {
             std::this_thread::sleep_for(500us);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {

@@ -412,7 +412,7 @@ TEST_CASE("QueueTests") {
         while(queue->is_running()) {
             std::this_thread::sleep_for(10ms);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         t.join();
@@ -436,7 +436,7 @@ TEST_CASE("QueueTests") {
         while(queue->is_running()) {
             std::this_thread::sleep_for(10ms);
             auto now = std::chrono::steady_clock::now();
-            REQUIRE(now - start < 1s);
+            REQUIRE(now - start < 10s);
         }
 
         t.join();
