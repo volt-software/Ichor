@@ -1,4 +1,4 @@
-// Compiled into every test executable (test/CMakeLists.txt): what lets ctest run the tests in parallel, each test case being its own process.
+// Linked into every test executable (test/CMakeLists.txt): what lets ctest run the tests in parallel, each test case being its own process.
 #include <catch2/catch_user_config.hpp>
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>

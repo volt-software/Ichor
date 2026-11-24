@@ -4,15 +4,50 @@ include(Catch)
 option(ICHOR_SKIP_EXTERNAL_TESTS "When running tests in containers, etcd and redis aren't running. This option skips those." OFF)
 
 file(GLOB_RECURSE PROJECT_TEST_SOURCES ${ICHOR_TOP_DIR}/test/*.cpp)
-# Not tests themselves, but compiled into every test: Support/TestEnvironment.cpp gives each test process its own working directory, so that ctest
-# can run them in parallel
+# Not tests themselves
 list(FILTER PROJECT_TEST_SOURCES EXCLUDE REGEX "/test/Support/")
-# A source of each test instead of a library: a library linking ichor would put libichor.a on the link line twice, which gcc's LTO with mold
-# doesn't survive (undefined symbols)
-set(ICHOR_TEST_SUPPORT_SOURCES ${ICHOR_TOP_DIR}/test/Support/TestEnvironment.cpp)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-maybe-uninitialized ") # Catch2 has something that triggers gcc.
 endif()
+
+# Linked into every test: Support/TestEnvironment.cpp gives each test process its own working directory, so that ctest can run them in parallel.
+# Compiled once, and the tests take only its object: a library linking ichor would put libichor.a on the link line twice, which gcc's LTO with mold
+# doesn't survive (undefined symbols).
+add_library(ichor_test_support OBJECT ${ICHOR_TOP_DIR}/test/Support/TestEnvironment.cpp)
+target_link_libraries(ichor_test_support PRIVATE ichor Catch2::Catch2)
+target_compile_definitions(ichor_test_support PRIVATE CATCH_CONFIG_FAST_COMPILE)
+
+# Every test starts with including Common.h, which is most of the work of compiling the smaller ones (Catch2, DependencyManager.h): precompiled
+# once and shared. Not with clang-tidy, which would then not check what Common.h includes. The variants of a test (TEST_URING, ...) define a
+# macro that Common.h doesn't use, which compilers allow when using a precompiled header.
+# The precompiled header has its own target: Common.h defines functions, which would end up twice in a test that links the object of a source
+# compiled with it.
+# Not with gcc without optimizations: fmt then does #pragma GCC optimize("Og") between a push_options and a pop_options, which defines __OPTIMIZE__
+# and takes it away again, but gcc's precompiled header keeps it defined. The tests (and glibc's headers) would think they are optimized.
+set(ICHOR_TEST_PCH OFF)
+if(NOT ICHOR_RUN_CLANG_TIDY AND NOT CMAKE_DISABLE_PRECOMPILE_HEADERS AND
+        NOT (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$"))
+    set(ICHOR_TEST_PCH ON)
+    add_library(ichor_test_pch OBJECT ${ICHOR_TOP_DIR}/test/Support/PrecompiledHeader.cpp)
+    target_link_libraries(ichor_test_pch PRIVATE ${CMAKE_THREAD_LIBS_INIT} ichor Catch2::Catch2WithMain)
+    target_compile_definitions(ichor_test_pch PRIVATE CATCH_CONFIG_FAST_COMPILE)
+    target_precompile_headers(ichor_test_pch PRIVATE ${ICHOR_TOP_DIR}/test/Common.h)
+endif()
+
+function(ichor_add_test target source)
+    add_executable(${target} ${source} $<TARGET_OBJECTS:ichor_test_support>)
+    target_link_libraries(${target} ${CMAKE_THREAD_LIBS_INIT})
+    target_link_libraries(${target} ichor)
+    target_link_libraries(${target} Catch2::Catch2WithMain)
+    target_compile_definitions(${target} PUBLIC CATCH_CONFIG_FAST_COMPILE ${ARGN})
+    if(ICHOR_TEST_PCH)
+        target_precompile_headers(${target} REUSE_FROM ichor_test_pch)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            # gcc silently compiles without a precompiled header it can't use
+            target_compile_options(${target} PRIVATE -Winvalid-pch)
+        endif()
+    endif()
+endfunction()
 
 foreach(filename ${PROJECT_TEST_SOURCES})
     get_filename_component(testname ${filename} NAME_WE)
@@ -28,11 +63,7 @@ foreach(filename ${PROJECT_TEST_SOURCES})
 
 
     if(NOT ${testname} STREQUAL "HttpEndToEndTests" AND NOT ${testname} STREQUAL "EtcdTests" AND NOT ${testname} STREQUAL "AsyncFileIOTests_uring")
-        add_executable(${testname} ${filename} ${ICHOR_TEST_SUPPORT_SOURCES})
-        target_link_libraries(${testname} ${CMAKE_THREAD_LIBS_INIT})
-        target_link_libraries(${testname} ichor)
-        target_link_libraries(${testname} Catch2::Catch2WithMain)
-        target_compile_definitions(${testname} PUBLIC CATCH_CONFIG_FAST_COMPILE)
+        ichor_add_test(${testname} ${filename})
     endif()
 
     # We want to build them, but not run/discover them.
@@ -44,11 +75,7 @@ foreach(filename ${PROJECT_TEST_SOURCES})
     endif()
     if(${testname} STREQUAL "AsyncFileIOTests_uring")
         if(ICHOR_USE_LIBURING AND NOT (ICHOR_SKIP_EXTERNAL_TESTS AND ICHOR_AARCH64))
-            add_executable(${testname} ${filename} ${ICHOR_TEST_SUPPORT_SOURCES})
-            target_link_libraries(${testname} ${CMAKE_THREAD_LIBS_INIT})
-            target_link_libraries(${testname} ichor)
-            target_link_libraries(${testname} Catch2::Catch2WithMain)
-            target_compile_definitions(${testname} PUBLIC CATCH_CONFIG_FAST_COMPILE)
+            ichor_add_test(${testname} ${filename})
             catch_discover_tests(${testname})
             continue()
         else()
@@ -57,11 +84,7 @@ foreach(filename ${PROJECT_TEST_SOURCES})
     endif()
     if(ICHOR_USE_LIBURING AND NOT (ICHOR_SKIP_EXTERNAL_TESTS AND ICHOR_AARCH64))
         if(${testname} STREQUAL "TcpTests" OR ${testname} STREQUAL "HttpHostSocketTests" OR ${testname} STREQUAL "ServicesTests" OR ${testname} STREQUAL "CoroutineTests" OR ${testname} STREQUAL "HttpEndToEndTests" OR ${testname} STREQUAL "EtcdTests")
-            add_executable(${testname}_uring ${filename} ${ICHOR_TEST_SUPPORT_SOURCES})
-            target_link_libraries(${testname}_uring ${CMAKE_THREAD_LIBS_INIT})
-            target_link_libraries(${testname}_uring ichor)
-            target_link_libraries(${testname}_uring Catch2::Catch2WithMain)
-            target_compile_definitions(${testname}_uring PUBLIC CATCH_CONFIG_FAST_COMPILE TEST_URING)
+            ichor_add_test(${testname}_uring ${filename} TEST_URING)
             if(${testname} STREQUAL "EtcdTests")
                 # The tests share the etcd server: its keys, and authentication, which the v2 test turns on and off
                 catch_discover_tests(${testname}_uring PROPERTIES RESOURCE_LOCK etcd)
@@ -72,21 +95,13 @@ foreach(filename ${PROJECT_TEST_SOURCES})
     endif()
     if(ICHOR_USE_SDEVENT AND NOT (ICHOR_SKIP_EXTERNAL_TESTS AND ICHOR_AARCH64))
         if(${testname} STREQUAL "ServicesTests" OR ${testname} STREQUAL "CoroutineTests")
-            add_executable(${testname}_sdevent ${filename} ${ICHOR_TEST_SUPPORT_SOURCES})
-            target_link_libraries(${testname}_sdevent ${CMAKE_THREAD_LIBS_INIT})
-            target_link_libraries(${testname}_sdevent ichor)
-            target_link_libraries(${testname}_sdevent Catch2::Catch2WithMain)
-            target_compile_definitions(${testname}_sdevent PUBLIC CATCH_CONFIG_FAST_COMPILE TEST_SDEVENT)
+            ichor_add_test(${testname}_sdevent ${filename} TEST_SDEVENT)
             catch_discover_tests(${testname}_sdevent)
         endif()
     endif()
     if(ICHOR_USE_BOOST_BEAST AND NOT (ICHOR_SKIP_EXTERNAL_TESTS AND ICHOR_AARCH64))
         if(${testname} STREQUAL "HttpEndToEndTests" OR ${testname} STREQUAL "EtcdTests")
-            add_executable(${testname}_boost ${filename} ${ICHOR_TEST_SUPPORT_SOURCES})
-            target_link_libraries(${testname}_boost ${CMAKE_THREAD_LIBS_INIT})
-            target_link_libraries(${testname}_boost ichor)
-            target_link_libraries(${testname}_boost Catch2::Catch2WithMain)
-            target_compile_definitions(${testname}_boost PUBLIC CATCH_CONFIG_FAST_COMPILE TEST_BOOST)
+            ichor_add_test(${testname}_boost ${filename} TEST_BOOST)
             if(${testname} STREQUAL "EtcdTests")
                 catch_discover_tests(${testname}_boost PROPERTIES RESOURCE_LOCK etcd)
             else()
@@ -95,11 +110,7 @@ foreach(filename ${PROJECT_TEST_SOURCES})
         endif()
     endif()
     if(${testname} STREQUAL "ServicesTests" OR ${testname} STREQUAL "CoroutineTests")
-        add_executable(${testname}_ordered ${filename} ${ICHOR_TEST_SUPPORT_SOURCES})
-        target_link_libraries(${testname}_ordered ${CMAKE_THREAD_LIBS_INIT})
-        target_link_libraries(${testname}_ordered ichor)
-        target_link_libraries(${testname}_ordered Catch2::Catch2WithMain)
-        target_compile_definitions(${testname}_ordered PUBLIC CATCH_CONFIG_FAST_COMPILE TEST_ORDERED)
+        ichor_add_test(${testname}_ordered ${filename} TEST_ORDERED)
         catch_discover_tests(${testname}_ordered)
     endif()
 
