@@ -1,17 +1,5 @@
 // Event handlers, loggers, event statistics and constructor injection. One of the files of ServicesTests, see ServicesTests/ServicesTests.h.
-#include "ServicesTests.h"
-#include "../TestServices/UselessService.h"
-#include "../TestServices/DependencyService.h"
-#include "../TestServices/AddEventHandlerDuringEventHandlingService.h"
-#include "../TestServices/RequestsLoggingService.h"
-#include "../TestServices/ConstructorInjectionTestServices.h"
-#include "../TestServices/PrivateHandlersService.h"
-#include <ichor/services/clock/ChronoClock.h>
-#include <ichor/services/logging/LoggerFactory.h>
-#include <ichor/services/logging/CoutLogger.h>
-#include <ichor/services/metrics/EventStatisticsService.h>
-#include <ichor/services/timer/ITimerTimerFactory.h>
-#include "../../examples/common/DebugService.h"
+#include "SharedServices.h"
 
 bool AddEventHandlerDuringEventHandlingService::_addedReg{};
 

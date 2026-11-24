@@ -6,11 +6,6 @@ option(ICHOR_SKIP_EXTERNAL_TESTS "When running tests in containers, etcd and red
 file(GLOB_RECURSE PROJECT_TEST_SOURCES ${ICHOR_TOP_DIR}/test/*.cpp)
 # Not tests themselves
 list(FILTER PROJECT_TEST_SOURCES EXCLUDE REGEX "/test/Support/")
-# Tests split over several files, which are compiled in parallel: <test>.cpp and the files in <test>/
-foreach(splitTest ServicesTests)
-    list(FILTER PROJECT_TEST_SOURCES EXCLUDE REGEX "/test/${splitTest}/")
-    file(GLOB ICHOR_TEST_SOURCES_${splitTest} ${ICHOR_TOP_DIR}/test/${splitTest}/*.cpp)
-endforeach()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-maybe-uninitialized ") # Catch2 has something that triggers gcc.
 endif()
@@ -38,13 +33,7 @@ if(NOT ICHOR_RUN_CLANG_TIDY AND NOT CMAKE_DISABLE_PRECOMPILE_HEADERS AND
     target_precompile_headers(ichor_test_pch PRIVATE ${ICHOR_TOP_DIR}/test/Common.h)
 endif()
 
-function(ichor_add_test target source)
-    get_filename_component(sourceName ${source} NAME_WE)
-    add_executable(${target} ${source} ${ICHOR_TEST_SOURCES_${sourceName}} $<TARGET_OBJECTS:ichor_test_support>)
-    target_link_libraries(${target} ${CMAKE_THREAD_LIBS_INIT})
-    target_link_libraries(${target} ichor)
-    target_link_libraries(${target} Catch2::Catch2WithMain)
-    target_compile_definitions(${target} PUBLIC CATCH_CONFIG_FAST_COMPILE ${ARGN})
+function(ichor_test_use_pch target)
     if(ICHOR_TEST_PCH)
         target_precompile_headers(${target} REUSE_FROM ichor_test_pch)
         if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -52,6 +41,31 @@ function(ichor_add_test target source)
             target_compile_options(${target} PRIVATE -Winvalid-pch)
         endif()
     endif()
+endfunction()
+
+# Tests split over several files, which are compiled in parallel: <test>.cpp and the files in <test>/. What the files in <test>/Shared/
+# compile is the same for every variant of the test (TEST_URING, ...), so they are compiled once.
+foreach(splitTest ServicesTests)
+    list(FILTER PROJECT_TEST_SOURCES EXCLUDE REGEX "/test/${splitTest}/")
+    file(GLOB ICHOR_TEST_SOURCES_${splitTest} ${ICHOR_TOP_DIR}/test/${splitTest}/*.cpp)
+    file(GLOB sharedSources ${ICHOR_TOP_DIR}/test/${splitTest}/Shared/*.cpp)
+    if(sharedSources)
+        add_library(${splitTest}_shared OBJECT ${sharedSources})
+        target_link_libraries(${splitTest}_shared PRIVATE ${CMAKE_THREAD_LIBS_INIT} ichor Catch2::Catch2WithMain)
+        target_compile_definitions(${splitTest}_shared PRIVATE CATCH_CONFIG_FAST_COMPILE)
+        ichor_test_use_pch(${splitTest}_shared)
+        list(APPEND ICHOR_TEST_SOURCES_${splitTest} $<TARGET_OBJECTS:${splitTest}_shared>)
+    endif()
+endforeach()
+
+function(ichor_add_test target source)
+    get_filename_component(sourceName ${source} NAME_WE)
+    add_executable(${target} ${source} ${ICHOR_TEST_SOURCES_${sourceName}} $<TARGET_OBJECTS:ichor_test_support>)
+    target_link_libraries(${target} ${CMAKE_THREAD_LIBS_INIT})
+    target_link_libraries(${target} ichor)
+    target_link_libraries(${target} Catch2::Catch2WithMain)
+    target_compile_definitions(${target} PUBLIC CATCH_CONFIG_FAST_COMPILE ${ARGN})
+    ichor_test_use_pch(${target})
 endfunction()
 
 foreach(filename ${PROJECT_TEST_SOURCES})

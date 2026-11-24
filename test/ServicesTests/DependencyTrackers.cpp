@@ -1,10 +1,5 @@
 // Services tracking the requests for their interface, and broadcasting to them. One of the files of ServicesTests, see ServicesTests/ServicesTests.h.
-#include "ServicesTests.h"
-#include "../TestServices/UselessService.h"
-#include "../TestServices/DependencyService.h"
-#include "../TestServices/DependencyTrackerService.h"
-#include "../TestServices/AsyncDependencyTrackerService.h"
-#include "../TestServices/AsyncBroadcastService.h"
+#include "SharedServices.h"
 
 TEST_CASE(SERVICES_TESTS_NAME ": dependency trackers") {
     SERVICES_TESTS_SETUP();

@@ -1,12 +1,5 @@
 // Who owns timers, and what happens to them when they, their service or their factory go away. One of the files of ServicesTests, see ServicesTests/ServicesTests.h.
-#include "ServicesTests.h"
-#include "../TestServices/CreateTimerService.h"
-#include "../TestServices/TimerFactoryUserService.h"
-#include <ichor/services/clock/ChronoClock.h>
-#include <ichor/services/logging/LoggerFactory.h>
-#include <ichor/services/logging/CoutLogger.h>
-#include <ichor/services/metrics/EventStatisticsService.h>
-#include <ichor/services/timer/ITimerTimerFactory.h>
+#include "SharedServices.h"
 
 TEST_CASE(SERVICES_TESTS_NAME ": timer lifetimes") {
     SERVICES_TESTS_SETUP();

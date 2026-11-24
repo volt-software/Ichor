@@ -1,9 +1,6 @@
 // Timers firing, stopping themselves and restarting. One of the files of ServicesTests, see ServicesTests/ServicesTests.h.
-#include "ServicesTests.h"
-#include "../TestServices/TimerRunsOnceService.h"
-#include "../TestServices/TimerWhileCreatingTimersService.h"
+#include "SharedServices.h"
 #include "../TestServices/TimerStateTransitionsService.h"
-#include "../TestServices/TimerFactoryEdgeCaseServices.h"
 
 TEST_CASE(SERVICES_TESTS_NAME ": timers") {
     SERVICES_TESTS_SETUP();

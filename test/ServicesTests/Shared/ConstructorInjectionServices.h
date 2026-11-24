@@ -1,0 +1,19 @@
+#pragma once
+
+// The services using constructor injection, which the timer and framework services tests use. Instantiated by ConstructorInjectionServices.cpp, see ../SharedServices.h.
+
+#include "Services.h"
+
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(ConstructorInjectionQuitService);
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(ConstructorInjectionQuitService2);
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(ConstructorInjectionQuitService3);
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(ConstructorInjectionQuitService4);
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(ConstructorInjectionTestService, IConstructorInjectionTestService);
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(CountingTimerService);
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(CreateTimerService<1>);
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(CreateTimerService<2>);
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(CreateTimerService<3>);
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(TimerEdgeCaseService, ITimerEdgeCaseService);
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(TimerRunsOnceService, ITimerRunsOnceService);
+SERVICES_TESTS_CONSTRUCTOR_INJECTION(TimerWhileCreatingTimersService, ITimerRunsOnceService);
+SERVICES_TESTS_DEPENDENCY_LIFECYCLE(TimerFactoryUserService, ITimerFactoryUserService);

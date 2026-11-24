@@ -1,14 +1,5 @@
 // Starting and stopping services as their dependencies come and go. ServicesTests is split over this file and those in ServicesTests/, see ServicesTests/ServicesTests.h.
-#include "ServicesTests/ServicesTests.h"
-#include "TestServices/FailOnStartService.h"
-#include "TestServices/UselessService.h"
-#include "TestServices/QuitOnStartWithDependenciesService.h"
-#include "TestServices/DependencyService.h"
-#include "TestServices/MixingInterfacesService.h"
-#include "TestServices/RequiredMultipleService.h"
-#include "TestServices/RemoveAfterAwaitedStopService.h"
-#include "TestServices/StopUsingDependencyService.h"
-#include "TestServices/AwaitingDependencyService.h"
+#include "ServicesTests/SharedServices.h"
 
 std::atomic<uint64_t> evtGate;
 std::unique_ptr<Ichor::AsyncManualResetEvent> testEvt;
