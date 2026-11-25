@@ -2,6 +2,7 @@
 // With mimalloc, also what makes the tests use it: it replaces malloc, operator new and the others, which has to be done in exactly one file
 // of a program.
 #include <ichor/ichor-mimalloc.h>
+#include "TestEnvironment.h"
 #include <catch2/catch_user_config.hpp>
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
@@ -64,3 +65,11 @@ namespace {
 }
 
 CATCH_REGISTER_LISTENER(OwnWorkingDirectory)
+
+bool testEnvironmentCompiledOptimized() noexcept {
+#if defined(__OPTIMIZE__)
+    return true;
+#else
+    return false;
+#endif
+}

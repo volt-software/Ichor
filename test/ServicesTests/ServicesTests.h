@@ -10,7 +10,10 @@
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/services/logging/CoutFrameworkLogger.h>
 
-#if defined(TEST_URING)
+#if defined(SPLIT_TEST_SHARED)
+// The files in Shared/ are compiled once for every variant, so they don't know the queue: QIMPL, TFFIMPL and SERVICES_TESTS_NAME stay
+// undefined, and code that depends on the variant doesn't compile there.
+#elif defined(TEST_URING)
 #include <ichor/event_queues/IOUringQueue.h>
 #include <ichor/services/timer/IOUringTimerFactoryFactory.h>
 #include <ichor/services/timer/IOUringTimer.h>

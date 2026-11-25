@@ -1,5 +1,9 @@
 // Regression tests for bugs found while reviewing the Ichor STL implementations.
-// System headers that define macros clashing with names in Ichor headers come first, as they do through e.g. Boost.Asio.
+// System headers that define macros clashing with names in Ichor headers come first, as they do through e.g. Boost.Asio. Also before the
+// tests' precompiled header, which this test doesn't use (test/CMakeLists.txt).
+#if defined(FMT_VERSION)
+#error "Ichor's headers are included before netdb.h, e.g. through a precompiled header"
+#endif
 #if __has_include(<netdb.h>)
 #include <netdb.h> // defines TRY_AGAIN, HOST_NOT_FOUND, NO_DATA, ...
 #endif

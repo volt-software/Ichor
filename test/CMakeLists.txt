@@ -52,11 +52,16 @@ foreach(splitTest ServicesTests)
     if(sharedSources)
         add_library(${splitTest}_shared OBJECT ${sharedSources})
         target_link_libraries(${splitTest}_shared PRIVATE ${CMAKE_THREAD_LIBS_INIT} ichor Catch2::Catch2WithMain)
-        target_compile_definitions(${splitTest}_shared PRIVATE CATCH_CONFIG_FAST_COMPILE)
+        # SPLIT_TEST_SHARED: what they compile mustn't depend on the variant, which they don't know (e.g. ServicesTests.h)
+        target_compile_definitions(${splitTest}_shared PRIVATE CATCH_CONFIG_FAST_COMPILE SPLIT_TEST_SHARED)
         ichor_test_use_pch(${splitTest}_shared)
         list(APPEND ICHOR_TEST_SOURCES_${splitTest} $<TARGET_OBJECTS:${splitTest}_shared>)
     endif()
 endforeach()
+
+# Tests that include something before Common.h, which the precompiled header would put after it: StlRegressionTests checks that system
+# headers defining macros that clash with names in Ichor's headers can come first.
+set(ICHOR_TESTS_WITHOUT_PCH StlRegressionTests)
 
 function(ichor_add_test target source)
     get_filename_component(sourceName ${source} NAME_WE)
@@ -65,7 +70,9 @@ function(ichor_add_test target source)
     target_link_libraries(${target} ichor)
     target_link_libraries(${target} Catch2::Catch2WithMain)
     target_compile_definitions(${target} PUBLIC CATCH_CONFIG_FAST_COMPILE ${ARGN})
-    ichor_test_use_pch(${target})
+    if(NOT sourceName IN_LIST ICHOR_TESTS_WITHOUT_PCH)
+        ichor_test_use_pch(${target})
+    endif()
 endfunction()
 
 foreach(filename ${PROJECT_TEST_SOURCES})
