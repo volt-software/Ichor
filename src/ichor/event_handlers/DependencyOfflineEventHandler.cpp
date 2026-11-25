@@ -60,7 +60,7 @@ void Ichor::DependencyManager::handleEvent(DependencyOfflineEvent &evt, ProcessE
             INTERNAL_DEBUG("DependencyOfflineEvent {} {} {}:{} state {} dependee {}:{} state {} dependee requesting stop", evt.id, evt.priority, evt.originatingService, manager->implementationName(), manager->getServiceState(), serviceId, depIt->second->implementationName(), depIt->second->getServiceState());
             auto& waitingSvcs = _pendingStopsDueToDependencies[serviceId];
             if(waitingSvcs.empty()) {
-                _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, priority, serviceId, evt.removeOriginatingServiceAfterStop);
+                _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, priority, serviceId, evt.removeOriginatingServiceAfterStop, StopReason::AUTOMATIC);
             }
             waitingSvcs.emplace_back(evt.originatingService, priority, evt.removeOriginatingServiceAfterStop, std::move(depIts));
             continue;
@@ -83,7 +83,7 @@ void Ichor::DependencyManager::handleEvent(DependencyOfflineEvent &evt, ProcessE
     }
     if(manager->getDependees().empty()) {
         finishWaitingService(evt.originatingService, DependencyOfflineEvent::TYPE, DependencyOfflineEvent::NAME);
-        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, std::min(evt.priority, INTERNAL_DEPENDENCY_EVENT_PRIORITY), evt.originatingService, evt.removeOriginatingServiceAfterStop);
+        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, std::min(evt.priority, INTERNAL_DEPENDENCY_EVENT_PRIORITY), evt.originatingService, evt.removeOriginatingServiceAfterStop, StopReason::AUTOMATIC);
     }
 }
 
@@ -110,7 +110,7 @@ void Ichor::DependencyManager::finishAsyncEvent(ContinuableDependencyOfflineEven
         INTERNAL_DEBUG("ContinuableDependencyOfflineEvent {} {} {}:{} state {} dependee {}:{} state {} dependee requesting stop.", evt.id, evt.priority, originatingOfflineServiceIt->second->serviceId(), originatingOfflineServiceIt->second->implementationName(), originatingOfflineServiceIt->second->getServiceState(), serviceIt->second->serviceId(), serviceIt->second->implementationName(), serviceIt->second->getServiceState());
         auto& waitingSvcs = _pendingStopsDueToDependencies[origEvt.originatingService];
         if(waitingSvcs.empty() || (serviceIt->second->getServiceState() == ServiceState::UNINJECTING && serviceIt->second->getDependees().empty())) {
-            _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, evt.priority, origEvt.originatingService, origEvt.removeOriginatingOfflineServiceAfterStop);
+            _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, evt.priority, origEvt.originatingService, origEvt.removeOriginatingOfflineServiceAfterStop, StopReason::AUTOMATIC);
         }
         waitingSvcs.emplace_back(origEvt.originatingOfflineServiceId, evt.priority, origEvt.removeOriginatingOfflineServiceAfterStop, std::move(origEvt.dependencyIterators));
         return;
@@ -133,7 +133,7 @@ void Ichor::DependencyManager::finishAsyncEvent(ContinuableDependencyOfflineEven
     if(originatingOfflineServiceIt->second->getDependees().empty()) {
         INTERNAL_DEBUG("originatingOfflineService found waiting service {} {}", origEvt.originatingOfflineServiceId, originatingOfflineServiceIt->second->getServiceState());
         // Service needs to be stopped to complete the sequence
-        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(origEvt.originatingOfflineServiceId, std::min(INTERNAL_COROUTINE_EVENT_PRIORITY, evt.priority), origEvt.originatingOfflineServiceId, origEvt.removeOriginatingOfflineServiceAfterStop);
+        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(origEvt.originatingOfflineServiceId, std::min(INTERNAL_COROUTINE_EVENT_PRIORITY, evt.priority), origEvt.originatingOfflineServiceId, origEvt.removeOriginatingOfflineServiceAfterStop, StopReason::AUTOMATIC);
         finishWaitingService(origEvt.originatingOfflineServiceId, DependencyOfflineEvent::TYPE, DependencyOfflineEvent::NAME);
     }
 }

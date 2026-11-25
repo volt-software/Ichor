@@ -95,7 +95,7 @@ namespace Ichor::v1::Detail {
             }
 
             co_await (*svc).first->stopAllTimers();
-            GetThreadLocalEventQueue().pushPrioritisedEvent<StopServiceEvent>(selfId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, factoryId, true);
+            GetThreadLocalEventQueue().pushPrioritisedEvent<StopServiceEvent>(selfId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, factoryId, true, StopReason::AUTOMATIC);
 
             co_return;
         }

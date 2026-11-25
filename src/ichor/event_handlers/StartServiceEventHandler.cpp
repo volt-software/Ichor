@@ -15,6 +15,9 @@ void Ichor::DependencyManager::handleEvent(StartServiceEvent &evt, ProcessEventC
     }
 
     auto *toStartService = toStartServiceIt->second.get();
+    // The program wants it running again, also when its dependencies come online later
+    _manuallyStoppedServices.erase(evt.serviceId);
+
     if (toStartService->getServiceState() == ServiceState::ACTIVE) {
         INTERNAL_DEBUG("StartServiceEvent service {}:{} already started", toStartService->serviceId(), toStartService->implementationName());
         return;
@@ -56,7 +59,7 @@ void Ichor::DependencyManager::handleEvent(StartServiceEvent &evt, ProcessEventC
     _eventQueue.pushPrioritisedEvent<DependencyOnlineEvent>(toStartService->serviceId(), std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, evt.priority));
     // If we're quitting, ensure newly started services are also stopped
     if(_quitEventReceived) {
-        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(toStartService->serviceId(), std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, evt.priority), toStartService->serviceId(), true);
+        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(toStartService->serviceId(), std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, evt.priority), toStartService->serviceId(), true, StopReason::AUTOMATIC);
     }
 }
 
@@ -66,6 +69,6 @@ void Ichor::DependencyManager::finishAsyncEvent(StartServiceEvent &origEvt, Cont
     _eventQueue.pushPrioritisedEvent<DependencyOnlineEvent>(origEvt.serviceId, std::min(INTERNAL_COROUTINE_EVENT_PRIORITY, evt.priority));
     // If we're quitting, ensure newly started services are also stopped
     if(_quitEventReceived) {
-        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(origEvt.serviceId, std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, evt.priority), origEvt.serviceId, true);
+        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(origEvt.serviceId, std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, evt.priority), origEvt.serviceId, true, StopReason::AUTOMATIC);
     }
 }

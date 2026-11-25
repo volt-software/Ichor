@@ -101,6 +101,15 @@ flowchart TD
     Q3 --> Q4[Each service follows Path 1]
 ```
 
+## Manual and automatic stops
+
+A StopServiceEvent has a `StopReason`:
+
+- `MANUAL`, the default: the program stops the service, from user code or from a service (e.g. one that stops itself after an error). From then on the service is not started again when its dependencies come (back) online: it stays stopped until a StartServiceEvent for it. Only starting is affected: a service that runs is always stopped when a required dependency goes away, also while a manual stop of it is still in progress. It is still told about its dependencies going away and coming back, so that it doesn't keep a pointer to a stopped service.
+- `AUTOMATIC`: Ichor stops the service, e.g. the DependencyManager because a required dependency goes away or because it's quitting, or a factory removing what it created. Those services are started again as soon as their required dependencies are there.
+
+A StartServiceEvent for a manually stopped service makes it follow its dependencies again, also when it can't start yet because a required dependency is missing: it then starts when that dependency comes online.
+
 ## Async handling and delayed stops
 
 - Any async start/stop/dependencyOffline coroutine is stored in scoped generators and resumed by ContinuableEvent.

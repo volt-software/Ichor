@@ -1008,6 +1008,7 @@ namespace Ichor {
         unordered_map<ServiceIdType, WaitingStopService, ServiceIdHash> _pendingStopsDueToCoroutine{}; // key = service which has to be stopped but has existing coroutines
         unordered_set<ServiceIdType, ServiceIdHash> _pendingDependencyOfflines{}; // key = service which has a DependencyOfflineEvent queued due to a StopServiceEvent
         unordered_map<ServiceIdType, std::vector<WaitingStopService>, ServiceIdHash> _pendingStopsDueToDependencies{}; // key = service which others are waiting on to be stopped
+        unordered_set<ServiceIdType, ServiceIdHash> _manuallyStoppedServices{}; // services a StopReason::MANUAL StopServiceEvent stopped, which aren't started again until a StartServiceEvent. Only starting reads it: a required dependency going away always stops a service.
         IEventQueue &_eventQueue;
         IFrameworkLogger *_logger{};
         std::atomic<bool> _started{false};

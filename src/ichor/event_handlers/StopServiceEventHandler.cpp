@@ -14,7 +14,13 @@ void Ichor::DependencyManager::handleEvent(StopServiceEvent &evt, ProcessEventCo
         toStopService = toStopServiceIt->second.get();
     }
 
-    INTERNAL_DEBUG("StopServiceEvent {} {} {}:{} state {} dependees {} removeAfter {}", evt.id, evt.priority, evt.serviceId, toStopService->implementationName(), toStopService->getServiceState(), toStopService->getDependees().size(), evt.removeAfter);
+    INTERNAL_DEBUG("StopServiceEvent {} {} {}:{} state {} dependees {} removeAfter {} reason {}", evt.id, evt.priority, evt.serviceId, toStopService->implementationName(), toStopService->getServiceState(), toStopService->getDependees().size(), evt.removeAfter, evt.reason);
+
+    // From now on the service is only started again by a StartServiceEvent, not when its dependencies come (back) online. Also when it
+    // isn't running (yet): the program asked for it to be stopped.
+    if(evt.reason == StopReason::MANUAL) {
+        _manuallyStoppedServices.emplace(evt.serviceId);
+    }
 
     // already stopped
     if(toStopService->getServiceState() == ServiceState::INSTALLED) {
@@ -146,7 +152,7 @@ void Ichor::DependencyManager::finishStoppingService(StopServiceEvent const &evt
 
             if(pendingSvc->second->getDependees().empty()) {
                 INTERNAL_DEBUG("{}StopServiceEvent {} {} {}:{} state {} dependee {}:{} state {} queueing stop for {}:{}", stoppedAsynchronously ? "Continuable " : "", evt.id, evt.priority, pendingSvc->second->serviceId(), pendingSvc->second->implementationName(), pendingSvc->second->getServiceState(), svc.serviceId(), svc.implementationName(), svc.getServiceState(), pendingSvc->second->serviceId(), pendingSvc->second->implementationName());
-                _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.serviceId, std::min(INTERNAL_COROUTINE_EVENT_PRIORITY, evt.priority), pendingSvcInfo.originatingServiceId, pendingSvcInfo.removeAfter);
+                _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.serviceId, std::min(INTERNAL_COROUTINE_EVENT_PRIORITY, evt.priority), pendingSvcInfo.originatingServiceId, pendingSvcInfo.removeAfter, StopReason::AUTOMATIC);
             }
         }
 

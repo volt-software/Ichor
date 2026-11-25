@@ -101,8 +101,10 @@ namespace Ichor {
         static constexpr std::string_view NAME = typeName<QuitEvent>();
     };
 
+    /// Stops serviceId, and removes it afterwards when removeAfter is true. A manual stop (the default) keeps it stopped until a
+    /// StartServiceEvent for it, see StopReason.
     struct StopServiceEvent final : public Event {
-        constexpr StopServiceEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId, bool _removeAfter = false) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId), removeAfter(_removeAfter) {}
+        constexpr StopServiceEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId, bool _removeAfter = false, StopReason _reason = StopReason::MANUAL) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId), removeAfter(_removeAfter), reason(_reason) {}
         constexpr ~StopServiceEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -114,6 +116,7 @@ namespace Ichor {
 
         ServiceIdType const serviceId;
         bool const removeAfter;
+        StopReason const reason;
         static constexpr NameHashType TYPE = typeNameHash<StopServiceEvent>();
         static constexpr std::string_view NAME = typeName<StopServiceEvent>();
     };

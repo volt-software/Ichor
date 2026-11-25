@@ -551,6 +551,118 @@ TEST_CASE(SERVICES_TESTS_NAME ": dependencies") {
         t.join();
     }
 
+    SECTION("A service that was stopped manually isn't started by its dependencies until it is started manually") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        ServiceIdType uselessId{};
+        ServiceIdType depSvcId{};
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+            uselessId = dm.createServiceManager<UselessService, IUselessService>()->getServiceId();
+            depSvcId = dm.createServiceManager<DependencyService<IUselessService, DependencyFlags::REQUIRED>, ICountService>()->getServiceId();
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+
+        waitForRunning(dm);
+
+        // only to be called on the thread of the dm
+        auto depState = [&]() {
+            return dm.getIService(depSvcId).value()->getServiceState();
+        };
+        auto uselessState = [&]() {
+            return dm.getIService(uselessId).value()->getServiceState();
+        };
+        auto injectedIntoDep = [&]() {
+            return dm.getService<ICountService>(depSvcId)->first->getSvcCount();
+        };
+
+        waitOnDm(*queue, [&]() {
+            return depState() == ServiceState::ACTIVE;
+        });
+
+        queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, depSvcId);
+        waitOnDm(*queue, [&]() {
+            return depState() == ServiceState::INSTALLED;
+        });
+
+        // the stopped service is told that its dependency goes away
+        queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, uselessId);
+        waitOnDm(*queue, [&]() {
+            return uselessState() == ServiceState::INSTALLED;
+        });
+        runOnDm(*queue, [&]() {
+            REQUIRE(injectedIntoDep() == 0);
+        });
+
+        // and gets it back when it comes back, but stays stopped. The dependency is injected, and the service would have been started,
+        // in the DependencyOnlineEvent that makes the dependency ACTIVE.
+        queue->pushEvent<StartServiceEvent>(ServiceIdType{0}, uselessId);
+        waitOnDm(*queue, [&]() {
+            return uselessState() == ServiceState::ACTIVE;
+        });
+        runOnDm(*queue, [&]() {
+            REQUIRE(injectedIntoDep() == 1);
+            REQUIRE(depState() == ServiceState::INSTALLED);
+        });
+
+        // starting it manually makes it follow its dependencies again: stopped when one goes away, started when it comes back
+        queue->pushEvent<StartServiceEvent>(ServiceIdType{0}, depSvcId);
+        waitOnDm(*queue, [&]() {
+            return depState() == ServiceState::ACTIVE;
+        });
+        queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, uselessId);
+        waitOnDm(*queue, [&]() {
+            return uselessState() == ServiceState::INSTALLED;
+        });
+        runOnDm(*queue, [&]() {
+            REQUIRE(depState() == ServiceState::INSTALLED);
+            REQUIRE(injectedIntoDep() == 0);
+        });
+        queue->pushEvent<StartServiceEvent>(ServiceIdType{0}, uselessId);
+        waitOnDm(*queue, [&]() {
+            return depState() == ServiceState::ACTIVE;
+        });
+
+        // also when it was started manually while its dependency was missing
+        queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, depSvcId);
+        waitOnDm(*queue, [&]() {
+            return depState() == ServiceState::INSTALLED;
+        });
+        queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, uselessId);
+        waitOnDm(*queue, [&]() {
+            return uselessState() == ServiceState::INSTALLED;
+        });
+        queue->pushEvent<StartServiceEvent>(ServiceIdType{0}, depSvcId);
+        runOnDm(*queue, [&]() {
+            REQUIRE(depState() == ServiceState::INSTALLED);
+        });
+        queue->pushEvent<StartServiceEvent>(ServiceIdType{0}, uselessId);
+        waitOnDm(*queue, [&]() {
+            return depState() == ServiceState::ACTIVE;
+        });
+
+        queue->pushEvent<QuitEvent>(ServiceIdType{0});
+
+        t.join();
+    }
+
     SECTION("RemoveAfterAwaitedStopService") {
 #if defined(TEST_URING)
         auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);

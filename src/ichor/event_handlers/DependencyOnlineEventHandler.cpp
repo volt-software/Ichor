@@ -67,7 +67,7 @@ void Ichor::DependencyManager::handleEvent(DependencyOnlineEvent &evt, ProcessEv
 
     // If we're quitting, ensure newly started services are also stopped
     if(_quitEventReceived) {
-        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(manager->serviceId(), std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, evt.priority), manager->serviceId(), true);
+        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(manager->serviceId(), std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, evt.priority), manager->serviceId(), true, StopReason::AUTOMATIC);
     }
 }
 
@@ -83,6 +83,11 @@ void Ichor::DependencyManager::finishAsyncEvent(DependencyOnlineEvent &origEvt, 
 }
 
 void Ichor::DependencyManager::startAfterDependencyOnline(ILifecycleManager &svc, uint64_t priority) {
+    if(_manuallyStoppedServices.contains(svc.serviceId())) {
+        INTERNAL_DEBUG("startAfterDependencyOnline {}:{} was stopped manually, not starting it", svc.serviceId(), svc.implementationName());
+        return;
+    }
+
     auto gen = svc.startAfterDependencyOnline();
     gen.set_service_id(svc.serviceId());
     gen.set_priority(std::min(svc.getPriority(), INTERNAL_DEPENDENCY_EVENT_PRIORITY));

@@ -481,7 +481,7 @@ struct LoggerFactory final {
         auto service = _loggers.find(evt.originatingService);
         if(service != end(_loggers)) {
             // the true at the end tells Ichor to remove the service immediately after being stopped.
-            _dm->pushPrioritisedEvent<StopServiceEvent>(AdvancedService<LoggerFactory<LogT>>::getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, service->second, true);
+            _dm->pushPrioritisedEvent<StopServiceEvent>(AdvancedService<LoggerFactory<LogT>>::getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, service->second, true, StopReason::AUTOMATIC);
             _loggers.erase(service);
         }
         co_return {};

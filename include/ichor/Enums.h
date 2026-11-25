@@ -73,6 +73,16 @@ namespace Ichor
         STOP_ME
     };
 
+    /// Who wants a service stopped, see StopServiceEvent
+    enum class StopReason : uint_fast16_t {
+        /// The program (a service or user code) stops it. It then stays stopped until a StartServiceEvent for it: it isn't started again
+        /// when its dependencies come (back) online. Stopping isn't affected: a required dependency going away always stops a service.
+        MANUAL,
+        /// Ichor (the DependencyManager, a factory) stops it, for example because a required dependency went away or because it's quitting.
+        /// The service is started again when it can be.
+        AUTOMATIC
+    };
+
     enum class WaitError : uint_fast16_t {
         QUITTING
     };
@@ -182,6 +192,24 @@ struct fmt::formatter<Ichor::StartBehaviour> {
                 return fmt::format_to(ctx.out(), "STOPPED");
             case Ichor::StartBehaviour::STOP_ME:
                 return fmt::format_to(ctx.out(), "STOP_ME");
+        }
+        return fmt::format_to(ctx.out(), "error, please file a bug in Ichor");
+    }
+};
+
+template <>
+struct fmt::formatter<Ichor::StopReason> {
+    constexpr auto parse(format_parse_context& ctx) {
+        return ctx.end();
+    }
+
+    template <typename FormatContext>
+    auto format(const Ichor::StopReason& reason, FormatContext& ctx) const {
+        switch(reason) {
+            case Ichor::StopReason::MANUAL:
+                return fmt::format_to(ctx.out(), "MANUAL");
+            case Ichor::StopReason::AUTOMATIC:
+                return fmt::format_to(ctx.out(), "AUTOMATIC");
         }
         return fmt::format_to(ctx.out(), "error, please file a bug in Ichor");
     }

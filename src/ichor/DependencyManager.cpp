@@ -368,6 +368,7 @@ void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptI
     // fmt::println("Removed {}:{}", svcId, svcIt->second->implementationName());
     INTERNAL_DEBUG("Removed {}:{}", svcId, svcIt->second->implementationName());
     _services.erase(svcIt);
+    _manuallyStoppedServices.erase(svcId);
 }
 
 bool Ichor::DependencyManager::existingCoroutineFor(ServiceIdType serviceId) const noexcept {

@@ -38,7 +38,8 @@ void Ichor::DependencyManager::handleEvent(ContinuableEvent &evt, ProcessEventCo
         if(pendingStopIt != _pendingStopsDueToCoroutine.end()) {
             INTERNAL_DEBUG("removed {} re-triggering StopServiceEvent for {}", evt.promiseId, id);
 
-            _eventQueue.pushPrioritisedEvent<StopServiceEvent>(pendingStopIt->second.originatingServiceId, std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, pendingStopIt->second.priority), id, pendingStopIt->second.removeAfter);
+            // The original StopServiceEvent already marked a manual stop
+            _eventQueue.pushPrioritisedEvent<StopServiceEvent>(pendingStopIt->second.originatingServiceId, std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, pendingStopIt->second.priority), id, pendingStopIt->second.removeAfter, StopReason::AUTOMATIC);
             _pendingStopsDueToCoroutine.erase(pendingStopIt);
         }
 

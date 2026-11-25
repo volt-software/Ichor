@@ -48,7 +48,7 @@ namespace Ichor::v1 {
                     return;
                 }
 
-                GetThreadLocalEventQueue().template pushEvent<StopServiceEvent>(AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getServiceId(), connection->second, true);
+                GetThreadLocalEventQueue().template pushEvent<StopServiceEvent>(AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getServiceId(), connection->second, true, StopReason::AUTOMATIC);
                 existingConnections->second.erase(connection);
 
                 if(existingConnections->second.empty()) {
@@ -107,7 +107,7 @@ namespace Ichor::v1 {
 
             if(existingConnections != end(_connections)) {
                 for(auto &[connectionCounter, connection] : existingConnections->second) {
-                    GetThreadLocalEventQueue().template pushPrioritisedEvent<StopServiceEvent>(AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, connection, true);
+                    GetThreadLocalEventQueue().template pushPrioritisedEvent<StopServiceEvent>(AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, connection, true, StopReason::AUTOMATIC);
                 }
                 _connections.erase(existingConnections);
             }

@@ -20,7 +20,7 @@ void Ichor::DependencyManager::handleEvent(QuitEvent &evt, ProcessEventContext &
             }
 
             // Dependees are not stopped here explicitly: they get stopped through the DependencyOfflineEvent (STOP_ME) or their own StopServiceEvent.
-            _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, priority, possibleManager->serviceId(), true);
+            _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, priority, possibleManager->serviceId(), true, StopReason::AUTOMATIC);
         }
 
         if(possibleManager->getServiceState() != ServiceState::INSTALLED) {
