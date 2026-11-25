@@ -714,12 +714,28 @@ if(ICHOR_USE_MIMALLOC)
 endif()
 
 if(ICHOR_USE_LIBURING)
+    # liburing's configure writes config-host.h, config-host.mak, config.log and src/include/liburing/{compat.h,io_uring_version.h} in the
+    # directory it runs in. In the source tree, every build directory would share them: a CMake run for one build directory would change what
+    # another one compiles with (config-host.h depends on --enable-sanitizer), or truncate it while that one is compiling. So configure runs
+    # in a copy, in the build directory, of what it reads (Makefile.common reads the version from liburing.spec) and of the headers, because
+    # liburing.h includes compat.h from its own directory. The sources are compiled from the source tree.
+    set(LIBURING_SOURCE_DIR "${ICHOR_EXTERNAL_DIR}liburing")
+    set(LIBURING_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/external/liburing")
+    set(LIBURING_GENERATED_HEADERS_REGEX "/src/include/liburing/(compat|io_uring_version)\\.h$")
+    file(GLOB_RECURSE LIBURING_HEADERS CONFIGURE_DEPENDS ${LIBURING_SOURCE_DIR}/src/include/*.h)
+    list(FILTER LIBURING_HEADERS EXCLUDE REGEX "${LIBURING_GENERATED_HEADERS_REGEX}")
+    set(LIBURING_CONFIGURE_INPUTS ${LIBURING_SOURCE_DIR}/configure ${LIBURING_SOURCE_DIR}/Makefile.common ${LIBURING_SOURCE_DIR}/liburing.spec)
+    # Copy again when the submodule changes
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${LIBURING_CONFIGURE_INPUTS} ${LIBURING_HEADERS})
+    file(COPY ${LIBURING_CONFIGURE_INPUTS} DESTINATION ${LIBURING_BINARY_DIR})
+    file(COPY ${LIBURING_SOURCE_DIR}/src/include DESTINATION ${LIBURING_BINARY_DIR}/src REGEX "${LIBURING_GENERATED_HEADERS_REGEX}" EXCLUDE)
+
+    set(LIBURING_SOURCES ${LIBURING_SOURCE_DIR}/src/nolibc.c ${LIBURING_SOURCE_DIR}/src/queue.c ${LIBURING_SOURCE_DIR}/src/register.c ${LIBURING_SOURCE_DIR}/src/setup.c ${LIBURING_SOURCE_DIR}/src/syscall.c ${LIBURING_SOURCE_DIR}/src/version.c)
     if(ICHOR_USE_SANITIZERS)
-        execute_process(COMMAND "./configure" "--enable-sanitizer" WORKING_DIRECTORY ${ICHOR_EXTERNAL_DIR}/liburing/ RESULT_VARIABLE LIBURING_RESULT ECHO_OUTPUT_VARIABLE ECHO_ERROR_VARIABLE COMMAND_ECHO STDOUT)
-        set(LIBURING_SOURCES ${ICHOR_EXTERNAL_DIR}/liburing/src/nolibc.c ${ICHOR_EXTERNAL_DIR}/liburing/src/queue.c ${ICHOR_EXTERNAL_DIR}/liburing/src/register.c ${ICHOR_EXTERNAL_DIR}/liburing/src/setup.c ${ICHOR_EXTERNAL_DIR}/liburing/src/syscall.c ${ICHOR_EXTERNAL_DIR}/liburing/src/version.c ${ICHOR_EXTERNAL_DIR}/liburing/src/sanitize.c)
+        execute_process(COMMAND "./configure" "--enable-sanitizer" WORKING_DIRECTORY ${LIBURING_BINARY_DIR} RESULT_VARIABLE LIBURING_RESULT ECHO_OUTPUT_VARIABLE ECHO_ERROR_VARIABLE COMMAND_ECHO STDOUT)
+        list(APPEND LIBURING_SOURCES ${LIBURING_SOURCE_DIR}/src/sanitize.c)
     else()
-        execute_process(COMMAND "./configure" WORKING_DIRECTORY ${ICHOR_EXTERNAL_DIR}/liburing/ RESULT_VARIABLE LIBURING_RESULT ECHO_OUTPUT_VARIABLE ECHO_ERROR_VARIABLE)
-        set(LIBURING_SOURCES ${ICHOR_EXTERNAL_DIR}/liburing/src/nolibc.c ${ICHOR_EXTERNAL_DIR}/liburing/src/queue.c ${ICHOR_EXTERNAL_DIR}/liburing/src/register.c ${ICHOR_EXTERNAL_DIR}/liburing/src/setup.c ${ICHOR_EXTERNAL_DIR}/liburing/src/syscall.c ${ICHOR_EXTERNAL_DIR}/liburing/src/version.c)
+        execute_process(COMMAND "./configure" WORKING_DIRECTORY ${LIBURING_BINARY_DIR} RESULT_VARIABLE LIBURING_RESULT ECHO_OUTPUT_VARIABLE ECHO_ERROR_VARIABLE)
     endif()
 
     if(NOT LIBURING_RESULT EQUAL 0)
@@ -727,16 +743,16 @@ if(ICHOR_USE_LIBURING)
     endif()
 
     target_sources(ichor PRIVATE ${LIBURING_SOURCES})
-    target_compile_options(ichor PRIVATE -include "${ICHOR_EXTERNAL_DIR}liburing/config-host.h")
+    target_compile_options(ichor PRIVATE -include "${LIBURING_BINARY_DIR}/config-host.h")
     target_compile_definitions(ichor PUBLIC _GNU_SOURCE ICHOR_USE_LIBURING)
 
 
     target_include_directories(ichor SYSTEM PUBLIC
-            $<BUILD_INTERFACE:${ICHOR_EXTERNAL_DIR}/liburing/src/arch>
+            $<BUILD_INTERFACE:${LIBURING_SOURCE_DIR}/src/arch>
             $<INSTALL_INTERFACE:include/ichor/external>)
 
     target_include_directories(ichor SYSTEM PUBLIC
-            $<BUILD_INTERFACE:${ICHOR_EXTERNAL_DIR}/liburing/src/include>
+            $<BUILD_INTERFACE:${LIBURING_BINARY_DIR}/src/include>
             $<INSTALL_INTERFACE:include/ichor/external>)
 endif()
 
