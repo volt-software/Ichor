@@ -5,6 +5,7 @@
 #include <ichor/dependency_management/InternalServiceLifecycleManager.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/coroutines/AsyncManualResetEvent.h>
+#include <catch2/generators/catch_generators.hpp>
 #include "Mocks/QueueMock.h"
 #include "Mocks/LoggerMock.h"
 #include "Mocks/ConnectionServiceMock.h"
@@ -265,6 +266,17 @@ TEST_CASE("HttpHostRfcTests: the century of a two-digit year depends on the curr
     REQUIRE(Detail::parseHttpDate("Friday, 06-Nov-76 08:49:37 GMT", in(2026)) == std::chrono::sys_days{std::chrono::year{2076} / 11 / 6} + time);
     REQUIRE(Detail::parseHttpDate("Sunday, 06-Nov-77 08:49:37 GMT", in(2026)) == std::chrono::sys_days{std::chrono::year{1977} / 11 / 6} + time);
     REQUIRE(Detail::parseHttpDate("Saturday, 06-Nov-94 08:49:37 GMT", in(2050)) == std::chrono::sys_days{std::chrono::year{2094} / 11 / 6} + time);
+}
+
+TEST_CASE("HttpHostRfcTests: the century of a two-digit year in a request comes from the clock") {
+    HttpHostFixture f;
+    f.addRoute(HttpMethod::get, "/r", [](HttpRequest &) -> Task<HttpResponse> {
+        co_return HttpResponse{.status = HttpStatus::ok, .contentType = "text/plain", .body = toBody("content"), .headers = {{"Last-Modified", "Sat, 01 Jan 2050 00:00:00 GMT"}}};
+    });
+    // In 2050, 94 is 2094: not modified since. In the years before 2044 it is 1994.
+    f.clock().setSystemNow(std::chrono::sys_days{std::chrono::year{2050} / 6 / 1});
+    f.receive("GET /r HTTP/1.1\r\nHost: example.org\r\nIf-Modified-Since: Saturday, 06-Nov-94 08:49:37 GMT\r\n\r\n");
+    REQUIRE(f.response().status == 304);
 }
 
 TEST_CASE("HttpHostRfcTests: Date comes from the clock") {
@@ -1976,7 +1988,9 @@ TEST_CASE("HttpHostRfcTests: a handler that finishes after the host lost its clo
         co_await mayFinish;
         co_return HttpResponse{.status = HttpStatus::ok, .contentType = {}, .body = {}, .headers = {{"ETag", "\"a\""}}};
     });
-    f.receive("GET /slow HTTP/1.1\r\nHost: example.org\r\nIf-None-Match: \"a\"\r\n\r\n");
+    // closing the connection after the response sets a linger deadline when there is a timeout timer, which needs the clock
+    bool const close = GENERATE(false, true);
+    f.receive(fmt::format("GET /slow HTTP/1.1\r\nHost: example.org\r\nIf-None-Match: \"a\"\r\n{}\r\n", close ? "Connection: close\r\n" : ""));
     REQUIRE(f.sent().empty());
     // like the DependencyManager: a required dependency going away stops the host first
     REQUIRE(f.svc->setInjected());
@@ -1987,10 +2001,11 @@ TEST_CASE("HttpHostRfcTests: a handler that finishes after the host lost its clo
     mayFinish.set();
     f.runEvents();
     // without a clock there is no Date (RFC 9110 6.6.1), and the preconditions aren't evaluated anymore
-    for(auto const &msg : f.sent()) {
-        REQUIRE(msg.find("\r\nDate:") == std::string::npos);
-        REQUIRE(msg.starts_with("HTTP/1.1 200 "));
-    }
+    auto const sent = f.sent();
+    REQUIRE(sent.size() == 1);
+    REQUIRE(sent[0].find("\r\nDate:") == std::string::npos);
+    REQUIRE(sent[0].starts_with("HTTP/1.1 200 "));
+    REQUIRE(f.closed() == close);
 }
 
 TEST_CASE("HttpHostRfcTests: lingering connections are closed when the timer factory goes away") {

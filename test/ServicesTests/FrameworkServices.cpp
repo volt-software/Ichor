@@ -1,5 +1,6 @@
 // Event handlers, loggers, event statistics and constructor injection. One of the files of ServicesTests, see ServicesTests/ServicesTests.h.
 #include "SharedServices.h"
+#include <ichor/services/clock/ManualClock.h>
 
 bool AddEventHandlerDuringEventHandlingService::_addedReg{};
 
@@ -52,6 +53,66 @@ TEST_CASE(SERVICES_TESTS_NAME ": framework services") {
         queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, clockId, true);
         waitOnDm(*queue, [&]() {
             return !dm.getIService(clockId).has_value();
+        });
+
+        queue->pushEvent<QuitEvent>(ServiceIdType{0});
+
+        t.join();
+    }
+
+    SECTION("EventStatisticsService takes the time from the IClock") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        ServiceIdType statsId{};
+        ServiceIdType clockId{};
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+            dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
+            clockId = dm.createServiceManager<ManualClock, IClock>()->getServiceId();
+            // not averaged (which moves the statistics) while the test runs
+            statsId = dm.createServiceManager<EventStatisticsService, IEventStatisticsService>(Properties{{"ShowStatisticsOnStop", Ichor::v1::make_any<bool>(false)}, {"AveragingIntervalMs", Ichor::v1::make_any<uint64_t>(3'600'000)}})->getServiceId();
+            dm.createServiceManager<TFFIMPL, ITimerTimerFactory>();
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+
+        waitForRunning(dm);
+
+        waitOnDm(*queue, [&]() {
+            return dm.getIService(statsId).value()->getServiceState() == ServiceState::ACTIVE;
+        });
+
+        // the event takes as long as the clock moves while it's handled
+        std::chrono::steady_clock::time_point handled{};
+        runOnDm(*queue, [&]() {
+            auto &clock = *static_cast<ManualClock*>(dm.getService<IClock>(clockId)->first);
+            clock.advance(500us);
+            handled = clock.steadyNow();
+        });
+        runOnDm(*queue, [&]() {
+            auto const &statistics = dm.getService<IEventStatisticsService>(statsId)->first->getRecentStatistics();
+            auto const runFunctionStatistics = statistics.find(RunFunctionEvent::TYPE);
+            REQUIRE(runFunctionStatistics != statistics.end());
+            auto const handledNs = std::chrono::duration_cast<std::chrono::nanoseconds>(handled.time_since_epoch()).count();
+            REQUIRE(std::ranges::any_of(runFunctionStatistics->second, [handledNs](StatisticEntry const &entry) {
+                return entry.timestamp == handledNs && entry.processingTimeRequired == 500'000;
+            }));
         });
 
         queue->pushEvent<QuitEvent>(ServiceIdType{0});
