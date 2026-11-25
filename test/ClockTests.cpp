@@ -3,6 +3,7 @@
 #include <ichor/services/clock/ManualClock.h>
 #include <ichor/event_queues/PriorityQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
+#include <limits>
 
 using namespace std::literals;
 
@@ -64,6 +65,20 @@ TEST_CASE("ClockTests: ChronoClock is std::chrono's clocks") {
     // the system clock can be set while this runs, but not by much
     REQUIRE(system > systemBefore - 1min);
     REQUIRE(system < systemAfter + 1min);
+}
+
+TEST_CASE("ClockTests: timeoutPassed") {
+    auto const since = std::chrono::steady_clock::time_point{1h};
+
+    REQUIRE_FALSE(timeoutPassed(since, since, 0));
+    REQUIRE(timeoutPassed(since, since + 1ns, 0));
+    REQUIRE_FALSE(timeoutPassed(since, since + 10ms, 10));
+    REQUIRE(timeoutPassed(since, since + 10ms + 1ns, 10));
+
+    // Timeouts too large for nanoseconds never pass. since + 10'000'000'000'000 ms overflows: HiredisService gave up after its first
+    // connection attempt.
+    REQUIRE_FALSE(timeoutPassed(since, since + 1s, 10'000'000'000'000));
+    REQUIRE_FALSE(timeoutPassed(since, since + 1s, std::numeric_limits<uint64_t>::max()));
 }
 
 TEST_CASE("ClockTests: ManualClock only moves when told to") {

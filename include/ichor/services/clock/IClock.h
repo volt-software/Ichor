@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 
 namespace Ichor::v1 {
     /// Where services get the time from, so that a program decides what time is. Register one implementation as an IClock:
@@ -20,4 +21,15 @@ namespace Ichor::v1 {
     protected:
         ~IClock() = default;
     };
+
+    /// Whether more than timeoutMs milliseconds passed from since to now, two steadyNow()s of the same IClock.
+    /// Unlike now > since + std::chrono::milliseconds(timeoutMs), it doesn't overflow for timeouts that are too large for the clock's
+    /// nanoseconds (more than about 292 years): those never pass.
+    [[nodiscard]] constexpr bool timeoutPassed(std::chrono::steady_clock::time_point since, std::chrono::steady_clock::time_point now, uint64_t timeoutMs) noexcept {
+        constexpr auto maxTimeoutMs = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::duration::max()).count());
+        if(timeoutMs >= maxTimeoutMs) {
+            return false;
+        }
+        return now - since > std::chrono::milliseconds(static_cast<int64_t>(timeoutMs));
+    }
 }

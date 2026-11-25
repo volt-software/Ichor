@@ -194,7 +194,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HiredisService::st
                 ICHOR_LOG_INFO(_logger, "Connected");
                 _timeoutTimer->stopTimer({});
                 _startEvt.set();
-            } else if(error || now > _timeWhenDisconnected + std::chrono::milliseconds(_timeoutMs)) {
+            } else if(error || timeoutPassed(_timeWhenDisconnected, now, _timeoutMs)) {
                 ICHOR_LOG_INFO(_logger, "Could not connect within {:L} ms", _timeoutMs);
                 _timeoutTimer->stopTimer({});
                 _startEvt.set();

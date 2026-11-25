@@ -334,8 +334,8 @@ void Ichor::Boost::v1::HttpConnectionService::connect(tcp::endpoint const &endpo
 
         // Make the connection on the IP address we get from a lookup
         bool connected{};
-        auto timeoutAt = _clock->steadyNow() + std::chrono::milliseconds(_timeoutMs);
-        while(!_quit && !_queue->fibersShouldStop() && _clock->steadyNow() < timeoutAt) {
+        auto const connectStart = _clock->steadyNow();
+        while(!_quit && !_queue->fibersShouldStop() && !Ichor::v1::timeoutPassed(connectStart, _clock->steadyNow(), _timeoutMs)) {
             beast::get_lowest_layer(*_sslStream).async_connect(results, yield[ec]);
             if (ec) {
                 net::steady_timer t{_queue->getContext()};
@@ -369,8 +369,8 @@ void Ichor::Boost::v1::HttpConnectionService::connect(tcp::endpoint const &endpo
 
         // Make the connection on the IP address we get from a lookup
         bool connected{};
-        auto timeoutAt = _clock->steadyNow() + std::chrono::milliseconds(_timeoutMs);
-        while(!_quit && !_queue->fibersShouldStop() && _clock->steadyNow() < timeoutAt) {
+        auto const connectStart = _clock->steadyNow();
+        while(!_quit && !_queue->fibersShouldStop() && !Ichor::v1::timeoutPassed(connectStart, _clock->steadyNow(), _timeoutMs)) {
             _httpStream->async_connect(results, yield[ec]);
             if (ec) {
                 net::steady_timer t{_queue->getContext()};
