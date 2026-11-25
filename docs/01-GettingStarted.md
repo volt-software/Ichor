@@ -313,7 +313,7 @@ The flipside is that if the `TimerFactoryFactory` is not instantiated, the `MyTi
 
 ### The time
 
-Services that need the time, such as `HttpHostService`, `HiredisService`, `EventStatisticsService` and `SpdlogSharedService`, ask for an `IClock` instead of calling `std::chrono::steady_clock::now()` or `std::chrono::system_clock::now()` themselves. `IClock` has a `steadyNow()` and a `systemNow()` that return `std::chrono`'s own time points, so everything else from `<chrono>` works as usual. The program decides what time is by registering one implementation:
+Services that need the time, such as `HttpHostService`, the Boost.BEAST `HttpConnectionService`, `HiredisService`, `EventStatisticsService` and `SpdlogSharedService`, ask for an `IClock` instead of calling `std::chrono::steady_clock::now()` or `std::chrono::system_clock::now()` themselves. `IClock` has a `steadyNow()` and a `systemNow()` that return `std::chrono`'s own time points, so everything else from `<chrono>` works as usual. The program decides what time is by registering one implementation:
 
 * `ChronoClock` (`ichor/services/clock/ChronoClock.h`) is `std::chrono::steady_clock` and `std::chrono::system_clock`, what normal programs register: `dm.createServiceManager<ChronoClock, IClock>();`
 * `ManualClock` (`ichor/services/clock/ManualClock.h`) only moves when a test calls `advance()` or `setSystemNow()`, so tests of timeouts don't have to sleep and don't fail when the machine is busy.

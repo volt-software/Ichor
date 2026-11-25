@@ -163,6 +163,8 @@ std::string cert = "-----BEGIN CERTIFICATE-----\n"
                    "-----END CERTIFICATE-----";
 
 dm.createServiceManager<AsioContextService, IAsioContextService>();
+// the connection gets the time from an IClock, see "The time" in 01-GettingStarted.md
+dm.createServiceManager<ChronoClock, IClock>();
 dm.createServiceManager<HttpConnectionService, IHttpConnectionService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1")}, {"Port", Ichor::v1::make_any<uint16_t>(static_cast<uint16_t>(443))}, {"ConnectOverSsl", Ichor::v1::make_any<bool>(true)}, {"RootCA", Ichor::v1::make_any<std::string>(cert)}});
 
 queue->start(CaptureSigInt);
