@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <thread>
 #include <ichor/DependencyManager.h>
+#include <array>
 #include <ichor/CommunicationChannel.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/dependency_management/InternalService.h>
@@ -251,6 +252,35 @@ void Ichor::DependencyManager::clearServiceRegistrations(std::vector<EventInterc
     INTERNAL_DEBUG("cleared registrations for {}", svcId);
 }
 
+namespace {
+    /// The services that the event of a parked coroutine is about: none of them may be removed while the coroutine exists
+    struct ServicesOfEvent final {
+        std::array<Ichor::ServiceIdType, 2> ids{};
+        uint8_t count{};
+
+        [[nodiscard]] bool contains(Ichor::ServiceIdType svcId) const noexcept {
+            return std::find(ids.begin(), ids.begin() + count, svcId) != ids.begin() + count;
+        }
+    };
+
+    /// A service can be in there twice, counting and uncounting go through the same list
+    [[nodiscard]] ServicesOfEvent servicesOfParkedEvent(Ichor::Event const &evt) noexcept {
+        switch(evt.get_type()) {
+            case Ichor::StartServiceEvent::TYPE: {
+                auto const &startEvt = static_cast<Ichor::StartServiceEvent const &>(evt);
+                return ServicesOfEvent{.ids = {startEvt.originatingService, startEvt.serviceId}, .count = 2};
+            }
+            case Ichor::ContinuableDependencyOfflineEvent::TYPE:
+                return ServicesOfEvent{.ids = {static_cast<Ichor::ContinuableDependencyOfflineEvent const &>(evt).originatingOfflineServiceId}, .count = 1};
+            case Ichor::DependencyOfflineEvent::TYPE:
+            case Ichor::StopServiceEvent::TYPE:
+                return ServicesOfEvent{};
+            default:
+                return ServicesOfEvent{.ids = {evt.originatingService}, .count = 1};
+        }
+    }
+}
+
 void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptInfo> &allEventInterceptorsCopy, ServiceIdType svcId) {
     auto const svcIt = _services.find(svcId);
     if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
@@ -271,23 +301,14 @@ void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptI
             std::terminate();
         }
 
-        auto existingCoroutineEvent = std::ranges::find_if(_scopedGenerators, [svcId](const std::pair<uint64_t, ScopedGenerator> &t) {
-            auto evtType = t.second.event->get_type();
-            switch(evtType) {
-                case StartServiceEvent::TYPE:
-                    return t.second.event->originatingService == svcId || static_cast<StartServiceEvent*>(t.second.event.get())->serviceId == svcId;
-                case ContinuableDependencyOfflineEvent::TYPE:
-                    return static_cast<ContinuableDependencyOfflineEvent*>(t.second.event.get())->originatingOfflineServiceId == svcId;
-                case DependencyOfflineEvent::TYPE:
-                case StopServiceEvent::TYPE:
-                    return false;
-                default:
-                    return t.second.event->originatingService == svcId;
-            }
-        });
-
-        if(existingCoroutineEvent != _scopedGenerators.end()) {
-            ICHOR_EMERGENCY_LOG2(_logger, "service {}:{} evt {}", existingCoroutineEvent->second.event->originatingService, svcIt->second->implementationName(), existingCoroutineEvent->second.event->get_name());
+        // A coroutine whose event is about this service, kept up to date by addScopedGenerator() and removeScopedGenerator()
+        if(auto const countsIt = _coroutineCounts.find(svcId); countsIt != _coroutineCounts.end() && countsIt->second.about != 0) [[unlikely]] {
+            auto const existingCoroutineEvent = std::ranges::find_if(_scopedGenerators, [svcId](const std::pair<uint64_t, ScopedGenerator> &t) {
+                return servicesOfParkedEvent(*t.second.event).contains(svcId);
+            });
+            ICHOR_EMERGENCY_LOG2(_logger, "service {}:{} is removed while coroutine for evt {} of service {} exists", svcId, svcIt->second->implementationName(),
+                                 existingCoroutineEvent != _scopedGenerators.end() ? existingCoroutineEvent->second.event->get_name() : std::string_view{"unknown"},
+                                 existingCoroutineEvent != _scopedGenerators.end() ? existingCoroutineEvent->second.event->originatingService : ServiceIdType{0});
             std::terminate();
         }
     }
@@ -339,7 +360,7 @@ void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptI
 
                     if(!it.get_finished()) {
                         INTERNAL_DEBUG("DependencyUndoRequestEvent !finished for {} tracker {}:{}", svcId, info.svcId, trackingSvc->second->implementationName());
-                        _scopedGenerators.emplace(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), v1::make_reference_counted<DependencyUndoRequestEvent>(_eventQueue.getNextEventId(), info.svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, std::get<Dependency>(dep.second), std::get<tl::optional<Properties>>(dep.second), depUndoReqEvt)});
+                        addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), v1::make_reference_counted<DependencyUndoRequestEvent>(_eventQueue.getNextEventId(), info.svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, std::get<Dependency>(dep.second), std::get<tl::optional<Properties>>(dep.second), depUndoReqEvt)});
                         // _scopedEvents.emplace(it.get_promise_id(), v1::make_reference_counted<DependencyUndoRequestEvent>(_eventQueue.getNextEventId(), info.svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, std::get<Dependency>(dep.second), std::get<tl::optional<Properties>>(dep.second), depUndoReqEvt));
                         // _scopedEvents.emplace(it.get_promise_id(), depUndoReqEvt);
                     }
@@ -374,20 +395,107 @@ void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptI
     INTERNAL_DEBUG("Removed {}:{}", svcId, svcIt->second->implementationName());
     _services.erase(svcIt);
     _manuallyStoppedServices.erase(svcId);
+    // No coroutine is about a removed service (see the check above), but its own stop() can still be parked: then removeScopedGenerator()
+    // erases its counts once that finishes
+    if(auto const countsIt = _coroutineCounts.find(svcId); countsIt != _coroutineCounts.end() && countsIt->second.owned == 0 && countsIt->second.about == 0) {
+        _coroutineCounts.erase(countsIt);
+    }
 }
 
 bool Ichor::DependencyManager::existingCoroutineFor(ServiceIdType serviceId) const noexcept {
-    auto existingGenerator = std::ranges::find_if(_scopedGenerators, [serviceId](const std::pair<uint64_t, ScopedGenerator> &t) {
-        return t.second.generator->get_service_id() == serviceId;
-    });
+    auto const countsIt = _coroutineCounts.find(serviceId);
+    bool const existing = countsIt != _coroutineCounts.end() && countsIt->second.owned != 0;
 
     if constexpr (DO_INTERNAL_DEBUG) {
-        if(existingGenerator != _scopedGenerators.end()) {
-            INTERNAL_DEBUG("existingGenerator {} {} {}", serviceId, existingGenerator->second.event->get_name(), existingGenerator->second.event->originatingService);
+        if(existing) {
+            INTERNAL_DEBUG("existingGenerator {} count {}", serviceId, countsIt->second.owned);
         }
     }
 
-    return existingGenerator != _scopedGenerators.end();
+    return existing;
+}
+
+Ichor::DependencyManager::ScopedGenerator &Ichor::DependencyManager::addScopedGenerator(uint64_t promiseId, ScopedGenerator &&scopedGenerator) {
+    auto const svcId = scopedGenerator.generator->get_service_id();
+    auto [it, inserted] = _scopedGenerators.emplace(promiseId, std::move(scopedGenerator));
+    ICHOR_ASSERT(inserted, "promise {} of service {} is already parked", promiseId, svcId);
+    auto &scoped = it->second;
+
+    // Inserting into _coroutineCounts can move its entries, so svcId's entry first and the other services after
+    auto &counts = _coroutineCounts[svcId];
+    counts.owned++;
+    if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
+        auto const services = servicesOfParkedEvent(*scoped.event);
+        for(uint8_t i = 0; i < services.count; i++) {
+            if(services.ids[i] == svcId) {
+                counts.about++;
+            }
+        }
+        for(uint8_t i = 0; i < services.count; i++) {
+            if(services.ids[i] != svcId) {
+                _coroutineCounts[services.ids[i]].about++;
+            }
+        }
+    }
+    return scoped;
+}
+
+bool Ichor::DependencyManager::removeScopedGenerator(uint64_t promiseId, ServiceIdType svcId) {
+    auto const genIt = _scopedGenerators.find(promiseId);
+    ICHOR_ASSERT(genIt != _scopedGenerators.end(), "promise {} of service {} isn't parked", promiseId, svcId);
+
+    // The counts of a service that was removed are only kept for as long as they are needed
+    auto const eraseCountsOfRemovedService = [this](decltype(_coroutineCounts)::iterator const &countsIt) {
+        if(countsIt->second.owned == 0 && countsIt->second.about == 0 && !_services.contains(countsIt->first)) {
+            _coroutineCounts.erase(countsIt);
+        }
+    };
+
+    if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
+        auto const services = servicesOfParkedEvent(*genIt->second.event);
+        for(uint8_t i = 0; i < services.count; i++) {
+            auto const aboutIt = _coroutineCounts.find(services.ids[i]);
+            ICHOR_ASSERT(aboutIt != _coroutineCounts.end() && aboutIt->second.about != 0, "promise {} is about service {} but wasn't counted", promiseId, services.ids[i]);
+            aboutIt->second.about--;
+            eraseCountsOfRemovedService(aboutIt);
+        }
+    }
+    _scopedGenerators.erase(genIt);
+
+    auto const countsIt = _coroutineCounts.find(svcId);
+    ICHOR_ASSERT(countsIt != _coroutineCounts.end() && countsIt->second.owned != 0, "promise {} of service {} wasn't counted", promiseId, svcId);
+    bool const lastOfService = --countsIt->second.owned == 0;
+    eraseCountsOfRemovedService(countsIt);
+    return lastOfService;
+}
+
+uint64_t Ichor::DependencyManager::getCoroutineCountsSize() const noexcept {
+    if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
+        if (this != Ichor::v1::Detail::_local_dm) [[unlikely]] {
+            ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
+            std::terminate();
+        }
+    }
+    return _coroutineCounts.size();
+}
+
+Ichor::AsyncManualResetEvent *Ichor::DependencyManager::coalescedEventWaiter(ServiceIdType svcId, uint64_t eventType) {
+    auto const indexIt = _eventWaitersByService.find(EventWaiterKey{.serviceId = svcId, .eventType = eventType});
+    if(indexIt == _eventWaitersByService.end()) {
+        return nullptr;
+    }
+
+    auto const waiterIt = _eventWaiters.find(indexIt->second.eventId);
+    ICHOR_ASSERT(waiterIt != _eventWaiters.end(), "event {} of service {} is indexed but has no waiters", indexIt->second.eventId, svcId);
+    return waiterIt->second.events.emplace_back(eventType, std::make_unique<AsyncManualResetEvent>()).second.get();
+}
+
+Ichor::AsyncManualResetEvent &Ichor::DependencyManager::addEventWaiter(uint64_t eventId, ServiceIdType svcId, uint64_t eventType) {
+    auto [it, inserted] = _eventWaiters.emplace(eventId, EventWaiter(svcId, eventType));
+    ICHOR_ASSERT(inserted, "event {} of service {} already has waiters", eventId, svcId);
+    auto const indexIt = _eventWaitersByService.try_emplace(EventWaiterKey{.serviceId = svcId, .eventType = eventType}, EventWaitersOfService{.eventId = eventId, .count = 0}).first;
+    indexIt->second.count++;
+    return *it->second.events.front().second;
 }
 
 Ichor::Task<void> Ichor::DependencyManager::waitForService(ServiceIdType serviceId, uint64_t eventType) noexcept {
@@ -413,39 +521,49 @@ Ichor::Task<void> Ichor::DependencyManager::waitForService(ServiceIdType service
 
 bool Ichor::DependencyManager::finishWaitingService(ServiceIdType serviceId, uint64_t eventType, [[maybe_unused]] std::string_view eventName) noexcept {
     bool ret{};
-    auto waiter = _dependencyWaiters.find(serviceId);
     std::vector<std::unique_ptr<AsyncManualResetEvent>> evts{};
 
-    // caution: setting events and triggering their coroutines can result in the containers used here, to be modified.
-    if(waiter != _dependencyWaiters.end()) {
-        do {
-            evts.clear();
-            for (auto it = waiter->second.events.begin(); it != waiter->second.events.end();) {
-                if (it->first == eventType) {
-                    INTERNAL_DEBUG("waitForService set {} {} {}", serviceId, eventName, waiter->second.events.size());
-                    evts.emplace_back(std::move(it->second));
-                    it = waiter->second.events.erase(it);
-                    ret = true;
-                } else {
-                    INTERNAL_DEBUG("waitForService not set {} {} {}", serviceId, it->first, waiter->second.events.size());
-                    it++;
+    // caution: setting events and triggering their coroutines can result in the containers used here to be modified, so look the waiter up
+    // again after every round. A resumed coroutine can wait for the same event again, which the next round finishes.
+    while(true) {
+        auto const waiter = _dependencyWaiters.find(serviceId);
+        if(waiter == _dependencyWaiters.end()) {
+            return ret;
+        }
+
+        // Move the matching events out in one pass, keeping the order of the others
+        auto &events = waiter->second.events;
+        evts.clear();
+        auto kept = events.begin();
+        for(auto &event : events) {
+            if(event.first == eventType) {
+                INTERNAL_DEBUG("waitForService set {} {} {}", serviceId, eventName, events.size());
+                evts.emplace_back(std::move(event.second));
+            } else {
+                INTERNAL_DEBUG("waitForService not set {} {} {}", serviceId, event.first, events.size());
+                if(&*kept != &event) {
+                    *kept = std::move(event);
                 }
+                ++kept;
             }
-            for(auto &evt : evts) {
-                evt->set();
-            }
-            if(!evts.empty()) {
-                waiter = _dependencyWaiters.find(serviceId);
-            }
-        } while(!evts.empty());
-        if(waiter->second.events.empty()) {
-            INTERNAL_DEBUG("waitForService done {} {} {}", serviceId, eventName, waiter->second.events.size());
+        }
+        events.erase(kept, events.end());
+
+        if(events.empty()) {
+            INTERNAL_DEBUG("waitForService done {} {}", serviceId, eventName);
             _dependencyWaiters.erase(waiter);
             ret = true;
         }
-    }
 
-    return ret;
+        if(evts.empty()) {
+            return ret;
+        }
+        ret = true;
+
+        for(auto &evt : evts) {
+            evt->set();
+        }
+    }
 }
 
 void Ichor::DependencyManager::checkIfCanQuit(std::vector<EventInterceptInfo> &allEventInterceptorsCopy, std::vector<EventInterceptInfo> &eventInterceptorsCopy) noexcept {
@@ -514,11 +632,28 @@ void Ichor::DependencyManager::handleEventCompletion(Ichor::Event const &evt) {
     if(waitingIt != end(_eventWaiters)) {
         INTERNAL_DEBUG("handleEventCompletion {}:{} {} events.size {}", evt.id, evt.get_name(), evt.originatingService, waitingIt->second.events.size());
 
-        for(auto &asyncEvt : waitingIt->second.events) {
+        // Take the waiters out before resuming them: a resumed coroutine can push new async events, which changes _eventWaiters, and a
+        // coalesced push of the same type must not join this event, which has already completed.
+        auto events = std::move(waitingIt->second.events);
+        auto const key = EventWaiterKey{.serviceId = waitingIt->second.waitingSvcId, .eventType = waitingIt->second.eventType};
+        _eventWaiters.erase(waitingIt);
+
+        auto const indexIt = _eventWaitersByService.find(key);
+        ICHOR_ASSERT(indexIt != _eventWaitersByService.end() && indexIt->second.count != 0, "event {} has waiters but isn't indexed", evt.id);
+        if(--indexIt->second.count == 0) {
+            _eventWaitersByService.erase(indexIt);
+        } else if(indexIt->second.eventId == evt.id) {
+            // Rare: the same service pushed more events of this type without coalescing, and this one is done first. Index another one.
+            auto const otherIt = std::ranges::find_if(_eventWaiters, [&key](auto const &waiter) {
+                return waiter.second.waitingSvcId == key.serviceId && waiter.second.eventType == key.eventType;
+            });
+            ICHOR_ASSERT(otherIt != _eventWaiters.end(), "event {} of service {} has {} more waiting but none is found", evt.id, key.serviceId, indexIt->second.count);
+            indexIt->second.eventId = otherIt->first;
+        }
+
+        for(auto &asyncEvt : events) {
             asyncEvt.second->set();
         }
-        // callback above may modify _eventWaiters, invalidating iterators.
-        _eventWaiters.erase(evt.id);
     }
 }
 
@@ -528,8 +663,6 @@ std::pair<uint64_t, Ichor::Event*> Ichor::DependencyManager::broadcastEvent(std:
     if(registeredListeners == end(_eventCallbacks)) {
         return {0, uniqueEvt.get()};
     }
-
-    auto const waitingIt = _eventWaiters.find(uniqueEvt->id);
 
     // Make copy because the vector can be modified in the callback() call.
     std::vector<EventCallbackInfo> callbacksCopy = registeredListeners->second;
@@ -563,16 +696,19 @@ std::pair<uint64_t, Ichor::Event*> Ichor::DependencyManager::broadcastEvent(std:
                 INTERNAL_DEBUG("contains3 {} {} {}", it.get_promise_id(), _scopedGenerators.contains(it.get_promise_id()), _scopedGenerators.size() + 1);
                 
                 if(refEvt.has_value()) {
-                    _scopedGenerators.emplace(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), refEvt});
+                    addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), refEvt});
                     // _scopedEvents.emplace(it.get_promise_id(), refEvt);
                 } else {
-                    auto scopedIt = _scopedGenerators.emplace(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), std::move(uniqueEvt)});
+                    auto &scoped = addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), std::move(uniqueEvt)});
                     // auto scopedIt = _scopedEvents.emplace(it.get_promise_id(), std::move(uniqueEvt));
-                    refEvt = scopedIt.first->second.event;
+                    refEvt = scoped.event;
                     evt = refEvt.get();
                 }
-                if (waitingIt != end(_eventWaiters)) {
-                    INTERNAL_DEBUG("broadcastEvent {}:{} {} events.size {}", evt->id, evt->get_name(), evt->originatingService, waitingIt->second.events.size());
+                if constexpr (DO_INTERNAL_DEBUG) {
+                    // looked up here, the callbacks can change _eventWaiters
+                    if (auto const waitingIt = _eventWaiters.find(evt->id); waitingIt != end(_eventWaiters)) {
+                        INTERNAL_DEBUG("broadcastEvent {}:{} {} events.size {}", evt->id, evt->get_name(), evt->originatingService, waitingIt->second.events.size());
+                    }
                 }
             }
 

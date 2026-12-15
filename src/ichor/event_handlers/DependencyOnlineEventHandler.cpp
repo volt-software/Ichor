@@ -100,7 +100,7 @@ void Ichor::DependencyManager::startAfterDependencyOnline(ILifecycleManager &svc
             ICHOR_ASSERT_ALWAYS(it.get_has_suspended(), "generator {} is not finished but did not suspend either", it.get_promise_id());
         }
         // the DependencyOnlineEvent gets pushed by the ContinuableStartEvent handler once the coroutine finishes
-        _scopedGenerators.emplace(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<StartBehaviour>>(std::move(gen)), v1::make_reference_counted<DependencyOnlineEvent>(_eventQueue.getNextEventId(), svc.serviceId(), std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, priority))});
+        addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<StartBehaviour>>(std::move(gen)), v1::make_reference_counted<DependencyOnlineEvent>(_eventQueue.getNextEventId(), svc.serviceId(), std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, priority))});
     } else if(it.get_value() == StartBehaviour::STARTED) {
         _eventQueue.pushPrioritisedEvent<DependencyOnlineEvent>(svc.serviceId(), std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, priority));
     }

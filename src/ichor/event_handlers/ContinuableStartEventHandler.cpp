@@ -31,6 +31,7 @@ void Ichor::DependencyManager::handleEvent(ContinuableStartEvent &evt, ProcessEv
 
     auto origEvtType = genIt->second.event->get_type();
     auto *origEvt = genIt->second.event.get();
+    auto const svcId = genIt->second.generator->get_service_id();
 
     // the event whose handling started the coroutine finishes in the file of its own handler
     switch(origEvtType) {
@@ -45,7 +46,10 @@ void Ichor::DependencyManager::handleEvent(ContinuableStartEvent &evt, ProcessEv
     }
 
     handleEventCompletion(*origEvt);
-    _scopedGenerators.erase(genIt);
+    // by promise id, the handling above can change _scopedGenerators. Unlike for a ContinuableEvent, a stop that waited for this coroutine
+    // isn't pushed again here: the handling of origEvt above does that where needed, pushing it here as well would add a StopServiceEvent to
+    // every start/stop.
+    removeScopedGenerator(evt.promiseId, svcId);
 
     // A stopped service might be the last one a QuitEvent waits for. This has to come after the erase, as there is no quitting while generators exist.
     if(origEvtType == StopServiceEvent::TYPE) {

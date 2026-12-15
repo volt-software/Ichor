@@ -45,7 +45,7 @@ void Ichor::DependencyManager::handleEvent(DependencyOfflineEvent &evt, ProcessE
             if constexpr (DO_INTERNAL_DEBUG) {
                 ICHOR_ASSERT_ALWAYS(it.get_has_suspended(), "generator {} is not finished but did not suspend either", it.get_promise_id());
             }
-            _scopedGenerators.emplace(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<StartBehaviour>>(std::move(gen)), v1::make_reference_counted<ContinuableDependencyOfflineEvent>(_eventQueue.getNextEventId(), serviceId, priority, evt.originatingService, evt.removeOriginatingServiceAfterStop, std::move(depIts))});
+            addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<StartBehaviour>>(std::move(gen)), v1::make_reference_counted<ContinuableDependencyOfflineEvent>(_eventQueue.getNextEventId(), serviceId, priority, evt.originatingService, evt.removeOriginatingServiceAfterStop, std::move(depIts))});
             // create new event that will be inserted upon finish of coroutine in ContinuableStartEvent
             // _scopedEvents.emplace(it.get_promise_id(), v1::make_reference_counted<ContinuableDependencyOfflineEvent>(_eventQueue.getNextEventId(), serviceId, priority, evt.originatingService, evt.removeOriginatingServiceAfterStop, std::move(depIts)));
             continue;

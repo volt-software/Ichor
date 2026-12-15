@@ -29,9 +29,9 @@ void Ichor::DependencyManager::handleEvent(RunFunctionEventAsync &evt, ProcessEv
         }
         INTERNAL_DEBUG("contains2 {} {} {}", it.get_promise_id(), _scopedGenerators.contains(it.get_promise_id()),
                        _scopedGenerators.size() + 1);
-        auto scopedIt = _scopedGenerators.emplace(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), std::move(ctx.uniqueEvt)});
+        auto &scoped = addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), std::move(ctx.uniqueEvt)});
         // auto scopedIt = _scopedEvents.emplace(it.get_promise_id(), std::move(ctx.uniqueEvt));
-        ctx.evt = scopedIt.first->second.event.get();
+        ctx.evt = scoped.event.get();
     } else {
         if constexpr (DO_INTERNAL_DEBUG) {
             ICHOR_ASSERT_ALWAYS(!it.get_has_suspended(), "generator {} finished but has suspended", it.get_promise_id());

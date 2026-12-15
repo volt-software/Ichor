@@ -34,7 +34,7 @@ void Ichor::DependencyManager::handleEvent(AddTrackerEvent &evt, ProcessEventCon
                 auto it = gen.begin();
 
                 if(!it.get_finished()) {
-                    _scopedGenerators.emplace(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), std::move(request)});
+                    addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), std::move(request)});
                     // _scopedEvents.emplace(it.get_promise_id(), std::move(request));
                 }
             }

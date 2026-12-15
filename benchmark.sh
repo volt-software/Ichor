@@ -44,6 +44,7 @@ run_benchmarks ()
   serializer="$1"/ichor_serializer_benchmark
   start="$1"/ichor_start_benchmark
   start_stop="$1"/ichor_start_stop_benchmark
+  quit="$1"/ichor_quit_benchmark
   utils="$1"/ichor_utils_benchmark
   eval taskset -c 0-7 $coroutine || exit 1
   eval taskset -c 0-7 $coroutine -g || exit 1
@@ -55,6 +56,7 @@ run_benchmarks ()
   eval taskset -c 0-7 $start -a || exit 1
   eval taskset -c 0-7 $start -c || exit 1
   eval taskset -c 0-7 $start_stop || exit 1
+  eval taskset -c 0-7 $quit || exit 1
   eval taskset -c 0-7 $utils -r || exit 1
   eval taskset -c 0-7 $utils -a || exit 1
 }

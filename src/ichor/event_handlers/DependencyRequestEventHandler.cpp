@@ -20,7 +20,7 @@ void Ichor::DependencyManager::handleEvent(DependencyRequestEvent &evt, ProcessE
                 refEvt = std::move(ctx.uniqueEvt);
                 ctx.evt = refEvt.get();
             }
-            _scopedGenerators.emplace(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), refEvt});
+            addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), refEvt});
             // _scopedEvents.emplace(it.get_promise_id(), refEvt);
         }
     }

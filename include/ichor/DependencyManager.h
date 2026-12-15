@@ -64,6 +64,23 @@ namespace Ichor {
         uint64_t eventType;
     };
 
+    /// The service that pushed an awaited event and the event's type, what a coalesced push looks for
+    struct EventWaiterKey final {
+        ServiceIdType serviceId;
+        uint64_t eventType;
+
+        bool operator==(EventWaiterKey const &) const noexcept = default;
+    };
+
+    struct EventWaiterKeyHash final {
+        using is_avalanching = void;
+
+        auto operator()(EventWaiterKey const &x) const noexcept -> uint64_t {
+            // eventType is already a hash
+            return ankerl::unordered_dense::detail::wyhash::hash(x.serviceId.value) ^ x.eventType;
+        }
+    };
+
     struct WaitingStopService final {
         WaitingStopService() = default;
         WaitingStopService(ServiceIdType _originatingServiceId, uint64_t _priority, bool _removeAfter, std::vector<Dependency*> _deps) : originatingServiceId(_originatingServiceId), priority(_priority), removeAfter(_removeAfter), deps(std::move(_deps)) {}
@@ -410,23 +427,16 @@ namespace Ichor {
             }
 
             if(coalesce) {
-                auto const waitingIt = std::find_if(_eventWaiters.begin(), _eventWaiters.end(),
-                                              [originatingServiceId](const auto &waiter) {
-                                                  return waiter.second.waitingSvcId == originatingServiceId && waiter.second.eventType == EventT::TYPE;
-                                              });
-
-                if (waitingIt != _eventWaiters.end()) {
-                    auto &e = waitingIt->second.events.emplace_back(EventT::TYPE, std::make_unique<AsyncManualResetEvent>());
-                    co_await *e.second.get();
+                if(auto *existing = coalescedEventWaiter(originatingServiceId, EventT::TYPE); existing != nullptr) {
+                    co_await *existing;
                     co_return;
                 }
             }
 
             uint64_t eventId = _eventQueue.getNextEventId();
             _eventQueue.pushEventInternal(priority, std::unique_ptr<Event>{new EventT(eventId, originatingServiceId, priority, std::forward<Args>(args)...)});
-            auto it = _eventWaiters.emplace(eventId, EventWaiter(originatingServiceId, EventT::TYPE));
-            INTERNAL_DEBUG("pushPrioritisedEventAsync {}:{} {} events.size {}", eventId, typeName<EventT>(), originatingServiceId, it.first->second.events.size());
-            co_await *it.first->second.events.begin()->second.get();
+            INTERNAL_DEBUG("pushPrioritisedEventAsync {}:{} {}", eventId, typeName<EventT>(), originatingServiceId);
+            co_await addEventWaiter(eventId, originatingServiceId, EventT::TYPE);
             co_return;
         }
 
@@ -741,6 +751,10 @@ namespace Ichor {
         [[nodiscard]] std::span<Dependency const> getProvidedInterfacesForService(ServiceIdType svcId) const noexcept;
         [[nodiscard]] TrackersView getTrackersForService(ServiceIdType svcId) const noexcept;
 
+        /// For how many services the manager keeps coroutine counts: those with unfinished coroutines, plus those that ever had one and haven't been
+        /// removed. Diagnostics, it shows whether the counts of removed services are cleaned up.
+        [[nodiscard]] uint64_t getCoroutineCountsSize() const noexcept;
+
 #ifdef ICHOR_HAVE_STD_STACKTRACE
         /// The events and services of coroutines that haven't finished yet, with the stack trace of where each last suspended.
         /// The stack traces are empty unless setCoroutineStackTracesEnabled(true) was called before the coroutine suspended.
@@ -997,13 +1011,37 @@ namespace Ichor {
             ScopedGenerator(std::unique_ptr<IGenerator> _generator, v1::ReferenceCountedPointer<Event> _event) : generator(std::move(_generator)), event(std::move(_event)) {}
         };
 
+        /// Parks a suspended coroutine in _scopedGenerators until its ContinuableEvent or ContinuableStartEvent, and counts it for the service
+        /// its generator belongs to (which has to be set already). Returns where it's parked, until the next change to _scopedGenerators.
+        ScopedGenerator &addScopedGenerator(uint64_t promiseId, ScopedGenerator &&scopedGenerator);
+        /// Removes the finished coroutine promiseId of svcId. Returns whether it was svcId's last one.
+        bool removeScopedGenerator(uint64_t promiseId, ServiceIdType svcId);
+        /// The event to await for a coalesced push of eventType by svcId: a new one on the event that an earlier push of that type by svcId
+        /// waits on, or nullptr if there is no such push.
+        [[nodiscard]] AsyncManualResetEvent *coalescedEventWaiter(ServiceIdType svcId, uint64_t eventType);
+        /// Registers that a coroutine awaits the completion of event eventId of type eventType, pushed by svcId. Returns the event to await.
+        [[nodiscard]] AsyncManualResetEvent &addEventWaiter(uint64_t eventId, ServiceIdType svcId, uint64_t eventType);
+
         unordered_map<ServiceIdType, std::unique_ptr<ILifecycleManager>, ServiceIdHash> _services{}; // key = service id
         unordered_map<DependencyTrackerKey, std::vector<DependencyTrackerInfo>, DependencyTrackerKeyHash, std::equal_to<>> _dependencyRequestTrackers{}; // key = interface name hash
         unordered_map<uint64_t, std::vector<EventCallbackInfo>> _eventCallbacks{}; // key = event id
         unordered_map<uint64_t, std::vector<EventInterceptInfo>> _eventInterceptors{}; // key = event id
         unordered_map<uint64_t, ScopedGenerator> _scopedGenerators{}; // key = promise id
+        /// How many of the coroutines in _scopedGenerators concern a service. Entries stay at zero until the service is removed, so that parking and
+        /// finishing coroutines doesn't insert and erase entries every time.
+        struct CoroutineCounts final {
+            uint64_t owned{}; // coroutines of the service itself, for existingCoroutineFor()
+            uint64_t about{}; // coroutines whose event is about the service, only counted with hardening or internal debugging, for removeInternalService()
+        };
+        unordered_map<ServiceIdType, CoroutineCounts, ServiceIdHash> _coroutineCounts{}; // key = service id
         // unordered_map<uint64_t, v1::ReferenceCountedPointer<Event>> _scopedEvents{}; // key = promise id
         unordered_map<uint64_t, EventWaiter> _eventWaiters{}; // key = event id
+        /// The events in _eventWaiters that a service pushed of one type, for coalesced pushes: one of their ids and how many there are
+        struct EventWaitersOfService final {
+            uint64_t eventId;
+            uint64_t count;
+        };
+        unordered_map<EventWaiterKey, EventWaitersOfService, EventWaiterKeyHash> _eventWaitersByService{};
         unordered_map<ServiceIdType, EventWaiter, ServiceIdHash> _dependencyWaiters{}; // key = service id
         unordered_map<ServiceIdType, WaitingStopService, ServiceIdHash> _pendingStopsDueToCoroutine{}; // key = service which has to be stopped but has existing coroutines
         unordered_set<ServiceIdType, ServiceIdHash> _pendingDependencyOfflines{}; // key = service which has a DependencyOfflineEvent queued due to a StopServiceEvent

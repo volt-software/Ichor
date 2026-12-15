@@ -39,9 +39,9 @@ void Ichor::DependencyManager::handleEvent(StartServiceEvent &evt, ProcessEventC
         }
         INTERNAL_DEBUG("StartServiceEvent contains {}:{} {} {} {}", toStartService->serviceId(), toStartService->implementationName(), it.get_promise_id(), _scopedGenerators.contains(it.get_promise_id()),
                        _scopedGenerators.size() + 1);
-        auto scopedIt = _scopedGenerators.emplace(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<StartBehaviour>>(std::move(gen)), std::move(ctx.uniqueEvt)});
+        auto &scoped = addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<StartBehaviour>>(std::move(gen)), std::move(ctx.uniqueEvt)});
         // auto scopedIt = _scopedEvents.emplace(it.get_promise_id(), std::move(ctx.uniqueEvt));
-        ctx.evt = scopedIt.first->second.event.get();
+        ctx.evt = scoped.event.get();
         return;
     }
 

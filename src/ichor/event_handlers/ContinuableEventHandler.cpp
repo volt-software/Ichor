@@ -26,24 +26,24 @@ void Ichor::DependencyManager::handleEvent(ContinuableEvent &evt, ProcessEventCo
 
     if (finished) {
         INTERNAL_DEBUG("removed {} size {}", evt.promiseId, _scopedGenerators.size() - 1);
+        auto const id = genIt->second.generator->get_service_id();
         if(genIt->second.event.use_count() == 1) {
             handleEventCompletion(*genIt->second.event);
         }
 
-        auto id = genIt->second.generator->get_service_id();
         INTERNAL_DEBUG("removed {} checking pending stop for {}", evt.promiseId, id);
+        // by promise id, the coroutines resumed above can change _scopedGenerators
+        if(removeScopedGenerator(evt.promiseId, id)) {
+            // A stop waits for all coroutines of the service, push it again only once the last one is done
+            auto const pendingStopIt = _pendingStopsDueToCoroutine.find(id);
+            if(pendingStopIt != _pendingStopsDueToCoroutine.end()) {
+                INTERNAL_DEBUG("removed {} re-triggering StopServiceEvent for {}", evt.promiseId, id);
 
-        auto pendingStopIt = _pendingStopsDueToCoroutine.find(id);
-
-        if(pendingStopIt != _pendingStopsDueToCoroutine.end()) {
-            INTERNAL_DEBUG("removed {} re-triggering StopServiceEvent for {}", evt.promiseId, id);
-
-            // The original StopServiceEvent already marked a manual stop
-            _eventQueue.pushPrioritisedEvent<StopServiceEvent>(pendingStopIt->second.originatingServiceId, std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, pendingStopIt->second.priority), id, pendingStopIt->second.removeAfter, StopReason::AUTOMATIC);
-            _pendingStopsDueToCoroutine.erase(pendingStopIt);
+                // The original StopServiceEvent already marked a manual stop
+                _eventQueue.pushPrioritisedEvent<StopServiceEvent>(pendingStopIt->second.originatingServiceId, std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, pendingStopIt->second.priority), id, pendingStopIt->second.removeAfter, StopReason::AUTOMATIC);
+                _pendingStopsDueToCoroutine.erase(pendingStopIt);
+            }
         }
-
-        _scopedGenerators.erase(genIt);
     }
 
     checkIfCanQuit(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy);

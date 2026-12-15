@@ -7,6 +7,7 @@
 #include "TestServices/StopsInAsyncStartService.h"
 #include "TestServices/DependencyOfflineWhileStartingService.h"
 #include "TestServices/DependencyOnlineWhileStoppingService.h"
+#include "TestServices/CoroutineBookkeepingServices.h"
 #include <ichor/events/RunFunctionEvent.h>
 #include "../examples/common/DebugService.h"
 #include <memory>
@@ -648,6 +649,475 @@ TEST_CASE("CoroutineTests") {
 #endif
             REQUIRE(svcs.find(svcId)->second->getServiceState() == Ichor::ServiceState::INSTALLED);
 
+            dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+        });
+
+        t.join();
+
+        REQUIRE_FALSE(dm.isRunning());
+    }
+
+    SECTION("Quitting stops a service with suspended coroutines once, not once per coroutine") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        constexpr uint64_t WORKERS = 3;
+        unordered_map<ServiceIdType, uint64_t, ServiceIdHash> stopsPerService{};
+        // Every StopServiceEvent handled for a service, also those that only find that it still has coroutines
+        auto stopInterceptor = dm.registerGlobalEventInterceptor<StopServiceEvent>([&](StopServiceEvent const &evt) -> bool {
+            stopsPerService[evt.serviceId]++;
+            return AllowOthersHandling;
+        }, [](StopServiceEvent const &, bool) {});
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            dm.createServiceManager<UselessService, IUselessService>();
+            for(uint64_t i = 0; i < WORKERS; i++) {
+                dm.createServiceManager<CoroutinesAtQuitService>();
+            }
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        waitForRunning(dm);
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm]() {
+            REQUIRE(dm.getStartedServices<IUselessService>().size() == 1);
+            dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+            // After the stops that the QuitEvent causes, which find the coroutines still waiting
+            dm.getEventQueue().pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 1, []() {
+                testEvt->set();
+            });
+        });
+
+        t.join();
+
+        REQUIRE_FALSE(dm.isRunning());
+        // Each worker is asked to stop by the QuitEvent, by its own dependency going offline and by the dependency it is waiting on, and once more
+        // when its last coroutine is done. The stop used to be pushed again after each of its COROUTINES coroutines.
+        uint64_t workerStops{};
+        for(auto const &[svcId, stops] : stopsPerService) {
+            REQUIRE(stops <= 4);
+            workerStops += stops;
+        }
+        REQUIRE(workerStops > WORKERS);
+    }
+
+    SECTION("Coalesced async pushes from coroutines resumed by the completion of the previous one") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        ServiceIdType svcId{};
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+            svcId = dm.createServiceManager<CoalescingAsyncService, ICoalescingAsyncService>()->getServiceId();
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        waitForRunning(dm);
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, svcId]() {
+            auto svc = dm.getService<ICoalescingAsyncService>(svcId);
+            REQUIRE(svc);
+            // Both coroutines share one event per round. The push of the next round used to join the event that had just completed, which
+            // never resumed it.
+            REQUIRE((*svc).first->getFunctionsRun() == ICoalescingAsyncService::ROUNDS);
+            REQUIRE((*svc).first->getFinishedCoroutines() == 2);
+            dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+        });
+
+        t.join();
+
+        REQUIRE_FALSE(dm.isRunning());
+    }
+
+    SECTION("Removing services doesn't look through the coroutines of other services") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        constexpr uint64_t PARKED = 10;
+        constexpr uint64_t REMOVED = 5;
+        std::vector<ServiceIdType> removedIds{};
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            dm.createServiceManager<ParkingEventHandlerService>();
+            for(uint64_t i = 0; i < REMOVED; i++) {
+                removedIds.push_back(dm.createServiceManager<UselessService, IUselessService>()->getServiceId());
+            }
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        waitForRunning(dm);
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm]() {
+            for(uint64_t i = 0; i < PARKED; i++) {
+                dm.getEventQueue().pushEvent<TypeCountingEvent>(ServiceIdType{0});
+            }
+        });
+
+        runForOrQueueEmpty(dm);
+
+        uint64_t getTypeCallsBefore{};
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &removedIds, &getTypeCallsBefore]() {
+            getTypeCallsBefore = TypeCountingEvent::getTypeCalls;
+            for(auto id : removedIds) {
+                dm.getEventQueue().pushEvent<StopServiceEvent>(ServiceIdType{0}, id, true);
+            }
+        });
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &removedIds, &getTypeCallsBefore]() {
+            auto const svcs = dm.getAllServices();
+            for(auto id : removedIds) {
+                REQUIRE(svcs.find(id) == svcs.end());
+            }
+            // Hardening checks that no coroutine is about a removed service. It used to do that by looking at the event of every parked
+            // coroutine, so here REMOVED * PARKED times.
+            REQUIRE(TypeCountingEvent::getTypeCalls == getTypeCallsBefore);
+
+            testEvt->set();
+            dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+        });
+
+        t.join();
+
+        REQUIRE_FALSE(dm.isRunning());
+    }
+
+    SECTION("A coalesced push joins the event that is still waiting when another one of its service and type is done") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        ServiceIdType svcId{};
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+            svcId = dm.createServiceManager<CoalescingAfterOtherEventService, ICoalescingAfterOtherEventService>()->getServiceId();
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        waitForRunning(dm);
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, svcId]() {
+            auto svc = dm.getService<ICoalescingAfterOtherEventService>(svcId);
+            REQUIRE(svc);
+            REQUIRE((*svc).first->getFinishedCoroutines() == 2);
+            REQUIRE((*svc).first->getFunctionsRun() == 2);
+            REQUIRE_FALSE((*svc).first->getCoalescedFunctionRan());
+            dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+        });
+
+        t.join();
+
+        REQUIRE_FALSE(dm.isRunning());
+    }
+
+    SECTION("The coroutine counts of a removed service whose stop() was suspended are cleaned up") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        constexpr uint64_t REMOVED = 5;
+        std::vector<ServiceIdType> removedIds{};
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            for(uint64_t i = 0; i < REMOVED; i++) {
+                removedIds.push_back(dm.createServiceManager<AwaitingStopService>()->getServiceId());
+            }
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        waitForRunning(dm);
+
+        runForOrQueueEmpty(dm);
+
+        uint64_t countsBefore{};
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &removedIds, &countsBefore]() {
+            countsBefore = dm.getCoroutineCountsSize();
+            for(auto id : removedIds) {
+                dm.getEventQueue().pushEvent<StopServiceEvent>(ServiceIdType{0}, id, true);
+            }
+        });
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &removedIds, &countsBefore]() {
+            auto const svcs = dm.getAllServices();
+            for(auto id : removedIds) {
+                REQUIRE(svcs.find(id) == svcs.end());
+            }
+            // The stop() coroutine of each service was still parked when it was removed, its counts used to stay behind
+            REQUIRE(dm.getCoroutineCountsSize() <= countsBefore);
+            dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+        });
+
+        t.join();
+
+        REQUIRE_FALSE(dm.isRunning());
+    }
+
+    SECTION("Coalesced pushes only join events of the same service and type") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        constexpr uint64_t SERVICES = 3;
+        std::vector<ServiceIdType> svcIds{};
+        uint64_t otherEventsHandled{};
+        auto otherInterceptor = dm.registerGlobalEventInterceptor<OtherAwaitedEvent>([&](OtherAwaitedEvent const &) -> bool {
+            otherEventsHandled++;
+            return AllowOthersHandling;
+        }, [](OtherAwaitedEvent const &, bool) {});
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+            for(uint64_t i = 0; i < SERVICES; i++) {
+                svcIds.push_back(dm.createServiceManager<CoalescingPerServiceAndTypeService, ICoalescingPerServiceAndTypeService>()->getServiceId());
+            }
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        waitForRunning(dm);
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &svcIds, &otherEventsHandled]() {
+            for(auto id : svcIds) {
+                auto svc = dm.getService<ICoalescingPerServiceAndTypeService>(id);
+                REQUIRE(svc);
+                // Its own RunFunctionEvent, not that of another service
+                REQUIRE((*svc).first->getFunctionsRun() == 1);
+                REQUIRE((*svc).first->getFinishedCoroutines() == 2);
+            }
+            // An OtherAwaitedEvent per service, not joined with the RunFunctionEvent of the same service
+            REQUIRE(otherEventsHandled == SERVICES);
+            dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+        });
+
+        t.join();
+
+        REQUIRE_FALSE(dm.isRunning());
+    }
+
+    SECTION("Finishing one kind of waiter for a service keeps the other kinds waiting") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        ServiceIdType svcId{};
+        bool onlineWaiterResumed{};
+        bool offlineWaiterResumed{};
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            // Not started yet, it has no IUselessService
+            svcId = dm.createServiceManager<RequiresUselessService, IRequiresUselessService>()->getServiceId();
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        waitForRunning(dm);
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &svcId, &onlineWaiterResumed, &offlineWaiterResumed]() {
+            auto &q = dm.getEventQueue();
+            // Waiting for it to start first and to go offline second, so that finishing the first has to keep the second
+            q.pushPrioritisedEvent<RunFunctionEventAsync>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY, [svcId, &onlineWaiterResumed]() -> AsyncGenerator<IchorBehaviour> {
+                co_await LifecycleWaiting::waitForService(svcId, DependencyOnlineEvent::TYPE);
+                onlineWaiterResumed = true;
+                co_return {};
+            });
+            q.pushPrioritisedEvent<RunFunctionEventAsync>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 1, [svcId, &offlineWaiterResumed]() -> AsyncGenerator<IchorBehaviour> {
+                co_await LifecycleWaiting::waitForService(svcId, DependencyOfflineEvent::TYPE);
+                offlineWaiterResumed = true;
+                co_return {};
+            });
+            q.pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 2, [&dm]() {
+                dm.createServiceManager<UselessService, IUselessService>();
+            });
+        });
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &svcId, &onlineWaiterResumed, &offlineWaiterResumed]() {
+            REQUIRE(dm.getStartedServices<IRequiresUselessService>().size() == 1);
+            REQUIRE(onlineWaiterResumed);
+            REQUIRE_FALSE(offlineWaiterResumed);
+            dm.getEventQueue().pushPrioritisedEvent<DependencyOfflineEvent>(svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, false);
+        });
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &offlineWaiterResumed]() {
+            REQUIRE(offlineWaiterResumed);
+            dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+        });
+
+        t.join();
+
+        REQUIRE_FALSE(dm.isRunning());
+    }
+
+    SECTION("A service stopped because its dependency stopped gets its StopServiceEvents only once") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+#endif
+        auto &dm = queue->getManager();
+        ServiceIdType dependentId{};
+        ServiceIdType dependencyId{};
+        uint64_t dependentStops{};
+        auto stopInterceptor = dm.registerGlobalEventInterceptor<StopServiceEvent>([&](StopServiceEvent const &evt) -> bool {
+            if(evt.serviceId == dependentId) {
+                dependentStops++;
+            }
+            return AllowOthersHandling;
+        }, [](StopServiceEvent const &, bool) {});
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            dependencyId = dm.createServiceManager<UselessService, IUselessService>()->getServiceId();
+            dependentId = dm.createServiceManager<RequiresUselessService, IRequiresUselessService>()->getServiceId();
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        waitForRunning(dm);
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &dependencyId]() {
+            REQUIRE(dm.getStartedServices<IRequiresUselessService>().size() == 1);
+            dm.getEventQueue().pushEvent<StopServiceEvent>(ServiceIdType{0}, dependencyId);
+        });
+
+        runForOrQueueEmpty(dm);
+
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &dependentStops]() {
+            REQUIRE(dm.getStartedServices<IRequiresUselessService>().empty());
+            // The DependencyOfflineEvent pushes a stop, which its coroutine for the dependency going offline holds up, and finishing that
+            // coroutine pushes one. The stop that waited for the coroutine isn't pushed again as well, that would be a third.
+            REQUIRE(dependentStops == 2);
             dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
         });
 

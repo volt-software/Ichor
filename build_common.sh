@@ -50,6 +50,7 @@ run_benchmarks ()
   ../bin/ichor_serializer_benchmark || exit 1
   ../bin/ichor_start_benchmark || exit 1
   ../bin/ichor_start_stop_benchmark || exit 1
+  ../bin/ichor_quit_benchmark --check || exit 1
   ../bin/ichor_utils_benchmark -r || exit 1
 }
 run_fast_benchmarks ()
