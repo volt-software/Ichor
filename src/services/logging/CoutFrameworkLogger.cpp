@@ -87,7 +87,7 @@ void Ichor::v1::CoutFrameworkLogger::error(const char * ICHOR_RESTRICT filename_
     }
 #endif
     fmt::vformat_to(std::back_inserter(buf), format_str, args);
-    std::cout.write(buf.data(), static_cast<ptrdiff_t>(buf.size())) << "\n";
+    std::cout.write(buf.data(), static_cast<ptrdiff_t>(buf.size())) << "\n" << std::flush;
 }
 
 Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::CoutFrameworkLogger::start() {

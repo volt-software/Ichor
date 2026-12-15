@@ -16,7 +16,6 @@ Ichor::v1::SpdlogSeparateFrameworkLogger::SpdlogSeparateFrameworkLogger(Properti
         _logger = make_reference_counted<spdlog::logger>("multi_sink", spdlog::sinks_init_list{console_sink, file_sink});
 
         _logger->set_level(spdlog::level::trace);
-        _logger->flush_on(spdlog::level::err);;
 #ifndef ICHOR_REMOVE_SOURCE_NAMES_FROM_LOGGING
         _logger->set_pattern("[%C-%m-%d %H:%M:%S.%e] [%s:%#] [%L] %v");
 #else
@@ -66,6 +65,7 @@ void Ichor::v1::SpdlogSeparateFrameworkLogger::error(const char * ICHOR_RESTRICT
     ICHOR_CONTRACT_ASSERT(_level <= LogLevel::LOG_ERROR);
 
     _logger->log(spdlog::source_loc{filename_in, line_in, funcname_in}, spdlog::level::err, fmt::vformat(format_str, args));
+    _logger->flush();
 }
 
 Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::SpdlogSeparateFrameworkLogger::start() {

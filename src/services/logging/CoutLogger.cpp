@@ -83,7 +83,7 @@ void Ichor::v1::CoutLogger::error(const char * ICHOR_RESTRICT filename_in, int l
     }
 #endif
     fmt::vformat_to(std::back_inserter(buf), format_str, args);
-    std::cout.write(buf.data(), static_cast<ptrdiff_t>(buf.size())) << "\n";
+    std::cout.write(buf.data(), static_cast<ptrdiff_t>(buf.size())) << "\n" << std::flush;
 }
 
 void Ichor::v1::CoutLogger::setLogLevel(LogLevel level) noexcept {

@@ -91,8 +91,6 @@ int main(int argc, char **argv) {
     if(std::strcmp(argv[1], "always") == 0) {
         failAlways(argc);
     } else if(std::strcmp(argv[1], "removed-service") == 0) {
-        // The check logs with fmt::println and then terminates, which doesn't flush a buffered stdout
-        std::setvbuf(stdout, nullptr, _IONBF, 0);
         removeServiceWithCoroutineAboutIt();
         if constexpr(!DO_INTERNAL_DEBUG && !DO_HARDENING) {
             std::puts("removing a service a coroutine is about isn't checked without hardening");

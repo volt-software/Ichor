@@ -63,6 +63,7 @@ void Ichor::v1::SpdlogLogger::error(const char * ICHOR_RESTRICT filename_in, int
     ICHOR_ASSERT(_logger != nullptr, "SpdlogLogger used before it started");
 
     static_cast<spdlog::logger*>(_logger)->log(spdlog::source_loc{filename_in, line_in, funcname_in}, spdlog::level::err, fmt::vformat(format_str, args));
+    static_cast<spdlog::logger*>(_logger)->flush();
 }
 
 void Ichor::v1::SpdlogLogger::setLogLevel(LogLevel level) noexcept {

@@ -80,6 +80,7 @@ void Ichor::v1::SpdlogSharedFrameworkLogger::error(const char * ICHOR_RESTRICT f
     ICHOR_CONTRACT_ASSERT(_level <= LogLevel::LOG_ERROR);
 
     spdlog::log(spdlog::source_loc{filename_in, line_in, funcname_in}, spdlog::level::err, fmt::vformat(format_str, args));
+    spdlog::default_logger_raw()->flush();
 }
 
 Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::SpdlogSharedFrameworkLogger::start() {
