@@ -10,14 +10,9 @@ void Ichor::DependencyManager::handleEvent(AddTrackerEvent &evt, ProcessEventCon
             }
 
             std::vector<v1::ReferenceCountedPointer<DependencyRequestEvent>> requests{};
-            for(auto const &[key, mgr] : _services) {
+            for(auto *entry : servicesRequesting(evt.interfaceNameHash)) {
+                auto &mgr = entry->second;
                 auto const *depRegistry = mgr->getDependencyRegistry();
-                // ICHOR_LOG_ERROR(_logger, "register svcId {} dm {}", mgr->serviceId(), _id);
-
-                // only DependencyLifecycleManager has a non-nullptr value. Other Lifecyclemanagers return nullptr because they don't request dependencies.
-                if(depRegistry == nullptr) {
-                    continue;
-                }
 
                 for (auto const &[interfaceHash, registration] : depRegistry->_registrations) {
                     if(interfaceHash == evt.interfaceNameHash) {

@@ -3,6 +3,7 @@
 #include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <ichor/event_queues/PriorityQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
+#include <ichor/Filter.h>
 #include <cstdio>
 #include <cstring>
 
@@ -60,6 +61,62 @@ namespace {
         RemovedService() = default;
     };
 
+    struct IProvided {
+    };
+
+    /// Registers a dependency in start(), after the DependencyManager indexed its dependencies, which hardening has to catch
+    struct LateRegisteringService final : public Ichor::AdvancedService<LateRegisteringService> {
+        LateRegisteringService(Ichor::DependencyRegister &reg, Ichor::Properties props) : AdvancedService(std::move(props)), _reg(reg) {}
+
+        Ichor::Task<tl::expected<void, Ichor::StartError>> start() final {
+            _reg.registerDependency<IProvided>(this, Ichor::DependencyFlags::REQUIRED);
+            co_return {};
+        }
+
+        void addDependencyInstance(Ichor::ScopedServiceProxy<IProvided*>, Ichor::IService&) {
+        }
+
+        void removeDependencyInstance(Ichor::ScopedServiceProxy<IProvided*>, Ichor::IService&) {
+        }
+
+        Ichor::DependencyRegister &_reg;
+    };
+
+    /// Has a Filter for one service, which it drops when it starts: before it comes online, which hardening has to catch
+    struct FilterDroppingService final : public IProvided, public Ichor::AdvancedService<FilterDroppingService> {
+        explicit FilterDroppingService(Ichor::Properties props) : AdvancedService(std::move(props)) {}
+
+        Ichor::Task<tl::expected<void, Ichor::StartError>> start() final {
+            getProperties().erase("Filter");
+            co_return {};
+        }
+    };
+
+    void runUntilQuit(Ichor::PriorityQueue &queue) {
+        queue.pushPrioritisedEvent<Ichor::RunFunctionEvent>(Ichor::ServiceIdType{0}, Ichor::INTERNAL_EVENT_PRIORITY + 10, [&queue]() {
+            queue.pushEvent<Ichor::QuitEvent>(Ichor::ServiceIdType{0});
+        });
+        queue.start(Ichor::DoNotCaptureSigInt);
+    }
+
+    void registerDependencyAfterInsert() {
+        Ichor::PriorityQueue queue;
+        auto &dm = queue.getManager();
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<LateRegisteringService>();
+        runUntilQuit(queue);
+    }
+
+    void changeFilterBeforeOnline() {
+        Ichor::PriorityQueue queue;
+        auto &dm = queue.getManager();
+        Ichor::v1::Detail::_local_dm = &dm;
+        Ichor::Properties props{};
+        props.emplace("Filter", Ichor::v1::make_any<Ichor::Filter>(Ichor::ServiceIdFilterEntry{Ichor::ServiceIdType{1'000'000}}));
+        dm.createServiceManager<FilterDroppingService, IProvided>(std::move(props));
+        runUntilQuit(queue);
+    }
+
     /// Removes a service while a coroutine of another service waits on an event that the removed one pushed, which hardening has to catch
     void removeServiceWithCoroutineAboutIt() {
         Ichor::PriorityQueue queue;
@@ -83,7 +140,7 @@ namespace {
 
 int main(int argc, char **argv) {
     if(argc != 2) {
-        std::puts("usage: AssertFailure always|hardened|removed-service");
+        std::puts("usage: AssertFailure always|hardened|removed-service|late-registration|changed-filter");
         return 1;
     }
 
@@ -94,6 +151,18 @@ int main(int argc, char **argv) {
         removeServiceWithCoroutineAboutIt();
         if constexpr(!DO_INTERNAL_DEBUG && !DO_HARDENING) {
             std::puts("removing a service a coroutine is about isn't checked without hardening");
+            return 0;
+        }
+    } else if(std::strcmp(argv[1], "late-registration") == 0) {
+        registerDependencyAfterInsert();
+        if constexpr(!DO_INTERNAL_DEBUG && !DO_HARDENING) {
+            std::puts("registering a dependency after the service was inserted isn't checked without hardening");
+            return 0;
+        }
+    } else if(std::strcmp(argv[1], "changed-filter") == 0) {
+        changeFilterBeforeOnline();
+        if constexpr(!DO_INTERNAL_DEBUG && !DO_HARDENING) {
+            std::puts("changing the Filter of a service after it was inserted isn't checked without hardening");
             return 0;
         }
     } else if(std::strcmp(argv[1], "hardened") == 0) {

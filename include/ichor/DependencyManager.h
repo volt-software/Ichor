@@ -27,6 +27,7 @@ using namespace std::chrono_literals;
 
 namespace Ichor {
     class CommunicationChannel;
+    class Filter;
     class BaseEventQueue;
     struct RunFunctionEvent;
     struct RunFunctionEventAsync;
@@ -1022,7 +1023,33 @@ namespace Ichor {
         /// Registers that a coroutine awaits the completion of event eventId of type eventType, pushed by svcId. Returns the event to await.
         [[nodiscard]] AsyncManualResetEvent &addEventWaiter(uint64_t eventId, ServiceIdType svcId, uint64_t eventType);
 
+        using ServiceEntry = std::pair<ServiceIdType, std::unique_ptr<ILifecycleManager>>; // _services' value_type
+        /// Adds a service in _services to the indexes of which services can be interested in each other, see _providersByInterface
+        void indexService(ILifecycleManager const &mgr);
+        void unindexService(ILifecycleManager const &mgr);
+        /// Clears _services and their indexes
+        void clearServices() noexcept;
+        /// The services that can inject a newly inserted mgr: they offer an interface it requests, in the order of _services
+        [[nodiscard]] std::vector<ServiceEntry*> possibleDependenciesOf(ILifecycleManager const &mgr);
+        /// The services mgr can be injected into, given its current filter: they request one of its interfaces, in the order of _services
+        [[nodiscard]] std::vector<ServiceEntry*> possibleDependentsOf(ILifecycleManager const &mgr, Filter const *filter);
+        /// The services that request interfaceHash, in the order of _services
+        [[nodiscard]] std::vector<ServiceEntry*> servicesRequesting(uint64_t interfaceHash);
+        /// Adds the entry of svcId in _services, if it is there
+        void addServiceTo(ServiceIdType svcId, std::vector<ServiceEntry*> &entries);
+        /// Puts entries in the order of _services, without duplicates
+        static void inServicesOrder(std::vector<ServiceEntry*> &entries) noexcept;
+
         unordered_map<ServiceIdType, std::unique_ptr<ILifecycleManager>, ServiceIdHash> _services{}; // key = service id
+        static_assert(std::contiguous_iterator<decltype(_services)::iterator>, "the order of _services is the order of the addresses of its entries, which decides the order dependencies are offered in, see inServicesOrder()");
+        // Which services can be interested in each other, so that inserting a service or one coming online doesn't look through all services.
+        // A service whose Filter can only match one service (Filter::onlyMatchingServiceId(), e.g. what factories create for the service that
+        // requested it) is only in _providersForService. Its dependencies are read when it is inserted, its Filter also when
+        // it comes online (with hardening: it can't change in between).
+        unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _providersByInterface{}; // key = interface name hash
+        unordered_map<ServiceIdType, std::vector<ServiceIdType>, ServiceIdHash> _providersForService{}; // key = the only service their Filter matches, usually one
+        unordered_map<ServiceIdType, ServiceIdType, ServiceIdHash> _onlyServiceOfProvider{}; // key = provider in _providersForService, value = its key there
+        unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _dependentsByInterface{}; // key = interface name hash of a requested dependency
         unordered_map<DependencyTrackerKey, std::vector<DependencyTrackerInfo>, DependencyTrackerKeyHash, std::equal_to<>> _dependencyRequestTrackers{}; // key = interface name hash
         unordered_map<uint64_t, std::vector<EventCallbackInfo>> _eventCallbacks{}; // key = event id
         unordered_map<uint64_t, std::vector<EventInterceptInfo>> _eventInterceptors{}; // key = event id

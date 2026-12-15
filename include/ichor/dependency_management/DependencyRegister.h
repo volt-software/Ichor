@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ichor/Assert.h>
 #include <ichor/dependency_management/Dependency.h>
 #include <ichor/stl/NeverAlwaysNull.h>
 #include <ichor/Concepts.h>
@@ -27,6 +28,7 @@ namespace Ichor {
                 { impl.removeDependencyInstance(std::move(proxy), isvc) } -> std::same_as<void>;
             }, "Impl needs to implement addDependencyInstance(ScopedServiceProxy<Interface*>, IService&) and removeDependencyInstance(ScopedServiceProxy<Interface*>, IService&)");
 #endif
+            ICHOR_ASSERT(!_frozen, "registerDependency<{}>() after the service was inserted: dependencies are registered in the constructor", typeName<Interface>());
 
             _registrations.emplace(typeNameHash<Interface>(), std::make_tuple(
                     Dependency{typeNameHash<Interface>(), typeName<Interface>(), flags, 0},
@@ -45,6 +47,7 @@ namespace Ichor {
         void registerDependencyConstructor(Impl *svc) {
             static_assert(!std::is_same_v<Interface, Impl>, "Impl and interface need to be separate classes");
             static_assert(!DerivedTemplated<Interface, AdvancedService>, "Interface needs to be a non-service class.");
+            ICHOR_ASSERT(!_frozen, "registerDependencyConstructor<{}>() after the service was inserted: dependencies are registered in the constructor", typeName<Interface>());
 
             _registrations.emplace(typeNameHash<Interface>(), std::make_tuple(
                     Dependency{typeNameHash<Interface>(), typeName<Interface>(), DependencyFlags::REQUIRED, 0},
@@ -74,7 +77,19 @@ namespace Ichor {
         DependencyRegister& operator=(DependencyRegister&&) noexcept = default;
         ~DependencyRegister() = default;
 
+    private:
+        mutable bool _frozen{}; // only bookkeeping about the registrations, which the DependencyManager only has const access to
+    public:
+
         std::unordered_multimap<uint64_t, std::tuple<Dependency, std::function<void(v1::NeverNull<void*>, IService&)>, std::function<void(v1::NeverNull<void*>, IService&)>, tl::optional<Properties>>> _registrations;
+
+        /// The DependencyManager indexes the registrations when it inserts the service, registering more afterwards is a bug (checked with hardening)
+        void freeze() const noexcept {
+            _frozen = true;
+        }
+        [[nodiscard]] bool frozen() const noexcept {
+            return _frozen;
+        }
 
         [[nodiscard]]
         typename decltype(_registrations)::iterator begin();

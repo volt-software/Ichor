@@ -7,6 +7,8 @@
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/dependency_management/InternalService.h>
 #include <ichor/dependency_management/InternalServiceLifecycleManager.h>
+#include <ichor/Filter.h>
+#include <ichor/stl/Any.h>
 #include <fmt/format.h>
 
 #if (defined(WIN32) || defined(_WIN32) || defined(__WIN32)) && !defined(__CYGWIN__)
@@ -42,7 +44,9 @@ Ichor::DependencyManager::DependencyManager(IEventQueue &eventQueue) : _eventQue
 
     auto dmlm = std::make_unique<Ichor::v1::Detail::InternalServiceLifecycleManager<DependencyManager>>(this);
     auto qlm = std::make_unique<Ichor::v1::Detail::InternalServiceLifecycleManager<IEventQueue>>(&_eventQueue);
+    indexService(*dmlm);
     _services.emplace(dmlm->serviceId(), std::move(dmlm));
+    indexService(*qlm);
     _services.emplace(qlm->serviceId(), std::move(qlm));
 }
 
@@ -183,7 +187,7 @@ void Ichor::DependencyManager::stop() {
         auto _ = stopGen.begin();
     }
 
-    _services.clear();
+    clearServices();
 
     if(_communicationChannel != nullptr) {
         _communicationChannel->removeManager(this);
@@ -204,7 +208,171 @@ void Ichor::DependencyManager::setCoroutineStackTracesEnabled(bool enabled) noex
 }
 
 void Ichor::DependencyManager::addInternalServiceManager(std::unique_ptr<ILifecycleManager> svc) {
+    indexService(*svc);
     _services.emplace(svc->serviceId(), std::move(svc));
+}
+
+namespace {
+    // The only service the Filter property of mgr can match, if there is one
+    [[nodiscard]] tl::optional<Ichor::ServiceIdType> onlyServiceOfFilter(Ichor::ILifecycleManager const &mgr) noexcept {
+        auto const filterProp = mgr.getProperties().find("Filter");
+        if(filterProp == cend(mgr.getProperties())) {
+            return {};
+        }
+        auto const *filter = Ichor::v1::any_cast<Ichor::Filter const *>(&filterProp->second);
+        if(filter == nullptr) {
+            return {};
+        }
+        return filter->onlyMatchingServiceId();
+    }
+}
+
+void Ichor::DependencyManager::indexService(ILifecycleManager const &mgr) {
+    auto const svcId = mgr.serviceId();
+
+    if(!mgr.getInterfaces().empty()) {
+        if(auto const onlyFor = onlyServiceOfFilter(mgr); onlyFor) {
+            _providersForService[*onlyFor].push_back(svcId);
+            _onlyServiceOfProvider.emplace(svcId, *onlyFor);
+        } else {
+            for(auto const &intf : mgr.getInterfaces()) {
+                _providersByInterface[intf.interfaceNameHash].insert(svcId);
+            }
+        }
+    }
+
+    if(auto const *registry = mgr.getDependencyRegistry(); registry != nullptr) {
+        registry->freeze();
+        for(auto const &[interfaceHash, registration] : registry->_registrations) {
+            _dependentsByInterface[interfaceHash].insert(svcId);
+        }
+    }
+}
+
+void Ichor::DependencyManager::unindexService(ILifecycleManager const &mgr) {
+    auto const svcId = mgr.serviceId();
+
+    if(auto const onlyFor = _onlyServiceOfProvider.find(svcId); onlyFor != _onlyServiceOfProvider.end()) {
+        // Usually the only one for that service
+        if(auto const providers = _providersForService.find(onlyFor->second); providers != _providersForService.end()) {
+            std::erase(providers->second, svcId);
+            if(providers->second.empty()) {
+                _providersForService.erase(providers);
+            }
+        }
+        _onlyServiceOfProvider.erase(onlyFor);
+    } else {
+        for(auto const &intf : mgr.getInterfaces()) {
+            if(auto const providers = _providersByInterface.find(intf.interfaceNameHash); providers != _providersByInterface.end()) {
+                providers->second.erase(svcId);
+                if(providers->second.empty()) {
+                    _providersByInterface.erase(providers);
+                }
+            }
+        }
+    }
+
+    if(auto const *registry = mgr.getDependencyRegistry(); registry != nullptr) {
+        for(auto const &[interfaceHash, registration] : registry->_registrations) {
+            if(auto const dependents = _dependentsByInterface.find(interfaceHash); dependents != _dependentsByInterface.end()) {
+                dependents->second.erase(svcId);
+                if(dependents->second.empty()) {
+                    _dependentsByInterface.erase(dependents);
+                }
+            }
+        }
+    }
+    // The providers whose Filter only matches this service stay in _providersForService under its id until they are removed themselves.
+    // Service ids aren't reused, nothing looks them up anymore.
+}
+
+void Ichor::DependencyManager::clearServices() noexcept {
+    _services.clear();
+    _providersByInterface.clear();
+    _providersForService.clear();
+    _onlyServiceOfProvider.clear();
+    _dependentsByInterface.clear();
+}
+
+void Ichor::DependencyManager::addServiceTo(ServiceIdType svcId, std::vector<ServiceEntry*> &entries) {
+    if(auto const svcIt = _services.find(svcId); svcIt != _services.end()) {
+        entries.push_back(&*svcIt);
+    }
+}
+
+void Ichor::DependencyManager::inServicesOrder(std::vector<ServiceEntry*> &entries) noexcept {
+    // In the order of _services: they used to be visited by looping over it, which decides which provider fills a dependency that takes
+    // only one. Its values are contiguous (see the static_assert next to it), so that is the order of their addresses. A factory's provider
+    // has only one, which needs neither sorting nor deduplicating.
+    if(entries.size() > 1) {
+        std::ranges::sort(entries, std::less<>{});
+        auto const duplicates = std::ranges::unique(entries);
+        entries.erase(duplicates.begin(), duplicates.end());
+    }
+}
+
+std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::possibleDependenciesOf(ILifecycleManager const &mgr) {
+    std::vector<ServiceEntry*> ret;
+
+    if(auto const *registry = mgr.getDependencyRegistry(); registry != nullptr) {
+        for(auto const &[interfaceHash, registration] : registry->_registrations) {
+            if(auto const providers = _providersByInterface.find(interfaceHash); providers != _providersByInterface.end()) {
+                for(auto const id : providers->second) {
+                    addServiceTo(id, ret);
+                }
+            }
+        }
+    }
+    if(auto const providers = _providersForService.find(mgr.serviceId()); providers != _providersForService.end()) {
+        for(auto const id : providers->second) {
+            addServiceTo(id, ret);
+        }
+    }
+
+    inServicesOrder(ret);
+    return ret;
+}
+
+std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::possibleDependentsOf(ILifecycleManager const &mgr, Filter const *filter) {
+    std::vector<ServiceEntry*> ret;
+    // From the Filter as it is now, not as it was indexed: it can only have been narrowed down to one service since then
+    auto const onlyFor = filter != nullptr ? filter->onlyMatchingServiceId() : tl::optional<ServiceIdType>{};
+
+    if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
+        auto const indexed = _onlyServiceOfProvider.find(mgr.serviceId());
+        auto const indexedOnlyFor = indexed != _onlyServiceOfProvider.end() ? tl::optional<ServiceIdType>{indexed->second} : tl::optional<ServiceIdType>{};
+        if(indexedOnlyFor && indexedOnlyFor != onlyFor) [[unlikely]] {
+            ICHOR_EMERGENCY_LOG2(_logger, "The Filter of service {}:{} doesn't only match service {} anymore, its Filter can't be changed after it is created", mgr.serviceId(), mgr.implementationName(), *indexedOnlyFor);
+            std::terminate();
+        }
+    }
+
+    if(onlyFor) {
+        addServiceTo(*onlyFor, ret);
+        return ret;
+    }
+
+    for(auto const &intf : mgr.getInterfaces()) {
+        if(auto const dependents = _dependentsByInterface.find(intf.interfaceNameHash); dependents != _dependentsByInterface.end()) {
+            for(auto const id : dependents->second) {
+                addServiceTo(id, ret);
+            }
+        }
+    }
+
+    inServicesOrder(ret);
+    return ret;
+}
+
+std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::servicesRequesting(uint64_t interfaceHash) {
+    std::vector<ServiceEntry*> ret;
+    if(auto const dependents = _dependentsByInterface.find(interfaceHash); dependents != _dependentsByInterface.end()) {
+        for(auto const id : dependents->second) {
+            addServiceTo(id, ret);
+        }
+    }
+    inServicesOrder(ret);
+    return ret;
 }
 
 void Ichor::DependencyManager::clearServiceRegistrations(std::vector<EventInterceptInfo> &allEventInterceptorsCopy, std::vector<EventInterceptInfo> &eventInterceptorsCopy, ServiceIdType svcId) {
@@ -393,6 +561,7 @@ void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptI
 
     // fmt::println("Removed {}:{}", svcId, svcIt->second->implementationName());
     INTERNAL_DEBUG("Removed {}:{}", svcId, svcIt->second->implementationName());
+    unindexService(*svcIt->second);
     _services.erase(svcIt);
     _manuallyStoppedServices.erase(svcId);
     // No coroutine is about a removed service (see the check above), but its own stop() can still be parked: then removeScopedGenerator()
@@ -598,7 +767,7 @@ void Ichor::DependencyManager::checkIfCanQuit(std::vector<EventInterceptInfo> &a
             // Only quit once all coroutines and waiters have drained
             if(_eventWaiters.empty() && _dependencyWaiters.empty() && _scopedGenerators.empty()) {
                 _eventQueue.quit();
-                _services.clear();
+                clearServices();
                 allEventInterceptorsCopy.clear();
                 eventInterceptorsCopy.clear();
                 _logger = nullptr;

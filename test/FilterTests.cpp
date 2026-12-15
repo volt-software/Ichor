@@ -196,3 +196,28 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
         REQUIRE(f.matches(fm));
     }
 }
+
+namespace {
+    /// An entry of the user's that can only match one service, returning it as a plain ServiceIdType
+    struct OnlyServiceEntry final {
+        [[nodiscard]] bool matches(ILifecycleManager const &manager) const noexcept {
+            return manager.serviceId() == id;
+        }
+
+        [[nodiscard]] std::string getDescription() const noexcept {
+            return fmt::format("OnlyServiceEntry {}", id);
+        }
+
+        [[nodiscard]] ServiceIdType onlyMatchingServiceId() const noexcept {
+            return id;
+        }
+
+        ServiceIdType id;
+    };
+}
+
+TEST_CASE("FilterTests: only filters that can match one service say which one") {
+    REQUIRE(Filter{ServiceIdFilterEntry{ServiceIdType{5}}}.onlyMatchingServiceId() == ServiceIdType{5});
+    REQUIRE(Filter{OnlyServiceEntry{ServiceIdType{6}}}.onlyMatchingServiceId() == ServiceIdType{6});
+    REQUIRE(!Filter{PropertiesFilterEntry<bool, false>{"TestProp", true}}.onlyMatchingServiceId().has_value());
+}

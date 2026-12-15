@@ -423,3 +423,205 @@ TEST_CASE("DependencyManager: removing a service runs the DependencyUndoRequestE
 
     t.join();
 }
+
+namespace {
+    /// Ichor's any doesn't hold pointers. Passed with make_unformattable_any.
+    struct InjectedIdsRef {
+        std::vector<ServiceIdType> *ids;
+    };
+
+    /// Records which IUselessServices it gets: one, it doesn't allow multiple
+    struct RecordsUselessService final : public AdvancedService<RecordsUselessService> {
+        RecordsUselessService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)), _injected(Ichor::v1::any_cast<InjectedIdsRef>(getProperties()["Injected"]).ids) {
+            reg.registerDependency<IUselessService>(this, DependencyFlags::REQUIRED);
+        }
+        ~RecordsUselessService() final = default;
+
+    private:
+        void addDependencyInstance(Ichor::ScopedServiceProxy<IUselessService*>, IService &isvc) {
+            _injected->push_back(isvc.getServiceId());
+        }
+
+        void removeDependencyInstance(Ichor::ScopedServiceProxy<IUselessService*>, IService&) {
+        }
+
+        friend DependencyRegister;
+
+        std::vector<ServiceIdType> *_injected;
+    };
+
+    /// An IUselessService that can have properties, such as a Filter
+    struct UselessServiceWithProperties final : public IUselessService, public AdvancedService<UselessServiceWithProperties> {
+        explicit UselessServiceWithProperties(Properties props) : AdvancedService(std::move(props)) {}
+        ~UselessServiceWithProperties() final = default;
+    };
+
+    Properties recordingInto(std::vector<ServiceIdType> &ids) {
+        Properties props{};
+        props.emplace("Injected", Ichor::v1::make_unformattable_any<InjectedIdsRef>(InjectedIdsRef{&ids}));
+        return props;
+    }
+
+    Properties onlyFor(ServiceIdType svcId) {
+        Properties props{};
+        props.emplace("Filter", Ichor::v1::make_any<Filter>(ServiceIdFilterEntry{svcId}));
+        return props;
+    }
+}
+
+TEST_CASE("DependencyManager: a provider whose Filter is for one service, active before that service is inserted, is injected into it") {
+    auto queue = std::make_unique<PriorityQueue>();
+    auto &dm = queue->getManager();
+    std::vector<ServiceIdType> injectedIntoTarget{};
+    std::vector<ServiceIdType> injectedIntoOther{};
+    ServiceIdType providerId{};
+    ServiceIdType targetId{};
+
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+        dm.createServiceManager<RecordsUselessService>(recordingInto(injectedIntoOther));
+        queue->start(CaptureSigInt);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    // The provider needs the id of the service it is for before that one exists: the next one after the provider
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        targetId = ServiceIdType{Ichor::v1::Detail::_serviceIdCounter.load(std::memory_order_relaxed) + 1};
+        providerId = dm.createServiceManager<UselessServiceWithProperties, IUselessService>(onlyFor(targetId))->getServiceId();
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        REQUIRE(dm.getAllServices().find(providerId)->second->getServiceState() == ServiceState::ACTIVE);
+        REQUIRE(dm.createServiceManager<RecordsUselessService>(recordingInto(injectedIntoTarget))->getServiceId() == targetId);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        REQUIRE(injectedIntoTarget == std::vector<ServiceIdType>{providerId});
+        REQUIRE(injectedIntoOther.empty());
+        dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+    });
+
+    t.join();
+}
+
+TEST_CASE("DependencyManager: a dependency that takes one provider gets the first of the active ones in the DependencyManager's services") {
+    auto queue = std::make_unique<PriorityQueue>();
+    auto &dm = queue->getManager();
+    std::vector<ServiceIdType> injected{};
+    std::vector<ServiceIdType> providers{};
+    ServiceIdType removedId{};
+    tl::optional<ServiceIdType> firstBeforeRemoving{};
+    constexpr uint64_t PROVIDERS = 8;
+
+    auto const firstProvider = [&]() {
+        for(auto const &[svcId, svc] : dm.getAllServices()) {
+            if(std::ranges::find(providers, svcId) != providers.end()) {
+                return tl::optional<ServiceIdType>{svcId};
+            }
+        }
+        return tl::optional<ServiceIdType>{};
+    };
+
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+        removedId = dm.createServiceManager<UselessService2>()->getServiceId();
+        queue->start(CaptureSigInt);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    // After the service that gets removed
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        for(uint64_t i = 0; i < PROVIDERS; i++) {
+            providers.push_back(dm.createServiceManager<UselessService, IUselessService>()->getServiceId());
+        }
+    });
+
+    runForOrQueueEmpty(dm);
+
+    // Removing a service before the providers changes their order in the DependencyManager's services, away from the order they were
+    // inserted in
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        firstBeforeRemoving = firstProvider();
+        dm.getEventQueue().pushEvent<StopServiceEvent>(ServiceIdType{0}, removedId, true);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        dm.createServiceManager<RecordsUselessService>(recordingInto(injected));
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        auto const first = firstProvider();
+        REQUIRE(first.has_value());
+        // Otherwise this doesn't test anything: the services' container doesn't reorder on removal anymore
+        REQUIRE(first != firstBeforeRemoving);
+        REQUIRE(injected == std::vector<ServiceIdType>{*first});
+        dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+    });
+
+    t.join();
+}
+
+TEST_CASE("DependencyManager: a provider whose Filter is for one service stays for that service only after it is removed") {
+    auto queue = std::make_unique<PriorityQueue>();
+    auto &dm = queue->getManager();
+    std::vector<ServiceIdType> injectedIntoTarget{};
+    std::vector<ServiceIdType> injectedIntoLater{};
+    ServiceIdType targetId{};
+    ServiceIdType providerId{};
+
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+        targetId = dm.createServiceManager<RecordsUselessService>(recordingInto(injectedIntoTarget))->getServiceId();
+        providerId = dm.createServiceManager<UselessServiceWithProperties, IUselessService>(onlyFor(targetId))->getServiceId();
+        queue->start(CaptureSigInt);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        REQUIRE(injectedIntoTarget == std::vector<ServiceIdType>{providerId});
+        dm.getEventQueue().pushEvent<StopServiceEvent>(ServiceIdType{0}, targetId, true);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    // The provider comes online again without the service it is for, and a new service that requests it doesn't get it
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        auto const svcs = dm.getAllServices();
+        REQUIRE(svcs.find(targetId) == svcs.end());
+        dm.createServiceManager<RecordsUselessService>(recordingInto(injectedIntoLater));
+        dm.getEventQueue().pushPrioritisedEvent<StopServiceEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY, providerId);
+        dm.getEventQueue().pushPrioritisedEvent<StartServiceEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 1, providerId);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        REQUIRE(dm.getAllServices().find(providerId)->second->getServiceState() == ServiceState::ACTIVE);
+        REQUIRE(injectedIntoLater.empty());
+        dm.getEventQueue().pushEvent<StopServiceEvent>(ServiceIdType{0}, providerId, true);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        auto const svcs = dm.getAllServices();
+        REQUIRE(svcs.find(providerId) == svcs.end());
+        dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+    });
+
+    t.join();
+}

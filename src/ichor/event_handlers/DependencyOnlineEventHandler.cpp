@@ -1,7 +1,6 @@
 #include <ichor/DependencyManager.h>
 #include <ichor/Filter.h>
 #include <ichor/stl/Any.h>
-#include "EventHandlerHelpers.h"
 
 void Ichor::DependencyManager::handleEvent(DependencyOnlineEvent &evt, ProcessEventContext &) {
     auto const managerIt = _services.find(evt.originatingService);
@@ -29,21 +28,14 @@ void Ichor::DependencyManager::handleEvent(DependencyOnlineEvent &evt, ProcessEv
             filter = Ichor::v1::any_cast<Filter const *>(&filterProp->second);
         }
 
-        // Every service is visited, so a line per rejected service would be quadratic in the number of services. Only those that
-        // request one of manager's interfaces get one, the others are counted.
-        [[maybe_unused]] uint64_t filteredOut{};
-        for (auto const &[serviceId, possibleDependentLifecycleManager] : _services) {
+        for (auto *entry : possibleDependentsOf(*manager, filter)) {
+            auto const serviceId = entry->first;
+            auto &possibleDependentLifecycleManager = entry->second;
             if (serviceId == evt.originatingService) {
                 continue;
             }
             if (filter != nullptr && !filter->compareTo(*possibleDependentLifecycleManager)) {
-                if constexpr (DO_INTERNAL_DEBUG) {
-                    if (v1::Detail::requestsAnyInterfaceOf(*possibleDependentLifecycleManager, *manager)) {
-                        INTERNAL_DEBUG("DependencyOnlineEvent {} {}:{} filter '{}' rejected interested service {}:{}", evt.id, manager->serviceId(), manager->implementationName(), filter->getDescription(), serviceId, possibleDependentLifecycleManager->implementationName());
-                    } else {
-                        filteredOut++;
-                    }
-                }
+                INTERNAL_DEBUG("DependencyOnlineEvent {} {}:{} filter '{}' rejected interested service {}:{}", evt.id, manager->serviceId(), manager->implementationName(), filter->getDescription(), serviceId, possibleDependentLifecycleManager->implementationName());
                 continue;
             }
 
@@ -56,12 +48,6 @@ void Ichor::DependencyManager::handleEvent(DependencyOnlineEvent &evt, ProcessEv
             }
 
             startAfterDependencyOnline(*possibleDependentLifecycleManager, evt.priority);
-        }
-
-        if constexpr (DO_INTERNAL_DEBUG) {
-            if (filter != nullptr) {
-                INTERNAL_DEBUG("DependencyOnlineEvent {} {}:{} filter '{}' rejected {} services not interested in it", evt.id, manager->serviceId(), manager->implementationName(), filter->getDescription(), filteredOut);
-            }
         }
     }
 

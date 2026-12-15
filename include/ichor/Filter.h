@@ -5,6 +5,7 @@
 #include <tl/optional.h>
 #include <ichor/Common.h>
 #include <ichor/stl/ReferenceCountedPointer.h>
+#include <concepts>
 #include <string>
 
 namespace Ichor {
@@ -97,6 +98,10 @@ namespace Ichor {
             return manager.serviceId() == id;
         }
 
+        [[nodiscard]] tl::optional<ServiceIdType> onlyMatchingServiceId() const noexcept {
+            return id;
+        }
+
         [[nodiscard]] std::string getDescription() const noexcept {
             std::string s;
             fmt::format_to(std::back_inserter(s), "ServiceIdFilterEntry {}", id);
@@ -111,6 +116,10 @@ namespace Ichor {
         virtual ~ITemplatedFilter() noexcept = default;
         [[nodiscard]] virtual bool compareTo(ILifecycleManager const &manager) const noexcept = 0;
         [[nodiscard]] virtual std::string getDescription() const noexcept = 0;
+        /// The only service this filter can match, if there is one. The DependencyManager then only offers the filtered service to that one.
+        [[nodiscard]] virtual tl::optional<ServiceIdType> onlyMatchingServiceId() const noexcept {
+            return {};
+        }
     };
 
     template <typename T>
@@ -131,6 +140,15 @@ namespace Ichor {
 
         [[nodiscard]] std::string getDescription() const noexcept override {
             return entry.getDescription();
+        }
+
+        /// An entry that can only match one service says so with onlyMatchingServiceId(), like ServiceIdFilterEntry
+        [[nodiscard]] tl::optional<ServiceIdType> onlyMatchingServiceId() const noexcept final {
+            if constexpr (requires(T const &e) { { e.onlyMatchingServiceId() } -> std::convertible_to<tl::optional<ServiceIdType>>; }) {
+                return entry.onlyMatchingServiceId();
+            } else {
+                return {};
+            }
         }
 
     private:
@@ -156,6 +174,11 @@ namespace Ichor {
 
         [[nodiscard]] std::string getDescription() const noexcept {
             return _templatedFilter->getDescription();
+        }
+
+        /// The only service this filter can match, if there is one
+        [[nodiscard]] tl::optional<ServiceIdType> onlyMatchingServiceId() const noexcept {
+            return _templatedFilter->onlyMatchingServiceId();
         }
 
         v1::ReferenceCountedPointer<ITemplatedFilter> _templatedFilter;

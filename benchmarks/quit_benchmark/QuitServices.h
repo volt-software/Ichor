@@ -7,6 +7,7 @@
 #include <ichor/dependency_management/DependencyRegister.h>
 #include <ichor/event_queues/IEventQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
+#include <ichor/services/logging/Logger.h>
 
 // Internal debugging logs every step of starting and stopping a service, keep the output manageable
 #if defined(ICHOR_ENABLE_INTERNAL_DEBUGGING)
@@ -17,6 +18,8 @@ constexpr uint64_t COALESCE_COROUTINES_PER_SERVICE = 2;
 constexpr uint64_t CHECK_CYCLES = 10;
 constexpr uint64_t CHECK_PUSHES = 10;
 constexpr uint64_t CHECK_PARKED = 10;
+constexpr uint64_t FACTORY_SERVICES_COUNT = 10;
+constexpr uint64_t CHECK_FACTORY_SERVICES = 10;
 #elif defined(ICHOR_BUILDING_DEBUG) && (defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__) || defined(_GLIBCXX_DEBUG))
 constexpr uint64_t QUIT_SERVICES_COUNT = 100;
 constexpr uint64_t QUIT_COROUTINES_PER_SERVICE = 10;
@@ -25,6 +28,8 @@ constexpr uint64_t COALESCE_COROUTINES_PER_SERVICE = 4;
 constexpr uint64_t CHECK_CYCLES = 100;
 constexpr uint64_t CHECK_PUSHES = 100;
 constexpr uint64_t CHECK_PARKED = 100;
+constexpr uint64_t FACTORY_SERVICES_COUNT = 100;
+constexpr uint64_t CHECK_FACTORY_SERVICES = 50;
 #elif defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__) || defined(ICHOR_BUILDING_DEBUG)
 constexpr uint64_t QUIT_SERVICES_COUNT = 500;
 constexpr uint64_t QUIT_COROUTINES_PER_SERVICE = 10;
@@ -33,6 +38,8 @@ constexpr uint64_t COALESCE_COROUTINES_PER_SERVICE = 4;
 constexpr uint64_t CHECK_CYCLES = 1'000;
 constexpr uint64_t CHECK_PUSHES = 1'000;
 constexpr uint64_t CHECK_PARKED = 1'000;
+constexpr uint64_t FACTORY_SERVICES_COUNT = 1'000;
+constexpr uint64_t CHECK_FACTORY_SERVICES = 250;
 #else
 constexpr uint64_t QUIT_SERVICES_COUNT = 4'000;
 constexpr uint64_t QUIT_COROUTINES_PER_SERVICE = 10;
@@ -41,6 +48,8 @@ constexpr uint64_t COALESCE_COROUTINES_PER_SERVICE = 4;
 constexpr uint64_t CHECK_CYCLES = 20'000;
 constexpr uint64_t CHECK_PUSHES = 10'000;
 constexpr uint64_t CHECK_PARKED = 20'000;
+constexpr uint64_t FACTORY_SERVICES_COUNT = 10'000;
+constexpr uint64_t CHECK_FACTORY_SERVICES = 2'500;
 // Only an optimized build without sanitizers or internal debugging has timings that the checks can judge
 #define ICHOR_QUIT_BENCHMARK_CHECK_TIMINGS
 #endif
@@ -75,6 +84,34 @@ inline void quitAndOpenGate(QuitBenchmarkState &state) {
         state.gate.set();
     });
 }
+
+/// Requests a logger, which a LoggerFactory creates for it alone. The last one to start quits, after which their loggers get removed.
+class FactoryUsingService final : public AdvancedService<FactoryUsingService> {
+public:
+    FactoryUsingService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::any_cast<QuitBenchmarkStateRef>(getProperties()["State"]).state) {
+        reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED);
+    }
+    ~FactoryUsingService() final = default;
+
+private:
+    Task<tl::expected<void, Ichor::StartError>> start() final {
+        if(++_state->started == _state->services) {
+            _state->measureStart = std::chrono::steady_clock::now();
+            GetThreadLocalEventQueue().pushEvent<QuitEvent>(getServiceId());
+        }
+        co_return {};
+    }
+
+    void addDependencyInstance(Ichor::ScopedServiceProxy<ILogger*>, IService &) {
+    }
+
+    void removeDependencyInstance(Ichor::ScopedServiceProxy<ILogger*>, IService&) {
+    }
+
+    friend DependencyRegister;
+
+    QuitBenchmarkState *_state;
+};
 
 struct IQuitBase {
 };

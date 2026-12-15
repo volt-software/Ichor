@@ -2,12 +2,12 @@
 #include <ichor/Filter.h>
 #include <ichor/stl/Any.h>
 #include <ichor/dependency_management/IServiceInterestedLifecycleManager.h>
-#include "EventHandlerHelpers.h"
 
 void Ichor::DependencyManager::handleEvent(InsertServiceEvent &evt, ProcessEventContext &) {
     INTERNAL_DEBUG("InsertServiceEvent {} {} {}:{}", evt.id, evt.priority, evt.originatingService, evt.mgr->implementationName());
     auto svcIt = _services.emplace(evt.originatingService, std::move(evt.mgr));
     auto &cmpMgr = svcIt.first->second;
+    indexService(*cmpMgr);
 
     // If a service requests IService, we interpret it to mean a reference to itself, not just all services in existence.
     Ichor::v1::Detail::IServiceInterestedLifecycleManager selfMgr{cmpMgr->getIService()};
@@ -19,14 +19,12 @@ void Ichor::DependencyManager::handleEvent(InsertServiceEvent &evt, ProcessEvent
         return;
     }
 
-    // loop over all services, check if cmpMgr is interested in the active ones and inject them if so
-    // Services that aren't active yet are only counted, a line per service would be quadratic in the number of services. They
-    // get injected later on, when their own DependencyOnlineEvent visits cmpMgr.
+    // Inject the active services cmpMgr can be interested in. Those that aren't active yet get injected later on, when their own
+    // DependencyOnlineEvent visits cmpMgr.
     [[maybe_unused]] uint64_t notActive{};
-    for (auto &[key, mgr] : _services) {
-        if (mgr->getInterfaces().empty()) {
-            continue;
-        }
+    for (auto *entry : possibleDependenciesOf(*cmpMgr)) {
+        auto const key = entry->first;
+        auto &mgr = entry->second;
         if (mgr->getServiceState() != ServiceState::ACTIVE) {
             notActive++;
             continue;
@@ -39,11 +37,7 @@ void Ichor::DependencyManager::handleEvent(InsertServiceEvent &evt, ProcessEvent
         }
 
         if (filter != nullptr && !filter->compareTo(*cmpMgr.get())) {
-            if constexpr (DO_INTERNAL_DEBUG) {
-                if (v1::Detail::requestsAnyInterfaceOf(*cmpMgr, *mgr)) {
-                    INTERNAL_DEBUG("InsertServiceEvent {} {}:{} is interested in {}:{} but rejected by its filter '{}'", evt.id, cmpMgr->serviceId(), cmpMgr->implementationName(), key, mgr->implementationName(), filter->getDescription());
-                }
-            }
+            INTERNAL_DEBUG("InsertServiceEvent {} {}:{} can be interested in {}:{} but rejected by its filter '{}'", evt.id, cmpMgr->serviceId(), cmpMgr->implementationName(), key, mgr->implementationName(), filter->getDescription());
             continue;
         }
 
@@ -58,5 +52,5 @@ void Ichor::DependencyManager::handleEvent(InsertServiceEvent &evt, ProcessEvent
         startAfterDependencyOnline(*cmpMgr, evt.priority);
     }
 
-    INTERNAL_DEBUG("InsertServiceEvent {} {}:{} skipped {} services with interfaces that are not active yet", evt.id, cmpMgr->serviceId(), cmpMgr->implementationName(), notActive);
+    INTERNAL_DEBUG("InsertServiceEvent {} {}:{} skipped {} services it can be interested in that are not active yet", evt.id, cmpMgr->serviceId(), cmpMgr->implementationName(), notActive);
 }
