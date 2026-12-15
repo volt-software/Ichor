@@ -111,7 +111,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTcpHostServ
     } else {
         address.sin_addr.s_addr = INADDR_ANY;
     }
-    address.sin_port = ::htons(Ichor::v1::any_cast<uint16_t>((getProperties())["Port"]));
+    address.sin_port = ::htons(Ichor::v1::getProperty<uint16_t>(getProperties(), "Port"));
 
     // io_uring_prep_bind is not yet available in the kernel.
     _bindFd = ::bind(_socket, reinterpret_cast<sockaddr *>(&address), sizeof(address));
@@ -119,7 +119,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTcpHostServ
     if(_bindFd == -1) {
         close(_socket);
         _socket = -1;
-        ICHOR_LOG_ERROR(_logger, "Couldn't bind socket with address {} port {}: {}", addressProp == cend(getProperties()) ? std::string{"ANY"} : Ichor::v1::any_cast<std::string>(addressProp->second), Ichor::v1::any_cast<uint16_t>((getProperties())["Port"]), mapErrnoToError(errno));
+        ICHOR_LOG_ERROR(_logger, "Couldn't bind socket with address {} port {}: {}", addressProp == cend(getProperties()) ? std::string{"ANY"} : Ichor::v1::any_cast<std::string>(addressProp->second), Ichor::v1::getProperty<uint16_t>(getProperties(), "Port"), mapErrnoToError(errno));
         co_return tl::unexpected(StartError::FAILED);
     }
 

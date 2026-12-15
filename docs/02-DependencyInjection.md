@@ -114,6 +114,45 @@ private:
 };
 ```
 
+## Configuration
+
+A service gets its configuration when it is created, and it doesn't change afterwards: `getProperties()` only gives read access, because Ichor reads some of them (such as a `Filter`) when it inserts the service.
+
+Properties are a map from names to `Ichor::v1::any`. Read them with the functions in `ichor/PropertyAccess.h` instead of `operator[]`, which can't insert into read-only properties anyway:
+
+```c++
+auto const &address = Ichor::v1::getProperty<std::string>(getProperties(), "Address"); // terminates, naming the property, if it's missing or not a std::string
+auto const *port = Ichor::v1::findProperty<uint16_t>(getProperties(), "Port"); // nullptr if it's missing or not a uint16_t
+auto const debug = Ichor::v1::getPropertyOr<bool>(getProperties(), "Debug", false);
+```
+
+A service can also take typed configuration: it declares a `Config` type and takes one in its constructor, after the properties. The compiler then checks the names and types of the settings:
+
+```c++
+struct MyConfig final {
+    std::string address{"127.0.0.1"};
+    uint16_t port{8080};
+};
+
+class MyService final : public AdvancedService<MyService> {
+public:
+    using Config = MyConfig;
+
+    MyService(DependencyRegister &reg, Properties props, Config config) : AdvancedService(std::move(props)), _config(std::move(config)) {
+        reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED);
+    }
+    // ...
+private:
+    Config _config;
+};
+
+dm.createServiceManager<MyService>(MyConfig{.port = 9000});
+// Properties for what Ichor reads, and a priority, can still be given after the config
+dm.createServiceManager<MyService>(MyConfig{.port = 9000}, Properties{}, INTERNAL_EVENT_PRIORITY);
+```
+
+Without dependencies the constructor is `MyService(Properties props, Config config)`. A service can have both constructors, with the properties one turning the properties into a `Config`: the `EventStatisticsService` does that.
+
 ## Multiple Requests Of Same Type
 
 There are two ways to request dependencies of the same type. Note that this requires using the AdvancedService method of requestion dependencies.

@@ -156,10 +156,10 @@ add_test(NAME "AssertTests: ICHOR_ASSERT prints the condition and message when h
         COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:AssertFailure> -DMODE=hardened "-DEXPECTED=${ICHOR_ASSERT_FAILURE_MESSAGE}|isn't checked without hardening" -P ${ICHOR_TOP_DIR}/test/Support/CheckAssertFailure.cmake)
 add_test(NAME "AssertTests: removing a service that a waiting coroutine is about terminates when hardening"
         COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:AssertFailure> -DMODE=removed-service "-DEXPECTED=is removed while coroutine for evt|isn't checked without hardening" -P ${ICHOR_TOP_DIR}/test/Support/CheckAssertFailure.cmake)
+add_test(NAME "AssertTests: getProperty() of a missing property names it"
+        COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:AssertFailure> -DMODE=missing-property "-DEXPECTED=property .Port. is missing or isn't a" -P ${ICHOR_TOP_DIR}/test/Support/CheckAssertFailure.cmake)
 add_test(NAME "AssertTests: registering a dependency after the service was inserted terminates when hardening"
         COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:AssertFailure> -DMODE=late-registration "-DEXPECTED=IProvided.* after the service was inserted: dependencies are registered in the constructor|isn't checked without hardening" -P ${ICHOR_TOP_DIR}/test/Support/CheckAssertFailure.cmake)
-add_test(NAME "AssertTests: changing the Filter of a service after it was inserted terminates when hardening"
-        COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:AssertFailure> -DMODE=changed-filter "-DEXPECTED=doesn't only match service 1000000 anymore|isn't checked without hardening" -P ${ICHOR_TOP_DIR}/test/Support/CheckAssertFailure.cmake)
 if(ICHOR_HAVE_STD_STACKTRACE AND NOT ICHOR_USE_LIBCPP)
     # " 0# " is the first frame of libstdc++'s formatting of a std::stacktrace
     add_test(NAME "AssertTests: failed assertions print a stack trace"

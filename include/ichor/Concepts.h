@@ -61,6 +61,16 @@ namespace Ichor {
         { ImplT(properties) };
     };
 
+    /// A service with typed configuration declares `using Config = ...;` and takes one in its constructor, after the properties
+    template <class ImplT>
+    concept HasConfig = requires { typename ImplT::Config; };
+
+    /// Constructed as ImplT(DependencyRegister&, Properties, Extra...), the extra arguments being its Config if it has one
+    template <class ImplT, typename... Extra>
+    concept RequestsDependenciesWith = requires(DependencyRegister &deps, Properties properties, Extra... extra) {
+        { ImplT(deps, properties, extra...) };
+    };
+
     // The checks for the dependency injection, event handler, event interceptor and dependency tracker functions are not concepts but are
     // written inline in DependencyRegister and DependencyManager: clang 23+ checks access in a concept from the concept's context,
     // so services that keep these functions private and befriend DependencyRegister/DependencyManager would not satisfy them.

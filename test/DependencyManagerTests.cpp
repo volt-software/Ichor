@@ -432,7 +432,7 @@ namespace {
 
     /// Records which IUselessServices it gets: one, it doesn't allow multiple
     struct RecordsUselessService final : public AdvancedService<RecordsUselessService> {
-        RecordsUselessService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)), _injected(Ichor::v1::any_cast<InjectedIdsRef>(getProperties()["Injected"]).ids) {
+        RecordsUselessService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)), _injected(Ichor::v1::getProperty<InjectedIdsRef>(getProperties(), "Injected").ids) {
             reg.registerDependency<IUselessService>(this, DependencyFlags::REQUIRED);
         }
         ~RecordsUselessService() final = default;
@@ -624,4 +624,97 @@ TEST_CASE("DependencyManager: a provider whose Filter is for one service stays f
     });
 
     t.join();
+}
+
+// The DependencyManager reads some properties of a service when it inserts it, such as its Filter: they can't change afterwards
+static_assert(std::is_same_v<decltype(std::declval<IService&>().getProperties()), Properties const &>, "a service's properties can only be read");
+
+TEST_CASE("DependencyManager: reading properties with the helpers") {
+    Properties props{};
+    props.emplace("Port", Ichor::v1::make_any<uint16_t>(static_cast<uint16_t>(8080)));
+    props.emplace("Address", Ichor::v1::make_any<std::string>("localhost"));
+
+    REQUIRE(Ichor::v1::getProperty<uint16_t>(props, "Port") == 8080);
+    REQUIRE(Ichor::v1::getProperty<std::string>(props, "Address") == "localhost");
+    REQUIRE(Ichor::v1::findProperty<uint16_t>(props, "Missing") == nullptr);
+    // The wrong type is the same as missing, instead of a bad_any_cast
+    REQUIRE(Ichor::v1::findProperty<uint32_t>(props, "Port") == nullptr);
+    REQUIRE(Ichor::v1::getPropertyOr<uint16_t>(props, "Port", 1) == 8080);
+    REQUIRE(Ichor::v1::getPropertyOr<uint16_t>(props, "Missing", 1) == 1);
+    REQUIRE(props.size() == 2);
+}
+
+namespace {
+    struct PortConfig final {
+        uint16_t port{80};
+    };
+
+    std::atomic<uint16_t> startedWithPort{};
+
+    /// Only a constructor with a Config, and dependencies
+    struct ConfiguredService final : public AdvancedService<ConfiguredService> {
+        using Config = PortConfig;
+
+        ConfiguredService(DependencyRegister &reg, Properties props, Config config) : AdvancedService(std::move(props)), _config(config) {
+            reg.registerDependency<IUselessService>(this, DependencyFlags::REQUIRED);
+        }
+        ~ConfiguredService() final = default;
+
+    private:
+        Task<tl::expected<void, Ichor::StartError>> start() final {
+            startedWithPort.store(_config.port, std::memory_order_release);
+            co_return {};
+        }
+
+        void addDependencyInstance(Ichor::ScopedServiceProxy<IUselessService*>, IService &) {
+        }
+
+        void removeDependencyInstance(Ichor::ScopedServiceProxy<IUselessService*>, IService&) {
+        }
+
+        friend DependencyRegister;
+
+        Config _config;
+    };
+
+    std::atomic<uint16_t> startedWithoutDependenciesWithPort{};
+
+    /// Only a constructor with a Config, without dependencies
+    struct ConfiguredServiceWithoutDependencies final : public AdvancedService<ConfiguredServiceWithoutDependencies> {
+        using Config = PortConfig;
+
+        ConfiguredServiceWithoutDependencies(Properties props, Config config) : AdvancedService(std::move(props)), _config(config) {}
+        ~ConfiguredServiceWithoutDependencies() final = default;
+
+    private:
+        Task<tl::expected<void, Ichor::StartError>> start() final {
+            startedWithoutDependenciesWithPort.store(_config.port, std::memory_order_release);
+            co_return {};
+        }
+
+        Config _config;
+    };
+}
+
+TEST_CASE("DependencyManager: services with a typed Config get it") {
+    auto queue = std::make_unique<PriorityQueue>();
+    auto &dm = queue->getManager();
+    startedWithPort = 0;
+    startedWithoutDependenciesWithPort = 0;
+
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+        dm.createServiceManager<UselessService, IUselessService>();
+        dm.createServiceManager<ConfiguredService>(PortConfig{.port = 8080});
+        dm.createServiceManager<ConfiguredServiceWithoutDependencies>(PortConfig{.port = 9090}, Properties{}, INTERNAL_EVENT_PRIORITY);
+        queue->start(CaptureSigInt);
+    });
+
+    runForOrQueueEmpty(dm);
+    queue->pushEvent<QuitEvent>(ServiceIdType{0});
+    t.join();
+
+    REQUIRE(startedWithPort.load(std::memory_order_acquire) == 8080);
+    REQUIRE(startedWithoutDependenciesWithPort.load(std::memory_order_acquire) == 9090);
 }

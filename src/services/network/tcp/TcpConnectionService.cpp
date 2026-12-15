@@ -55,7 +55,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::TcpConnectionServi
             ICHOR_LOG_ERROR(_logger, "[{}] Missing port", AdvancedService<TcpConnectionService>::getServiceId());
             co_return tl::unexpected(StartError::FAILED);
         }
-        ICHOR_LOG_TRACE(_logger, "[{}] connecting to {}:{}", AdvancedService<TcpConnectionService>::getServiceId(), Ichor::v1::any_cast<std::string&>(addrIt->second), Ichor::v1::any_cast<uint16_t>(portIt->second));
+        ICHOR_LOG_TRACE(_logger, "[{}] connecting to {}:{}", AdvancedService<TcpConnectionService>::getServiceId(), Ichor::v1::any_cast<std::string const&>(addrIt->second), Ichor::v1::any_cast<uint16_t>(portIt->second));
 
         // The start function possibly gets called multiple times due to trying to recover from not being able to connect
         if(_socket == -1) {
@@ -77,7 +77,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::TcpConnectionServi
         address.sin_family = AF_INET;
         address.sin_port = htons(Ichor::v1::any_cast<uint16_t>(portIt->second));
 
-        int ret = inet_pton(AF_INET, Ichor::v1::any_cast<std::string&>(addrIt->second).c_str(), &address.sin_addr);
+        int ret = inet_pton(AF_INET, Ichor::v1::any_cast<std::string const&>(addrIt->second).c_str(), &address.sin_addr);
         if(ret == 0) {
             fmt::println("inet_pton invalid address for given address family (has to be ipv4-valid address)");
             co_return tl::unexpected(Ichor::StartError::FAILED);

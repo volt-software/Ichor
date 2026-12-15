@@ -48,11 +48,11 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::Boost::v1::HttpHostSer
     }
 
     boost::system::error_code ec;
-    auto address = net::ip::make_address(Ichor::v1::any_cast<std::string &>(addrIt->second), ec);
+    auto address = net::ip::make_address(Ichor::v1::any_cast<std::string const&>(addrIt->second), ec);
     auto port = Ichor::v1::any_cast<uint16_t>(portIt->second);
 
     if(ec) {
-        ICHOR_LOG_ERROR(_logger, "Couldn't parse address \"{}\": {} {}", Ichor::v1::any_cast<std::string &>(addrIt->second), ec.value(), ec.message());
+        ICHOR_LOG_ERROR(_logger, "Couldn't parse address \"{}\": {} {}", Ichor::v1::any_cast<std::string const&>(addrIt->second), ec.value(), ec.message());
         co_return tl::unexpected(StartError::FAILED);
     }
 
@@ -187,8 +187,8 @@ void Ichor::Boost::v1::HttpHostService::listen(tcp::endpoint const &endpoint, ne
                                  boost::asio::ssl::context::no_sslv3);
 
         //pretty sure that Boost.Beast uses references to the data/size, so we should make sure to keep this in memory until we're done.
-        auto& cert = Ichor::v1::any_cast<std::string&>(getProperties()["SslCert"]);
-        auto& key = Ichor::v1::any_cast<std::string&>(getProperties()["SslKey"]);
+        auto const& cert = Ichor::v1::getProperty<std::string>(getProperties(), "SslCert");
+        auto const& key = Ichor::v1::getProperty<std::string>(getProperties(), "SslKey");
         _sslContext->use_certificate_chain(boost::asio::buffer(cert.data(), cert.size()));
         _sslContext->use_private_key(boost::asio::buffer(key.data(), key.size()), boost::asio::ssl::context::file_format::pem);
     }

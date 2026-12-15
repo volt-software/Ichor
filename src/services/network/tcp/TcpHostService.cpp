@@ -60,7 +60,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::TcpHostService::st
     } else {
         address.sin_addr.s_addr = INADDR_ANY;
     }
-    address.sin_port = ::htons(Ichor::v1::any_cast<uint16_t>((getProperties())["Port"]));
+    address.sin_port = ::htons(Ichor::v1::getProperty<uint16_t>(getProperties(), "Port"));
 
     _bindFd = ::bind(_socket, reinterpret_cast<sockaddr *>(&address), sizeof(address));
 

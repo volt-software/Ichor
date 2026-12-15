@@ -19,7 +19,7 @@ namespace Ichor::v1 {
     class TimerFactory final : public ITimerFactory, public Ichor::v1::Detail::InternalTimerFactory, public AdvancedService<TimerFactory<TIMER, QUEUE>> {
     public:
         TimerFactory(DependencyRegister &reg, Properties props) : AdvancedService<TimerFactory<TIMER, QUEUE>>(std::move(props)),
-                _requestingSvcId(any_cast<ServiceIdType>(AdvancedService<TimerFactory<TIMER, QUEUE>>::getProperties()["requestingSvcId"])) {
+                _requestingSvcId(Ichor::v1::getProperty<ServiceIdType>(AdvancedService<TimerFactory<TIMER, QUEUE>>::getProperties(), "requestingSvcId")) {
             reg.registerDependency<QUEUE>(this, DependencyFlags::REQUIRED);
         }
         // The TimerRefStates of the created timers refer to the factory

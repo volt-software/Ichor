@@ -33,7 +33,8 @@ namespace Ichor {
 
         [[nodiscard]] virtual bool isStarted() const noexcept = 0;
 
-        [[nodiscard]] virtual Properties& getProperties() noexcept = 0;
+        /// Set when the service is created, they don't change afterwards: the DependencyManager reads some of them when it inserts the
+        /// service, such as its Filter. Read them with getProperty()/findProperty() from ichor/PropertyAccess.h.
         [[nodiscard]] virtual const Properties& getProperties() const noexcept = 0;
     };
 }

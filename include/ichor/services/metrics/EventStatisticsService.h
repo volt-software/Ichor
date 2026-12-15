@@ -38,9 +38,21 @@ namespace Ichor::v1 {
         ~IEventStatisticsService() = default;
     };
 
+    struct EventStatisticsConfig final {
+        /// Log the statistics when the service stops
+        bool showStatisticsOnStop{false};
+        /// How often the recent statistics are averaged
+        std::chrono::milliseconds averagingInterval{500};
+    };
+
     class EventStatisticsService final : public IEventStatisticsService, public AdvancedService<EventStatisticsService> {
     public:
-        EventStatisticsService(DependencyRegister &reg, Properties props);
+        using Config = EventStatisticsConfig;
+
+        /// Create with createServiceManager<EventStatisticsService, IEventStatisticsService>(EventStatisticsConfig{...})
+        EventStatisticsService(DependencyRegister &reg, Properties props, Config config);
+        /// The properties ShowStatisticsOnStop (bool, required) and AveragingIntervalMs (uint64_t) instead of a Config
+        EventStatisticsService(DependencyRegister &reg, Properties const &props);
         ~EventStatisticsService() final = default;
 
         [[nodiscard]] const unordered_map<uint64_t, std::vector<StatisticEntry>>& getRecentStatistics() const noexcept final;
@@ -70,8 +82,7 @@ namespace Ichor::v1 {
         unordered_map<uint64_t, std::vector<AveragedStatisticEntry>> _averagedStatistics;
         unordered_map<uint64_t, std::string_view> _eventTypeToNameMapper;
         std::chrono::time_point<std::chrono::steady_clock> _startProcessingTimestamp{};
-        bool _showStatisticsOnStop{false};
-        uint64_t _averagingIntervalMs{500};
+        Config _config;
         EventInterceptorRegistration _interceptorRegistration{};
         Ichor::ScopedServiceProxy<ILogger*> _logger {};
         Ichor::ScopedServiceProxy<ITimerFactory*> _timerFactory {};

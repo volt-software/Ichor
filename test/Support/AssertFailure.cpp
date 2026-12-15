@@ -3,7 +3,7 @@
 #include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <ichor/event_queues/PriorityQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
-#include <ichor/Filter.h>
+#include <ichor/PropertyAccess.h>
 #include <cstdio>
 #include <cstring>
 
@@ -82,16 +82,6 @@ namespace {
         Ichor::DependencyRegister &_reg;
     };
 
-    /// Has a Filter for one service, which it drops when it starts: before it comes online, which hardening has to catch
-    struct FilterDroppingService final : public IProvided, public Ichor::AdvancedService<FilterDroppingService> {
-        explicit FilterDroppingService(Ichor::Properties props) : AdvancedService(std::move(props)) {}
-
-        Ichor::Task<tl::expected<void, Ichor::StartError>> start() final {
-            getProperties().erase("Filter");
-            co_return {};
-        }
-    };
-
     void runUntilQuit(Ichor::PriorityQueue &queue) {
         queue.pushPrioritisedEvent<Ichor::RunFunctionEvent>(Ichor::ServiceIdType{0}, Ichor::INTERNAL_EVENT_PRIORITY + 10, [&queue]() {
             queue.pushEvent<Ichor::QuitEvent>(Ichor::ServiceIdType{0});
@@ -104,16 +94,6 @@ namespace {
         auto &dm = queue.getManager();
         Ichor::v1::Detail::_local_dm = &dm;
         dm.createServiceManager<LateRegisteringService>();
-        runUntilQuit(queue);
-    }
-
-    void changeFilterBeforeOnline() {
-        Ichor::PriorityQueue queue;
-        auto &dm = queue.getManager();
-        Ichor::v1::Detail::_local_dm = &dm;
-        Ichor::Properties props{};
-        props.emplace("Filter", Ichor::v1::make_any<Ichor::Filter>(Ichor::ServiceIdFilterEntry{Ichor::ServiceIdType{1'000'000}}));
-        dm.createServiceManager<FilterDroppingService, IProvided>(std::move(props));
         runUntilQuit(queue);
     }
 
@@ -140,7 +120,7 @@ namespace {
 
 int main(int argc, char **argv) {
     if(argc != 2) {
-        std::puts("usage: AssertFailure always|hardened|removed-service|late-registration|changed-filter");
+        std::puts("usage: AssertFailure always|hardened|removed-service|late-registration|missing-property");
         return 1;
     }
 
@@ -153,16 +133,14 @@ int main(int argc, char **argv) {
             std::puts("removing a service a coroutine is about isn't checked without hardening");
             return 0;
         }
+    } else if(std::strcmp(argv[1], "missing-property") == 0) {
+        Ichor::Properties props{};
+        props.emplace("Address", Ichor::v1::make_any<std::string>("localhost"));
+        fmt::println("port {}", Ichor::v1::getProperty<uint16_t>(props, argc == 2 ? "Port" : "Address"));
     } else if(std::strcmp(argv[1], "late-registration") == 0) {
         registerDependencyAfterInsert();
         if constexpr(!DO_INTERNAL_DEBUG && !DO_HARDENING) {
             std::puts("registering a dependency after the service was inserted isn't checked without hardening");
-            return 0;
-        }
-    } else if(std::strcmp(argv[1], "changed-filter") == 0) {
-        changeFilterBeforeOnline();
-        if constexpr(!DO_INTERNAL_DEBUG && !DO_HARDENING) {
-            std::puts("changing the Filter of a service after it was inserted isn't checked without hardening");
             return 0;
         }
     } else if(std::strcmp(argv[1], "hardened") == 0) {

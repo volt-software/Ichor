@@ -360,6 +360,18 @@ namespace Ichor {
             return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), priority);
         }
 
+        /// Creates a service with typed configuration: it declares `using Config = ...;` and is constructed with
+        /// Impl(DependencyRegister&, Properties, Config), or Impl(Properties, Config) without dependencies. The properties are for what Ichor
+        /// reads, such as a Filter.
+        template<DerivedTemplated<AdvancedService> Impl, typename... Interfaces>
+        // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
+#if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+        requires ImplementsAll<Impl, Interfaces...> && HasConfig<Impl>
+#endif
+        v1::ServiceProtectedPointer<Impl> createServiceManager(typename Impl::Config config, Properties&& properties = {}, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), priority, std::move(config));
+        }
+
         template<typename Impl, typename... Interfaces>
         // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
@@ -768,18 +780,19 @@ namespace Ichor {
         [[nodiscard]] Task<tl::expected<void, WaitError>> waitForServiceStopped(v1::NeverNull<IService*> svc);
 
     private:
-        template<typename Impl, typename ReturnImpl, typename... Interfaces>
-        v1::ServiceProtectedPointer<ReturnImpl> internalCreateServiceManager(Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+        /// extra: further constructor arguments of Impl, its Config if it has one
+        template<typename Impl, typename ReturnImpl, typename... Interfaces, typename... Extra>
+        v1::ServiceProtectedPointer<ReturnImpl> internalCreateServiceManager(Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY, Extra&&... extra) {
             if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
                 if (_started.load(std::memory_order_acquire) && this != v1::Detail::_local_dm) [[unlikely]] {
                     ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
                     std::terminate();
                 }
             }
-            if constexpr(RequestsDependencies<Impl>) {
+            if constexpr(RequestsDependenciesWith<Impl, Extra...>) {
                 static_assert(!std::is_default_constructible_v<Impl>, "Cannot have a dependencies constructor and a default constructor simultaneously.");
                 static_assert(!RequestsProperties<Impl>, "Cannot have a dependencies constructor and a properties constructor simultaneously.");
-                auto cmpMgr = v1::Detail::DependencyLifecycleManager<Impl>::template create<>(std::forward<Properties>(properties), InterfacesList<Interfaces...>);
+                auto cmpMgr = v1::Detail::DependencyLifecycleManager<Impl>::template create<>(std::forward<Properties>(properties), InterfacesList<Interfaces...>, std::forward<Extra>(extra)...);
                 auto serviceId = cmpMgr->serviceId();
 
                 if constexpr (sizeof...(Interfaces) > 0) {
@@ -824,7 +837,7 @@ namespace Ichor {
                 }
             } else {
                 static_assert(!(std::is_default_constructible_v<Impl> && RequestsProperties<Impl>), "Cannot have a properties constructor and a default constructor simultaneously.");
-                auto cmpMgr = v1::Detail::LifecycleManager<Impl, Interfaces...>::template create<>(std::forward<Properties>(properties), InterfacesList<Interfaces...>);
+                auto cmpMgr = v1::Detail::LifecycleManager<Impl, Interfaces...>::template create<>(std::forward<Properties>(properties), InterfacesList<Interfaces...>, std::forward<Extra>(extra)...);
                 auto serviceId = cmpMgr->serviceId();
 
                 if constexpr (sizeof...(Interfaces) > 0) {
@@ -1004,8 +1017,8 @@ namespace Ichor {
         void clearServices() noexcept;
         /// The services that can inject a newly inserted mgr: they offer an interface it requests, in the order of _services
         [[nodiscard]] std::vector<ServiceEntry*> possibleDependenciesOf(ILifecycleManager const &mgr);
-        /// The services mgr can be injected into, given its current filter: they request one of its interfaces, in the order of _services
-        [[nodiscard]] std::vector<ServiceEntry*> possibleDependentsOf(ILifecycleManager const &mgr, Filter const *filter);
+        /// The services mgr can be injected into: they request one of its interfaces, in the order of _services
+        [[nodiscard]] std::vector<ServiceEntry*> possibleDependentsOf(ILifecycleManager const &mgr);
         /// The services that request interfaceHash, in the order of _services
         [[nodiscard]] std::vector<ServiceEntry*> servicesRequesting(uint64_t interfaceHash);
         /// Adds the entry of svcId in _services, if it is there
@@ -1017,8 +1030,8 @@ namespace Ichor {
         static_assert(std::contiguous_iterator<decltype(_services)::iterator>, "the order of _services is the order of the addresses of its entries, which decides the order dependencies are offered in, see inServicesOrder()");
         // Which services can be interested in each other, so that inserting a service or one coming online doesn't look through all services.
         // A service whose Filter can only match one service (Filter::onlyMatchingServiceId(), e.g. what factories create for the service that
-        // requested it) is only in _providersForService. Its dependencies are read when it is inserted, its Filter also when
-        // it comes online (with hardening: it can't change in between).
+        // requested it) is only in _providersForService. Its dependencies and its Filter are read when it is inserted, its
+        // properties can't change afterwards.
         unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _providersByInterface{}; // key = interface name hash
         unordered_map<ServiceIdType, std::vector<ServiceIdType>, ServiceIdHash> _providersForService{}; // key = the only service their Filter matches, usually one
         unordered_map<ServiceIdType, ServiceIdType, ServiceIdHash> _onlyServiceOfProvider{}; // key = provider in _providersForService, value = its key there

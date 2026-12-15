@@ -63,8 +63,8 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::Boost::v1::WsConnectio
     _startStopEvent.reset();
 
     if(!_connected) {
-        auto const& address = Ichor::v1::any_cast<std::string&>(AdvancedService<WsConnectionService<InterfaceT>>::getProperties()["Address"]);
-        auto const port = Ichor::v1::any_cast<uint16_t>(AdvancedService<WsConnectionService<InterfaceT>>::getProperties()["Port"]);
+        auto const& address = Ichor::v1::getProperty<std::string>(AdvancedService<WsConnectionService<InterfaceT>>::getProperties(), "Address");
+        auto const port = Ichor::v1::getProperty<uint16_t>(AdvancedService<WsConnectionService<InterfaceT>>::getProperties(), "Port");
         ICHOR_LOG_ERROR(_logger, "Could not connect to {}:{}", address, port);
         co_return tl::unexpected(StartError::FAILED);
     }
@@ -303,14 +303,15 @@ void Ichor::Boost::v1::WsConnectionService<InterfaceT>::accept(net::yield_contex
         }};
 
         if (!_ws) {
-            auto socketIt = AdvancedService<WsConnectionService<InterfaceT>>::getProperties().find("Socket");
+            // The socket of an accepted connection is used once, it can't be started again
+            auto const *socket = Ichor::v1::findProperty<std::shared_ptr<websocket::stream<beast::tcp_stream>>>(AdvancedService<WsConnectionService<InterfaceT>>::getProperties(), "Socket");
 
-            if (socketIt == AdvancedService<WsConnectionService<InterfaceT>>::getProperties().end()) [[unlikely]] {
+            if (socket == nullptr || _socketTaken) [[unlikely]] {
                 return fail(ec, "socket setup");
             }
 
-            _ws = Ichor::v1::any_cast<std::shared_ptr<websocket::stream<beast::tcp_stream>> &>(socketIt->second);
-            socketIt->second = Ichor::v1::make_any<bool>(false); // ensure we cannot start again by making a bogus reference to socket
+            _ws = *socket;
+            _socketTaken = true;
         }
 
         setup_stream(_ws);
@@ -355,8 +356,8 @@ void Ichor::Boost::v1::WsConnectionService<InterfaceT>::accept(net::yield_contex
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
 void Ichor::Boost::v1::WsConnectionService<InterfaceT>::connect(net::yield_context yield) {
     beast::error_code ec;
-    auto const& address = Ichor::v1::any_cast<std::string&>(AdvancedService<WsConnectionService<InterfaceT>>::getProperties()["Address"]);
-    auto const port = Ichor::v1::any_cast<uint16_t>(AdvancedService<WsConnectionService<InterfaceT>>::getProperties()["Port"]);
+    auto const& address = Ichor::v1::getProperty<std::string>(AdvancedService<WsConnectionService<InterfaceT>>::getProperties(), "Address");
+    auto const port = Ichor::v1::getProperty<uint16_t>(AdvancedService<WsConnectionService<InterfaceT>>::getProperties(), "Port");
 
     // These objects perform our I/O
     tcp::resolver resolver(_queue->getContext());

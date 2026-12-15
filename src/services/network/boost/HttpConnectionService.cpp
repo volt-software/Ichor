@@ -46,15 +46,15 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::Boost::v1::HttpConnect
             _useSsl = Ichor::v1::any_cast<bool>(propIt->second);
         }
         if(_debug) {
-            ICHOR_LOG_DEBUG(_logger, "connecting to {}:{}\n", Ichor::v1::any_cast<std::string&>(addrIt->second), Ichor::v1::any_cast<uint16_t>(portIt->second));
+            ICHOR_LOG_DEBUG(_logger, "connecting to {}:{}\n", Ichor::v1::any_cast<std::string const&>(addrIt->second), Ichor::v1::any_cast<uint16_t>(portIt->second));
         }
 
         boost::system::error_code ec;
-        auto address = net::ip::make_address(Ichor::v1::any_cast<std::string &>(addrIt->second), ec);
+        auto address = net::ip::make_address(Ichor::v1::any_cast<std::string const&>(addrIt->second), ec);
         auto port = Ichor::v1::any_cast<uint16_t>(portIt->second);
 
         if(ec) {
-            ICHOR_LOG_ERROR(_logger, "Couldn't parse address \"{}\": {} {}", Ichor::v1::any_cast<std::string &>(addrIt->second), ec.value(), ec.message());
+            ICHOR_LOG_ERROR(_logger, "Couldn't parse address \"{}\": {} {}", Ichor::v1::any_cast<std::string const&>(addrIt->second), ec.value(), ec.message());
             co_return tl::unexpected(StartError::FAILED);
         }
 
@@ -173,7 +173,7 @@ Ichor::Task<tl::expected<Ichor::v1::HttpResponse, Ichor::v1::HttpError>> Ichor::
             for (auto const &header : *next.headers) {
                 req.set(header.first, header.second);
             }
-            req.set(http::field::host, Ichor::v1::any_cast<std::string &>(getProperties()["Address"]));
+            req.set(http::field::host, Ichor::v1::getProperty<std::string>(getProperties(), "Address"));
             req.prepare_payload();
             req.keep_alive();
 
@@ -318,7 +318,7 @@ void Ichor::Boost::v1::HttpConnectionService::connect(tcp::endpoint const &endpo
         _sslContext->set_verify_mode(net::ssl::verify_peer);
 
         if(auto propIt = getProperties().find("RootCA"); propIt != getProperties().end()) {
-            auto &ca = Ichor::v1::any_cast<std::string&>(propIt->second);
+            auto &ca = Ichor::v1::any_cast<std::string const&>(propIt->second);
             _sslContext->add_certificate_authority(boost::asio::const_buffer(ca.c_str(), ca.size()), ec);
         }
 

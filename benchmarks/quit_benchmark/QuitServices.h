@@ -88,7 +88,7 @@ inline void quitAndOpenGate(QuitBenchmarkState &state) {
 /// Requests a logger, which a LoggerFactory creates for it alone. The last one to start quits, after which their loggers get removed.
 class FactoryUsingService final : public AdvancedService<FactoryUsingService> {
 public:
-    FactoryUsingService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::any_cast<QuitBenchmarkStateRef>(getProperties()["State"]).state) {
+    FactoryUsingService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::getProperty<QuitBenchmarkStateRef>(getProperties(), "State").state) {
         reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED);
     }
     ~FactoryUsingService() final = default;
@@ -127,7 +127,7 @@ public:
 /// every worker are suspended, and the coroutines are released after all stops the QuitEvent caused have been handled.
 class QuitWorkerService final : public AdvancedService<QuitWorkerService> {
 public:
-    QuitWorkerService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::any_cast<QuitBenchmarkStateRef>(getProperties()["State"]).state) {
+    QuitWorkerService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::getProperty<QuitBenchmarkStateRef>(getProperties(), "State").state) {
         reg.registerDependency<IQuitBase>(this, DependencyFlags::REQUIRED);
     }
     ~QuitWorkerService() final = default;
@@ -167,7 +167,7 @@ private:
 /// looks for the events that all services are still waiting on. The last one to finish quits.
 class CoalescingService final : public AdvancedService<CoalescingService> {
 public:
-    CoalescingService(DependencyRegister &, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::any_cast<QuitBenchmarkStateRef>(getProperties()["State"]).state) {}
+    CoalescingService(DependencyRegister &, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::getProperty<QuitBenchmarkStateRef>(getProperties(), "State").state) {}
     ~CoalescingService() final = default;
 
 private:
@@ -193,7 +193,7 @@ private:
 template <bool Awaiting>
 class ParkingService final : public AdvancedService<ParkingService<Awaiting>> {
 public:
-    ParkingService(DependencyRegister &, Properties props) : AdvancedService<ParkingService<Awaiting>>(std::move(props)), _state(Ichor::v1::any_cast<QuitBenchmarkStateRef>(this->getProperties()["State"]).state) {}
+    ParkingService(DependencyRegister &, Properties props) : AdvancedService<ParkingService<Awaiting>>(std::move(props)), _state(Ichor::v1::getProperty<QuitBenchmarkStateRef>(this->getProperties(), "State").state) {}
     ~ParkingService() final = default;
 
 private:
@@ -230,7 +230,7 @@ public:
 /// coroutines.
 class CyclingService final : public AdvancedService<CyclingService> {
 public:
-    CyclingService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::any_cast<QuitBenchmarkStateRef>(getProperties()["State"]).state) {
+    CyclingService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::getProperty<QuitBenchmarkStateRef>(getProperties(), "State").state) {
         reg.registerDependency<ICycledService>(this, DependencyFlags::REQUIRED);
     }
     ~CyclingService() final = default;
@@ -278,7 +278,7 @@ private:
 /// these services to finish quits.
 class SingleCoalescedPushService final : public AdvancedService<SingleCoalescedPushService> {
 public:
-    SingleCoalescedPushService(DependencyRegister &, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::any_cast<QuitBenchmarkStateRef>(getProperties()["State"]).state) {}
+    SingleCoalescedPushService(DependencyRegister &, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::getProperty<QuitBenchmarkStateRef>(getProperties(), "State").state) {}
     ~SingleCoalescedPushService() final = default;
 
 private:

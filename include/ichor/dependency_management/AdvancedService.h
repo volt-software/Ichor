@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ichor/Assert.h>
+#include <ichor/PropertyAccess.h>
 #include <ichor/Concepts.h>
 #include <ichor/coroutines/Task.h>
 #include <ichor/dependency_management/DependencyRegister.h>
@@ -39,7 +40,7 @@ namespace Ichor {
 
         }
 
-        template <typename U = T> requires (RequestsProperties<U> || RequestsDependencies<U>)
+        template <typename U = T> requires (RequestsProperties<U> || RequestsDependencies<U> || HasConfig<U>)
         explicit AdvancedService(Properties&& props) noexcept : IService(), _properties(std::move(props)), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _servicePriority(INTERNAL_EVENT_PRIORITY), _serviceGid(v1::Detail::generateRandomUuid()), _serviceState(ServiceState::INSTALLED) {
 
         }
@@ -88,10 +89,6 @@ namespace Ichor {
 
         [[nodiscard]] bool isStarted() const noexcept final {
             return _serviceState == ServiceState::ACTIVE;
-        }
-
-        [[nodiscard]] Properties& getProperties() noexcept final {
-            return _properties;
         }
 
         [[nodiscard]] const Properties& getProperties() const noexcept final {

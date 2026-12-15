@@ -34,7 +34,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::Boost::v1::WsHostServi
 
     _eventRegistration = GetThreadLocalManager().registerEventHandler<Ichor::v1::NewWsConnectionEvent>(this, this, getServiceId());
 
-    auto address = net::ip::make_address(Ichor::v1::any_cast<std::string&>(addrIt->second));
+    auto address = net::ip::make_address(Ichor::v1::any_cast<std::string const&>(addrIt->second));
     auto port = Ichor::v1::any_cast<uint16_t>(portIt->second);
     _strand = std::make_unique<net::strand<net::io_context::executor_type>>(_queue->getContext().get_executor());
 

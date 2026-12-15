@@ -28,7 +28,7 @@ void Ichor::DependencyManager::handleEvent(DependencyOnlineEvent &evt, ProcessEv
             filter = Ichor::v1::any_cast<Filter const *>(&filterProp->second);
         }
 
-        for (auto *entry : possibleDependentsOf(*manager, filter)) {
+        for (auto *entry : possibleDependentsOf(*manager)) {
             auto const serviceId = entry->first;
             auto &possibleDependentLifecycleManager = entry->second;
             if (serviceId == evt.originatingService) {

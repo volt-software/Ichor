@@ -27,6 +27,12 @@ namespace Ichor::v1::Detail {
             (_interfaces.emplace_back(typeNameHash<IFaces>(), typeName<IFaces>(), DependencyFlags::NONE, false),...);
         }
 
+        /// extra: further constructor arguments of the service, its Config if it has one
+        template <typename First, typename... Extra>
+        explicit LifecycleManager(Properties&& properties, First&& first, Extra&&... extra) : _interfaces(), _service(std::forward<Properties>(properties), std::forward<First>(first), std::forward<Extra>(extra)...) {
+            (_interfaces.emplace_back(typeNameHash<IFaces>(), typeName<IFaces>(), DependencyFlags::NONE, false),...);
+        }
+
         template <typename U = ServiceType> requires (!RequestsProperties<U>)
         explicit LifecycleManager(Properties&& properties) : _interfaces(), _service() {
             (_interfaces.emplace_back(typeNameHash<IFaces>(), typeName<IFaces>(), DependencyFlags::NONE, false),...);
@@ -35,10 +41,10 @@ namespace Ichor::v1::Detail {
 
         ~LifecycleManager() final = default;
 
-        template<typename... Interfaces>
+        template<typename... Interfaces, typename... Extra>
         [[nodiscard]]
-        static std::unique_ptr<LifecycleManager<ServiceType, Interfaces...>> create(Properties&& properties, InterfacesList_t<Interfaces...>) {
-            return std::make_unique<LifecycleManager<ServiceType, Interfaces...>>(std::forward<Properties>(properties));
+        static std::unique_ptr<LifecycleManager<ServiceType, Interfaces...>> create(Properties&& properties, InterfacesList_t<Interfaces...>, Extra&&... extra) {
+            return std::make_unique<LifecycleManager<ServiceType, Interfaces...>>(std::forward<Properties>(properties), std::forward<Extra>(extra)...);
         }
 
         std::vector<Dependency*> interestedInDependencyGoingOffline(ILifecycleManager *dependentService) noexcept final {

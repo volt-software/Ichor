@@ -1,6 +1,7 @@
 // Event handlers, loggers, event statistics and constructor injection. One of the files of ServicesTests, see ServicesTests/ServicesTests.h.
 #include "SharedServices.h"
 #include <ichor/services/clock/ManualClock.h>
+#include <catch2/generators/catch_generators.hpp>
 
 bool AddEventHandlerDuringEventHandlingService::_addedReg{};
 
@@ -61,6 +62,8 @@ TEST_CASE(SERVICES_TESTS_NAME ": framework services") {
     }
 
     SECTION("EventStatisticsService takes the time from the IClock") {
+        // Configured with properties, or with its Config
+        auto const withConfig = GENERATE(false, true);
 #if defined(TEST_URING)
         auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
 #else
@@ -83,7 +86,11 @@ TEST_CASE(SERVICES_TESTS_NAME ": framework services") {
             dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
             clockId = dm.createServiceManager<ManualClock, IClock>()->getServiceId();
             // not averaged (which moves the statistics) while the test runs
-            statsId = dm.createServiceManager<EventStatisticsService, IEventStatisticsService>(Properties{{"ShowStatisticsOnStop", Ichor::v1::make_any<bool>(false)}, {"AveragingIntervalMs", Ichor::v1::make_any<uint64_t>(3'600'000)}})->getServiceId();
+            if(withConfig) {
+                statsId = dm.createServiceManager<EventStatisticsService, IEventStatisticsService>(EventStatisticsConfig{.showStatisticsOnStop = false, .averagingInterval = std::chrono::hours(1)})->getServiceId();
+            } else {
+                statsId = dm.createServiceManager<EventStatisticsService, IEventStatisticsService>(Properties{{"ShowStatisticsOnStop", Ichor::v1::make_any<bool>(false)}, {"AveragingIntervalMs", Ichor::v1::make_any<uint64_t>(3'600'000)}})->getServiceId();
+            }
             dm.createServiceManager<TFFIMPL, ITimerTimerFactory>();
             queue->start(CaptureSigInt);
 #if defined(TEST_SDEVENT)

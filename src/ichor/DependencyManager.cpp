@@ -345,22 +345,11 @@ std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::p
     return ret;
 }
 
-std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::possibleDependentsOf(ILifecycleManager const &mgr, Filter const *filter) {
+std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::possibleDependentsOf(ILifecycleManager const &mgr) {
     std::vector<ServiceEntry*> ret;
-    // From the Filter as it is now, not as it was indexed: it can only have been narrowed down to one service since then
-    auto const onlyFor = filter != nullptr ? filter->onlyMatchingServiceId() : tl::optional<ServiceIdType>{};
 
-    if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
-        auto const indexed = _onlyServiceOfProvider.find(mgr.serviceId());
-        auto const indexedOnlyFor = indexed != _onlyServiceOfProvider.end() ? tl::optional<ServiceIdType>{indexed->second} : tl::optional<ServiceIdType>{};
-        if(indexedOnlyFor && indexedOnlyFor != onlyFor) [[unlikely]] {
-            ICHOR_EMERGENCY_LOG2(_logger, "The Filter of service {}:{} doesn't only match service {} anymore, its Filter can't be changed after it is created", mgr.serviceId(), mgr.implementationName(), *indexedOnlyFor);
-            std::terminate();
-        }
-    }
-
-    if(onlyFor) {
-        addServiceTo(*onlyFor, ret);
+    if(auto const onlyFor = _onlyServiceOfProvider.find(mgr.serviceId()); onlyFor != _onlyServiceOfProvider.end()) {
+        addServiceTo(onlyFor->second, ret);
         return ret;
     }
 

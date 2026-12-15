@@ -14,16 +14,18 @@ namespace Ichor::v1::Detail {
 #endif
     class DependencyLifecycleManager final : public ILifecycleManager {
     public:
-        explicit DependencyLifecycleManager(Properties&& properties) : _interfaces(), _registry(), _service(_registry, std::move(properties)) {
+        /// extra: further constructor arguments of the service, its Config if it has one
+        template <typename... Extra>
+        explicit DependencyLifecycleManager(Properties&& properties, Extra&&... extra) : _interfaces(), _registry(), _service(_registry, std::move(properties), std::forward<Extra>(extra)...) {
             (_interfaces.emplace_back(typeNameHash<IFaces>(), typeName<IFaces>(), DependencyFlags::NONE, false),...);
         }
 
         ~DependencyLifecycleManager() final = default;
 
-        template<typename... Interfaces>
+        template<typename... Interfaces, typename... Extra>
         [[nodiscard]]
-        static std::unique_ptr<DependencyLifecycleManager<ServiceType, Interfaces...>> create(Properties&& properties, InterfacesList_t<Interfaces...>) {
-            return std::make_unique<DependencyLifecycleManager<ServiceType, Interfaces...>>(std::move(properties));
+        static std::unique_ptr<DependencyLifecycleManager<ServiceType, Interfaces...>> create(Properties&& properties, InterfacesList_t<Interfaces...>, Extra&&... extra) {
+            return std::make_unique<DependencyLifecycleManager<ServiceType, Interfaces...>>(std::move(properties), std::forward<Extra>(extra)...);
         }
 
         std::vector<Dependency*> interestedInDependencyGoingOffline(ILifecycleManager *dependentService) noexcept final {

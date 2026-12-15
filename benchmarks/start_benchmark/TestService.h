@@ -28,7 +28,7 @@ public:
 
 private:
     Task<tl::expected<void, Ichor::StartError>> start() final {
-        auto iteration = Ichor::v1::any_cast<uint64_t>(getProperties()["Iteration"]);
+        auto iteration = Ichor::v1::getProperty<uint64_t>(getProperties(), "Iteration");
 //        fmt::print("Created {} #{} #{}\n", typeName<TestService>(), iteration, SERVICES_COUNT);
         if(iteration == SERVICES_COUNT - 1) {
             GetThreadLocalEventQueue().pushEvent<QuitEvent>(getServiceId());

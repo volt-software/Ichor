@@ -58,10 +58,6 @@ namespace Ichor::v1::Detail {
             return _serviceState == ServiceState::ACTIVE;
         }
 
-        [[nodiscard]] Properties& getProperties() noexcept final {
-            return _properties;
-        }
-
         [[nodiscard]] const Properties& getProperties() const noexcept final {
             return _properties;
         }

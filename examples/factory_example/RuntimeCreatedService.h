@@ -12,7 +12,7 @@ struct IRuntimeCreatedService {
 class RuntimeCreatedService final : public IRuntimeCreatedService {
 public:
     RuntimeCreatedService(IService *self, ScopedServiceProxy<ILogger> logger) : _logger(logger) {
-        auto const& scope = Ichor::v1::any_cast<std::string&>(self->getProperties()["scope"]);
+        auto const& scope = Ichor::v1::getProperty<std::string>(self->getProperties(), "scope");
         ICHOR_LOG_INFO(_logger, "RuntimeCreatedService started with scope {}", scope);
     }
 

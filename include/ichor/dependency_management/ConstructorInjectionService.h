@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ichor/PropertyAccess.h>
 #include <ichor/Assert.h>
 #include <atomic>
 #include <array>
@@ -276,10 +277,6 @@ namespace Ichor {
 
         [[nodiscard]] bool isStarted() const noexcept final {
             return _serviceState == ServiceState::ACTIVE;
-        }
-
-        [[nodiscard]] Properties& getProperties() noexcept final {
-            return _properties;
         }
 
         [[nodiscard]] const Properties& getProperties() const noexcept final {
@@ -587,10 +584,6 @@ namespace Ichor {
 
         [[nodiscard]] bool isStarted() const noexcept final {
             return _serviceState == ServiceState::ACTIVE;
-        }
-
-        [[nodiscard]] Properties& getProperties() noexcept final {
-            return _properties;
         }
 
         [[nodiscard]] const Properties& getProperties() const noexcept final {

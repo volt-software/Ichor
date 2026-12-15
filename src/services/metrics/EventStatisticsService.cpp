@@ -5,26 +5,27 @@
 #include <numeric>
 #include <ichor/ScopedServiceProxy.h>
 
-Ichor::v1::EventStatisticsService::EventStatisticsService(DependencyRegister &reg, Properties props) : AdvancedService<EventStatisticsService>(std::move(props)) {
+namespace {
+    Ichor::v1::EventStatisticsConfig configFromProperties(Ichor::Properties const &props) {
+        return Ichor::v1::EventStatisticsConfig{
+            .showStatisticsOnStop = Ichor::v1::getProperty<bool>(props, "ShowStatisticsOnStop"),
+            .averagingInterval = std::chrono::milliseconds(Ichor::v1::getPropertyOr<uint64_t>(props, "AveragingIntervalMs", 500)),
+        };
+    }
+}
+
+Ichor::v1::EventStatisticsService::EventStatisticsService(DependencyRegister &reg, Properties props, Config config) : AdvancedService<EventStatisticsService>(std::move(props)), _config(config) {
     reg.registerDependency<ITimerFactory>(this, DependencyFlags::REQUIRED);
     reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED);
     reg.registerDependency<IClock>(this, DependencyFlags::REQUIRED);
 }
 
+Ichor::v1::EventStatisticsService::EventStatisticsService(DependencyRegister &reg, Properties const &props) : EventStatisticsService(reg, props, configFromProperties(props)) {
+}
+
 Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::EventStatisticsService::start() {
-    if(auto propIt = getProperties().find("ShowStatisticsOnStop"); propIt != getProperties().end()) {
-        _showStatisticsOnStop = Ichor::v1::any_cast<bool>(propIt->second);
-    } else {
-        ICHOR_ASSERT_ALWAYS(false, "EventStatisticsService {} requires the ShowStatisticsOnStop property", getServiceId());
-    }
-    if(auto propIt = getProperties().find("AveragingIntervalMs"); propIt != getProperties().end()) {
-        _averagingIntervalMs = Ichor::v1::any_cast<uint64_t>(propIt->second);
-    }
-
-//    fmt::print("evt stats {}:{} {} {}\n", getServiceId(), getServiceName(), _showStatisticsOnStop, _averagingIntervalMs);
-
     _timer = _timerFactory->createTimer();
-    _timer->setChronoInterval(std::chrono::milliseconds(_averagingIntervalMs));
+    _timer->setChronoInterval(_config.averagingInterval);
 
     _timer->setCallbackAsync([this]() -> AsyncGenerator<IchorBehaviour> {
         calculateAverage();
@@ -48,7 +49,7 @@ Ichor::Task<void> Ichor::v1::EventStatisticsService::stop() {
 
     int64_t total_occ{};
 
-    if(_showStatisticsOnStop) {
+    if(_config.showStatisticsOnStop) {
         // handle last bit of stored statistics by emulating a handleEvent call
         calculateAverage();
 

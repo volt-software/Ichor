@@ -62,6 +62,7 @@ namespace Ichor::Boost::v1 {
         void read(net::yield_context &yield);
 
         std::shared_ptr<websocket::stream<beast::tcp_stream>> _ws{};
+        bool _socketTaken{}; // the Socket property of an accepted connection has been used
         uint64_t _priority{};
         bool _connected{};
         bool _quit{};

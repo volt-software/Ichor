@@ -205,7 +205,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HiredisService::st
 
         auto addrIt = getProperties().find("Address");
         auto portIt = getProperties().find("Port");
-        auto &addr = Ichor::v1::any_cast<std::string&>(addrIt->second);
+        auto &addr = Ichor::v1::any_cast<std::string const&>(addrIt->second);
         auto port = Ichor::v1::any_cast<uint16_t>(portIt->second);
 
         if(!connect(addr, port)) {
