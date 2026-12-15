@@ -372,6 +372,31 @@ namespace Ichor {
             return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), priority, std::move(config));
         }
 
+        /// Creates a service that is only offered to requester, and that is stopped and removed when requester is removed.
+        /// For services created on request of another one, such as a connection. A factory registered with registerFactory() gets this for the
+        /// services it creates without asking.
+        template<DerivedTemplated<AdvancedService> Impl, typename... Interfaces>
+        // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
+#if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+        requires ImplementsAll<Impl, Interfaces...>
+#endif
+        v1::ServiceProtectedPointer<Impl> createServiceManagerFor(ServiceIdType requester, Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+            Impl *svc = internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), priority).get();
+            bindNewService(svc->getServiceId(), requester, nullptr, ServiceIdType{0});
+            return v1::ServiceProtectedPointer<Impl>{svc};
+        }
+
+        template<typename Impl, typename... Interfaces>
+        // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
+#if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+        requires ImplementsAll<Impl, Interfaces...>
+#endif
+        v1::ServiceProtectedPointer<IService> createServiceManagerFor(ServiceIdType requester, Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+            IService *svc = createConstructorInjectorServiceManager<Impl, Interfaces...>(std::move(properties), priority).get();
+            bindNewService(svc->getServiceId(), requester, nullptr, ServiceIdType{0});
+            return v1::ServiceProtectedPointer<IService>{svc};
+        }
+
         template<typename Impl, typename... Interfaces>
         // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
@@ -480,21 +505,69 @@ namespace Ichor {
                     std::terminate();
                 }
             }
-            auto requestTrackersForType = _dependencyRequestTrackers.find(typeNameHash<Interface>());
-
             DependencyTrackerInfo requestInfo{self->getServiceId(), std::function<AsyncGenerator<IchorBehaviour>(Event const &)>{[impl] (Event const &evt) -> AsyncGenerator<IchorBehaviour> {
                 return impl->handleDependencyRequest(v1::AlwaysNull<Interface*>(), static_cast<DependencyRequestEvent const &>(evt));
             }}, std::function<AsyncGenerator<IchorBehaviour>(Event const &)>{[impl] (Event const &evt) -> AsyncGenerator<IchorBehaviour> {
                 return impl->handleDependencyUndoRequest(v1::AlwaysNull<Interface*>(), static_cast<DependencyUndoRequestEvent const &>(evt));
             }}};
 
-            if(requestTrackersForType == end(_dependencyRequestTrackers)) {
-                std::vector<DependencyTrackerInfo> v{};
-                v.emplace_back(std::move(requestInfo));
-                _dependencyRequestTrackers.emplace(DependencyTrackerKey{typeName<Interface>(), typeNameHash<Interface>()}, std::move(v));
-            } else {
-                requestTrackersForType->second.emplace_back(std::move(requestInfo));
+            addDependencyTracker(DependencyTrackerKey{typeName<Interface>(), typeNameHash<Interface>()}, std::move(requestInfo));
+
+            _eventQueue.pushPrioritisedEvent<AddTrackerEvent>(self->getServiceId(), std::min(INTERNAL_INSERT_SERVICE_EVENT_PRIORITY, self->getServicePriority()), typeNameHash<Interface>());
+
+            return DependencyTrackerRegistration(self->getServiceId(), typeNameHash<Interface>(), self->getServicePriority());
+        }
+
+        template <typename Interface, typename Impl>
+#if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+        // Not concepts: clang 23+ checks access in a concept from the concept's context, which breaks services that keep these functions private and befriend DependencyManager.
+        requires requires(Impl impl, v1::AlwaysNull<Interface*> svc, FactoryRequest const &req) {
+            { impl.createFor(svc, req) } -> std::same_as<tl::optional<ServiceIdType>>;
+        }
+#endif
+        [[nodiscard]]
+        /// Register impl as a factory of Interface: for services requesting Interface, Ichor asks impl.createFor(v1::AlwaysNull<Interface*>,
+        /// FactoryRequest const &) to create one with createServiceManager() and return its id, or none to decline. Ichor offers it to that
+        /// requester only, and stops and removes it when its last requester is removed, or when this registration goes away (when the factory
+        /// stops). One per requester, unless impl has factoryKey(v1::AlwaysNull<Interface*>, FactoryRequest const &) -> tl::optional<Key>: then
+        /// requests with the same key share one, and no key declines. Key needs equality and an ankerl::unordered_dense::hash.
+        /// Call from start(), like registerDependencyTracker().
+        /// \tparam Interface the interface the factory creates services of
+        /// \tparam Impl type of the factory (auto-deducible)
+        /// \param impl the factory
+        /// \param self the factory's service
+        /// \return RAII handler, removes the registration, and with it the created services, upon destruction
+        DependencyTrackerRegistration registerFactory(Impl *impl, IService *self) {
+            if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
+                if (this != v1::Detail::_local_dm) [[unlikely]] {
+                    ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
+                    std::terminate();
+                }
+
+                if(self->getServiceState() < ServiceState::STARTING || self->getServiceState() > ServiceState::ACTIVE) {
+                    ICHOR_EMERGENCY_LOG1(_logger, "Cannot register a factory unless service is starting/started. Did you accidentally try registering inside an AdvancedService constructor? Try calling it in start() instead.");
+                    std::terminate();
+                }
             }
+
+            auto createFn = [impl](FactoryRequest const &req) -> tl::optional<ServiceIdType> {
+                return impl->createFor(v1::AlwaysNull<Interface*>(), req);
+            };
+            std::unique_ptr<v1::Detail::IFactoryState> state;
+            if constexpr (requires(Impl &i, FactoryRequest const &req) { i.factoryKey(v1::AlwaysNull<Interface*>(), req); }) {
+                auto keyFn = [impl](FactoryRequest const &req) {
+                    return impl->factoryKey(v1::AlwaysNull<Interface*>(), req);
+                };
+                using Key = typename std::invoke_result_t<decltype(keyFn), FactoryRequest const &>::value_type;
+                state = std::make_unique<v1::Detail::FactoryState<Key, decltype(keyFn), decltype(createFn)>>(std::move(keyFn), std::move(createFn));
+            } else {
+                auto keyFn = [](FactoryRequest const &req) -> tl::optional<ServiceIdType> {
+                    return req.requester;
+                };
+                state = std::make_unique<v1::Detail::FactoryState<ServiceIdType, decltype(keyFn), decltype(createFn)>>(std::move(keyFn), std::move(createFn));
+            }
+
+            addDependencyTracker(DependencyTrackerKey{typeName<Interface>(), typeNameHash<Interface>()}, DependencyTrackerInfo{self->getServiceId(), std::move(state)});
 
             _eventQueue.pushPrioritisedEvent<AddTrackerEvent>(self->getServiceId(), std::min(INTERNAL_INSERT_SERVICE_EVENT_PRIORITY, self->getServicePriority()), typeNameHash<Interface>());
 
@@ -732,6 +805,8 @@ namespace Ichor {
         [[nodiscard]] DependentServicesView getDependentsForService(ServiceIdType svcId) const noexcept;
         [[nodiscard]] std::span<Dependency const> getProvidedInterfacesForService(ServiceIdType svcId) const noexcept;
         [[nodiscard]] TrackersView getTrackersForService(ServiceIdType svcId) const noexcept;
+        /// The services that the factories of svcId (see registerFactory()) created and that are not going away, in the order they were created
+        [[nodiscard]] std::vector<ServiceIdType> getServicesCreatedBy(ServiceIdType svcId) const noexcept;
 
         /// For how many services the manager keeps coroutine counts: those with unfinished coroutines, plus those that ever had one and haven't been
         /// removed. Diagnostics, it shows whether the counts of removed services are cleaned up.
@@ -1021,6 +1096,21 @@ namespace Ichor {
         [[nodiscard]] std::vector<ServiceEntry*> possibleDependentsOf(ILifecycleManager const &mgr);
         /// The services that request interfaceHash, in the order of _services
         [[nodiscard]] std::vector<ServiceEntry*> servicesRequesting(uint64_t interfaceHash);
+        struct Binding;
+        /// Binds svcId, created but not inserted yet, to requester (see Binding). factory/owner: the factory registration and its service that
+        /// created it, if any.
+        void bindNewService(ServiceIdType svcId, ServiceIdType requester, v1::Detail::IFactoryState *factory, ServiceIdType owner);
+        /// Offers bound service svcId to requester as well. Injects it right away if both are inserted and svcId is active.
+        void bindToAnotherRequester(ServiceIdType svcId, ServiceIdType requester, uint64_t priority);
+        /// requester is being removed: the bound services offered to it aren't anymore. Stops and removes those of them without requesters left.
+        void unbindRemovedRequester(ServiceIdType requester);
+        /// Stops and removes bound service svcId once, unless quitting (which stops and removes everything anyway)
+        void removeBoundService(Binding &binding, ServiceIdType svcId);
+        /// The factory tracker gets requester's request for its interface, see registerFactory()
+        void handleFactoryRequest(DependencyTrackerInfo const &tracker, ServiceIdType requester, uint64_t priority, Dependency const &dependency, tl::optional<v1::NeverNull<Properties const *>> properties);
+        void addDependencyTracker(DependencyTrackerKey key, DependencyTrackerInfo &&info);
+        /// Erases the trackers of svcId, those of interfaceHash only if given. The services its factories created are stopped and removed.
+        void eraseDependencyTrackers(ServiceIdType svcId, tl::optional<uint64_t> interfaceHash);
         /// Adds the entry of svcId in _services, if it is there
         void addServiceTo(ServiceIdType svcId, std::vector<ServiceEntry*> &entries);
         /// Puts entries in the order of _services, without duplicates
@@ -1029,12 +1119,20 @@ namespace Ichor {
         unordered_map<ServiceIdType, std::unique_ptr<ILifecycleManager>, ServiceIdHash> _services{}; // key = service id
         static_assert(std::contiguous_iterator<decltype(_services)::iterator>, "the order of _services is the order of the addresses of its entries, which decides the order dependencies are offered in, see inServicesOrder()");
         // Which services can be interested in each other, so that inserting a service or one coming online doesn't look through all services.
-        // A service whose Filter can only match one service (Filter::onlyMatchingServiceId(), e.g. what factories create for the service that
-        // requested it) is only in _providersForService. Its dependencies and its Filter are read when it is inserted, its
-        // properties can't change afterwards.
+        // A bound service (see Binding) is only in _providersForService, under each service it is offered to. Dependencies and a Filter
+        // are read when a service is inserted, its properties can't change afterwards.
         unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _providersByInterface{}; // key = interface name hash
-        unordered_map<ServiceIdType, std::vector<ServiceIdType>, ServiceIdHash> _providersForService{}; // key = the only service their Filter matches, usually one
-        unordered_map<ServiceIdType, ServiceIdType, ServiceIdHash> _onlyServiceOfProvider{}; // key = provider in _providersForService, value = its key there
+        unordered_map<ServiceIdType, std::vector<ServiceIdType>, ServiceIdHash> _providersForService{}; // key = a service bound services are offered to, value = those, usually one
+        /// A service that is only offered to some services: created by a factory or with createServiceManagerFor() for them, or with a Filter
+        /// that only matches one (Filter::onlyMatchingServiceId()). Made before the service is inserted, if it is created for someone.
+        struct Binding final {
+            std::vector<ServiceIdType> requesters; // the services it is offered to, in the order they got it
+            v1::Detail::IFactoryState *factory{}; // the factory registration that created it, until that registration goes away
+            ServiceIdType owner{0}; // the service of that factory, 0 if no factory created it
+            bool removeWithRequesters{}; // stop and remove it once its last requester is removed (not for a Filter)
+            bool removing{}; // it is being stopped and removed
+        };
+        unordered_map<ServiceIdType, Binding, ServiceIdHash> _bindings{}; // key = bound service
         unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _dependentsByInterface{}; // key = interface name hash of a requested dependency
         unordered_map<DependencyTrackerKey, std::vector<DependencyTrackerInfo>, DependencyTrackerKeyHash, std::equal_to<>> _dependencyRequestTrackers{}; // key = interface name hash
         // Each behind its own allocation, so that registering one while another runs doesn't move the running one. They are only removed by events,

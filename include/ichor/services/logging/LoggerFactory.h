@@ -3,7 +3,7 @@
 #include <ichor/DependencyManager.h>
 #include <ichor/dependency_management/AdvancedService.h>
 #include <ichor/services/logging/Logger.h>
-#include <ichor/Filter.h>
+#include <ichor/PropertyAccess.h>
 #include <ichor/ScopedServiceProxy.h>
 
 namespace Ichor::v1 {
@@ -38,12 +38,12 @@ namespace Ichor::v1 {
 
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final {
-            _loggerTrackerRegistration = GetThreadLocalManager().template registerDependencyTracker<ILogger>(this, this);
+            _loggerFactoryRegistration = GetThreadLocalManager().template registerFactory<ILogger>(this, this);
             co_return {};
         }
 
         Task<void> stop() final {
-            _loggerTrackerRegistration.reset();
+            _loggerFactoryRegistration.reset();
             co_return;
         }
 
@@ -55,49 +55,23 @@ namespace Ichor::v1 {
             _logger.reset();
         }
 
-        AsyncGenerator<IchorBehaviour> handleDependencyRequest(v1::AlwaysNull<ILogger*>, DependencyRequestEvent const &evt) {
-            auto logger = _loggers.find(evt.originatingService);
-
-            if (logger == end(_loggers)) {
-                auto requestedLevel = _defaultLevel;
-                if(evt.properties.has_value()) {
-                    auto requestedLevelIt = evt.properties.value()->find("LogLevel");
-                    requestedLevel = requestedLevelIt != end(*evt.properties.value()) ? Ichor::v1::any_cast<LogLevel>(requestedLevelIt->second) : requestedLevel;
-                }
-
-                Properties props{};
-                props.reserve(2);
-                props.template emplace<>("Filter", Ichor::v1::make_any<Filter>(ServiceIdFilterEntry{evt.originatingService}));
-                props.template emplace<>("LogLevel", Ichor::v1::make_any<LogLevel>(requestedLevel));
-                auto newLogger = GetThreadLocalManager().template createServiceManager<LogT, ILogger>(std::move(props), evt.priority);
-                _loggers.emplace(evt.originatingService, newLogger->getServiceId());
-                ICHOR_LOG_TRACE(_logger, "created logger for svcid {}", evt.originatingService);
-            } else {
-                ICHOR_LOG_TRACE(_logger, "svcid {} already has logger", evt.originatingService);
+        /// A logger for every service requesting one, with the LogLevel it requested or the default level
+        tl::optional<ServiceIdType> createFor(v1::AlwaysNull<ILogger*>, FactoryRequest const &req) {
+            auto requestedLevel = _defaultLevel;
+            if(req.properties) {
+                requestedLevel = Ichor::v1::getPropertyOr<LogLevel>(*req.properties.value(), "LogLevel", requestedLevel);
             }
 
-            co_return {};
-        }
-
-        AsyncGenerator<IchorBehaviour> handleDependencyUndoRequest(v1::AlwaysNull<ILogger*>, DependencyUndoRequestEvent const &evt) {
-            auto service = _loggers.find(evt.originatingService);
-
-            ICHOR_LOG_ERROR(_logger, "svcid {} removing {}", evt.originatingService, service == end(_loggers));
-
-            if(service != end(_loggers)) {
-                GetThreadLocalEventQueue().template pushPrioritisedEvent<StopServiceEvent>(AdvancedService<LoggerFactory<LogT>>::getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, service->second, true, StopReason::AUTOMATIC);
-                _loggers.erase(service);
-            }
-
-            co_return {};
+            auto newLogger = GetThreadLocalManager().template createServiceManager<LogT, ILogger>(Properties{{"LogLevel", Ichor::v1::make_any<LogLevel>(requestedLevel)}}, req.priority);
+            ICHOR_LOG_TRACE(_logger, "created logger {} for svcid {}", newLogger->getServiceId(), req.requester);
+            return newLogger->getServiceId();
         }
 
         friend DependencyRegister;
         friend DependencyManager;
 
         Ichor::ScopedServiceProxy<IFrameworkLogger*> _logger {};
-        DependencyTrackerRegistration _loggerTrackerRegistration{};
-        unordered_map<ServiceIdType, ServiceIdType, ServiceIdHash> _loggers;
+        DependencyTrackerRegistration _loggerFactoryRegistration{};
         LogLevel _defaultLevel{LogLevel::LOG_ERROR};
     };
 }

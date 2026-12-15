@@ -179,6 +179,47 @@ MyService(DependencyRegister &reg, Properties props) : AdvancedService(std::move
 }
 ```
 
+## Factories: a service per requester
+
+Normally every service requesting an interface gets the same provider. Sometimes each one needs its own: a logger with its own log level, a connection, a timer factory that knows who it creates timers for. A factory creates them on request. It registers in its `start()`, and only says how to create one:
+
+```c++
+class MyFactory final : public AdvancedService<MyFactory> {
+    Task<tl::expected<void, Ichor::StartError>> start() final {
+        _registration = GetThreadLocalManager().registerFactory<ISomething>(this, this);
+        co_return {};
+    }
+
+    Task<void> stop() final {
+        _registration.reset();
+        co_return;
+    }
+
+    // Called for every service requesting ISomething. Return the id of the service created for it, or nothing to decline.
+    tl::optional<ServiceIdType> createFor(v1::AlwaysNull<ISomething*>, FactoryRequest const &req) {
+        return GetThreadLocalManager().createServiceManager<Something, ISomething>(Properties{}, req.priority)->getServiceId();
+    }
+
+    friend DependencyManager;
+    DependencyTrackerRegistration _registration{};
+};
+```
+
+Ichor offers what `createFor()` created only to the service it was created for (`req.requester`), and stops and removes it when that service is removed, or when the factory's registration goes away. `req.properties` are the properties the requester registered its dependency with, e.g. a log level.
+
+To share one between requesters, give the factory a `factoryKey()`: requests with the same key get the same service, which is removed when the last of them is removed. No key declines the request. See `examples/factory_example`, which creates one per "scope":
+
+```c++
+tl::optional<std::string> factoryKey(v1::AlwaysNull<ISomething*>, FactoryRequest const &req) {
+    std::string const *scope = req.properties ? findProperty<std::string>(*req.properties.value(), "scope") : nullptr;
+    return scope == nullptr ? tl::optional<std::string>{} : tl::optional<std::string>{*scope};
+}
+```
+
+A service created by request of another one at another time, such as a connection the other service asks for, is created with `createServiceManagerFor<Impl, Interfaces...>(requesterId, properties, priority)`: it is only offered to that service, and removed together with it.
+
+`registerDependencyTracker()` still gives the raw requests (`DependencyRequestEvent` and `DependencyUndoRequestEvent`) for everything else.
+
 ## Extra Resources
 
 [How to Use C++ Dependency Injection to Write Maintainable Software - Francesco Zoffoli CppCon 2022](https://www.youtube.com/watch?v=l6Y9PqyK1Mc)

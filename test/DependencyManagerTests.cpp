@@ -718,3 +718,48 @@ TEST_CASE("DependencyManager: services with a typed Config get it") {
     REQUIRE(startedWithPort.load(std::memory_order_acquire) == 8080);
     REQUIRE(startedWithoutDependenciesWithPort.load(std::memory_order_acquire) == 9090);
 }
+
+TEST_CASE("DependencyManager: removing a service stops the services that require it, without removing them") {
+    auto queue = std::make_unique<PriorityQueue>();
+    auto &dm = queue->getManager();
+    std::vector<ServiceIdType> injected{};
+    ServiceIdType providerId{};
+    ServiceIdType dependentId{};
+    ServiceIdType secondProviderId{};
+
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+        providerId = dm.createServiceManager<UselessService, IUselessService>()->getServiceId();
+        dependentId = dm.createServiceManager<RecordsUselessService>(recordingInto(injected))->getServiceId();
+        queue->start(CaptureSigInt);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        REQUIRE(injected == std::vector<ServiceIdType>{providerId});
+        dm.getEventQueue().pushEvent<StopServiceEvent>(ServiceIdType{0}, providerId, true);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        auto const svcs = dm.getAllServices();
+        REQUIRE(svcs.find(providerId) == svcs.end());
+        REQUIRE(svcs.find(dependentId) != svcs.end());
+        REQUIRE(svcs.find(dependentId)->second->getServiceState() == ServiceState::INSTALLED);
+        // And it starts again with another one
+        secondProviderId = dm.createServiceManager<UselessService, IUselessService>()->getServiceId();
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        REQUIRE(injected == std::vector<ServiceIdType>{providerId, secondProviderId});
+        REQUIRE(dm.getAllServices().find(dependentId)->second->getServiceState() == ServiceState::ACTIVE);
+        dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+    });
+
+    t.join();
+}

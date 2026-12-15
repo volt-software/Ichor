@@ -19,7 +19,7 @@ namespace Ichor::v1 {
     template <typename NetworkInterfaceType>
     class IClientFactory {
     public:
-        /// Create a new connection which will be injected as a dependency. Connection will be automatically removed if requesting service is stopped, but removeConnection can be used as well.
+        /// Create a new connection which will be injected as a dependency. The connection is only offered to requestingSvc and removed together with it, removeConnection removes it earlier.
         ///
         /// Common properties include Address, Port, NoDelay
         /// \param requestingSvc service requesting connection

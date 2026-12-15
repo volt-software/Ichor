@@ -243,9 +243,17 @@ void Ichor::DependencyManager::indexService(ILifecycleManager const &mgr) {
     auto const svcId = mgr.serviceId();
 
     if(!mgr.getInterfaces().empty()) {
-        if(auto const onlyFor = onlyServiceOfFilter(mgr); onlyFor) {
-            _providersForService[*onlyFor].push_back(svcId);
-            _onlyServiceOfProvider.emplace(svcId, *onlyFor);
+        auto binding = _bindings.find(svcId);
+        if(binding == _bindings.end()) {
+            if(auto const onlyFor = onlyServiceOfFilter(mgr); onlyFor) {
+                binding = _bindings.emplace(svcId, Binding{.requesters = {*onlyFor}}).first;
+            }
+        }
+
+        if(binding != _bindings.end()) {
+            for(auto const requester : binding->second.requesters) {
+                _providersForService[requester].push_back(svcId);
+            }
         } else {
             for(auto const &intf : mgr.getInterfaces()) {
                 _providersByInterface[intf.interfaceNameHash].insert(svcId);
@@ -264,15 +272,19 @@ void Ichor::DependencyManager::indexService(ILifecycleManager const &mgr) {
 void Ichor::DependencyManager::unindexService(ILifecycleManager const &mgr) {
     auto const svcId = mgr.serviceId();
 
-    if(auto const onlyFor = _onlyServiceOfProvider.find(svcId); onlyFor != _onlyServiceOfProvider.end()) {
-        // Usually the only one for that service
-        if(auto const providers = _providersForService.find(onlyFor->second); providers != _providersForService.end()) {
-            std::erase(providers->second, svcId);
-            if(providers->second.empty()) {
-                _providersForService.erase(providers);
+    if(auto const binding = _bindings.find(svcId); binding != _bindings.end()) {
+        for(auto const requester : binding->second.requesters) {
+            if(auto const providers = _providersForService.find(requester); providers != _providersForService.end()) {
+                std::erase(providers->second, svcId);
+                if(providers->second.empty()) {
+                    _providersForService.erase(providers);
+                }
             }
         }
-        _onlyServiceOfProvider.erase(onlyFor);
+        if(binding->second.factory != nullptr) {
+            binding->second.factory->forget(svcId);
+        }
+        _bindings.erase(binding);
     } else {
         for(auto const &intf : mgr.getInterfaces()) {
             if(auto const providers = _providersByInterface.find(intf.interfaceNameHash); providers != _providersByInterface.end()) {
@@ -294,16 +306,179 @@ void Ichor::DependencyManager::unindexService(ILifecycleManager const &mgr) {
             }
         }
     }
-    // The providers whose Filter only matches this service stay in _providersForService under its id until they are removed themselves.
-    // Service ids aren't reused, nothing looks them up anymore.
+    // The bound services offered to it were unbound from it when it was removed, see unbindRemovedRequester()
 }
 
 void Ichor::DependencyManager::clearServices() noexcept {
     _services.clear();
     _providersByInterface.clear();
     _providersForService.clear();
-    _onlyServiceOfProvider.clear();
+    _bindings.clear();
     _dependentsByInterface.clear();
+}
+
+void Ichor::DependencyManager::bindNewService(ServiceIdType svcId, ServiceIdType requester, v1::Detail::IFactoryState *factory, ServiceIdType owner) {
+    ICHOR_ASSERT(!_services.contains(svcId) && !_bindings.contains(svcId), "service {} was bound to {} after it was inserted or bound to another service. A factory has to return the id of a service it just created.", svcId, requester);
+
+    _bindings.emplace(svcId, Binding{.requesters = {requester}, .factory = factory, .owner = owner, .removeWithRequesters = true});
+}
+
+void Ichor::DependencyManager::bindToAnotherRequester(ServiceIdType svcId, ServiceIdType requester, uint64_t priority) {
+    auto const binding = _bindings.find(svcId);
+    ICHOR_ASSERT(binding != _bindings.end(), "service {} isn't bound to any service", svcId);
+
+    if(std::ranges::find(binding->second.requesters, requester) != binding->second.requesters.end()) {
+        return;
+    }
+    binding->second.requesters.push_back(requester);
+
+    auto const providerIt = _services.find(svcId);
+    if(providerIt == _services.end()) {
+        // Not inserted yet, indexService() adds it for all its requesters
+        return;
+    }
+    _providersForService[requester].push_back(svcId);
+
+    if(providerIt->second->getServiceState() != ServiceState::ACTIVE) {
+        // Its DependencyOnlineEvent offers it to all its requesters
+        return;
+    }
+
+    auto const requesterIt = _services.find(requester);
+    if(requesterIt == _services.end()) {
+        // Not inserted yet, its InsertServiceEvent finds svcId in _providersForService
+        return;
+    }
+    auto &requesterMgr = *requesterIt->second;
+
+    auto const startBehaviour = requesterMgr.dependencyOnline(providerIt->second.get());
+    INTERNAL_DEBUG("bindToAnotherRequester {}:{} injected into {}:{} startBehaviour {}", svcId, providerIt->second->implementationName(), requester, requesterMgr.implementationName(), startBehaviour);
+    if(startBehaviour != StartBehaviour::DONE) {
+        startAfterDependencyOnline(requesterMgr, priority);
+    }
+}
+
+void Ichor::DependencyManager::unbindRemovedRequester(ServiceIdType requester) {
+    auto const providers = _providersForService.find(requester);
+    if(providers == _providersForService.end()) {
+        return;
+    }
+    auto const ids = std::move(providers->second);
+    _providersForService.erase(providers);
+
+    for(auto const svcId : ids) {
+        auto const binding = _bindings.find(svcId);
+        if(binding == _bindings.end()) {
+            continue;
+        }
+        std::erase(binding->second.requesters, requester);
+
+        if(binding->second.requesters.empty() && binding->second.removeWithRequesters) {
+            INTERNAL_DEBUG("unbindRemovedRequester {} was the last requester of {}, removing it", requester, svcId);
+            removeBoundService(binding->second, svcId);
+        }
+    }
+}
+
+void Ichor::DependencyManager::removeBoundService(Binding &binding, ServiceIdType svcId) {
+    if(binding.removing) {
+        return;
+    }
+    binding.removing = true;
+    // A next request for its key gets a new one
+    if(binding.factory != nullptr) {
+        binding.factory->forget(svcId);
+        binding.factory = nullptr;
+    }
+
+    if(_quitEventReceived) {
+        return;
+    }
+
+    auto const svcIt = _services.find(svcId);
+    if(svcIt != _services.end() && svcIt->second->getServiceState() == ServiceState::INSTALLED) {
+        // Stopping an INSTALLED service doesn't remove it
+        _eventQueue.pushPrioritisedEvent<RemoveServiceEvent>(svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, svcId);
+    } else {
+        // Also when it isn't inserted yet: its InsertServiceEvent comes first
+        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, svcId, true, StopReason::AUTOMATIC);
+    }
+}
+
+void Ichor::DependencyManager::handleFactoryRequest(DependencyTrackerInfo const &tracker, ServiceIdType requester, uint64_t priority, Dependency const &dependency, tl::optional<v1::NeverNull<Properties const *>> properties) {
+    // The requester can still be on its way to being inserted: the IOUringQueue doesn't always handle events in the order they were pushed
+    if(_quitEventReceived) {
+        return;
+    }
+    // From its start() (STARTING, then INJECTING until its DependencyOnlineEvent) until it stops
+    if(auto const factoryIt = _services.find(tracker.svcId); factoryIt == _services.end() || factoryIt->second->getServiceState() < ServiceState::INJECTING || factoryIt->second->getServiceState() > ServiceState::ACTIVE) {
+        return;
+    }
+
+    auto const child = tracker.factory->childFor(FactoryRequest{.requester = requester, .priority = priority, .dependency = dependency, .properties = properties});
+
+    if(!child) {
+        INTERNAL_DEBUG("factory {} declined the request of {} for {}", tracker.svcId, requester, dependency.getInterfaceName());
+        return;
+    }
+
+    INTERNAL_DEBUG("factory {} serves {} for {} with {} created {}", tracker.svcId, requester, dependency.getInterfaceName(), child->id, child->created);
+
+    if(child->created) {
+        bindNewService(child->id, requester, tracker.factory.get(), tracker.svcId);
+    } else {
+        bindToAnotherRequester(child->id, requester, priority);
+    }
+}
+
+void Ichor::DependencyManager::addDependencyTracker(DependencyTrackerKey key, DependencyTrackerInfo &&info) {
+    auto const trackers = _dependencyRequestTrackers.find(key);
+
+    if(trackers == _dependencyRequestTrackers.end()) {
+        std::vector<DependencyTrackerInfo> v{};
+        v.emplace_back(std::move(info));
+        _dependencyRequestTrackers.emplace(key, std::move(v));
+    } else {
+        trackers->second.emplace_back(std::move(info));
+    }
+}
+
+void Ichor::DependencyManager::eraseDependencyTrackers(ServiceIdType svcId, tl::optional<uint64_t> interfaceHash) {
+    auto const eraseFrom = [this, svcId](std::vector<DependencyTrackerInfo> &trackers) {
+        std::erase_if(trackers, [this, svcId](DependencyTrackerInfo const &info) {
+            if(info.svcId != svcId) {
+                return false;
+            }
+            if(info.factory != nullptr) {
+                for(auto &[boundId, binding] : _bindings) {
+                    if(binding.factory == info.factory.get()) {
+                        INTERNAL_DEBUG("factory of {} goes away, removing {}", svcId, boundId);
+                        removeBoundService(binding, boundId);
+                    }
+                }
+            }
+            return true;
+        });
+    };
+
+    if(interfaceHash) {
+        if(auto const trackers = _dependencyRequestTrackers.find(*interfaceHash); trackers != _dependencyRequestTrackers.end()) {
+            eraseFrom(trackers->second);
+            if(trackers->second.empty()) {
+                _dependencyRequestTrackers.erase(trackers);
+            }
+        }
+        return;
+    }
+
+    for(auto trackers = _dependencyRequestTrackers.begin(); trackers != _dependencyRequestTrackers.end(); ) {
+        eraseFrom(trackers->second);
+        if(trackers->second.empty()) {
+            trackers = _dependencyRequestTrackers.erase(trackers);
+        } else {
+            ++trackers;
+        }
+    }
 }
 
 void Ichor::DependencyManager::addServiceTo(ServiceIdType svcId, std::vector<ServiceEntry*> &entries) {
@@ -348,8 +523,10 @@ std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::p
 std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::possibleDependentsOf(ILifecycleManager const &mgr) {
     std::vector<ServiceEntry*> ret;
 
-    if(auto const onlyFor = _onlyServiceOfProvider.find(mgr.serviceId()); onlyFor != _onlyServiceOfProvider.end()) {
-        addServiceTo(onlyFor->second, ret);
+    if(auto const binding = _bindings.find(mgr.serviceId()); binding != _bindings.end()) {
+        for(auto const id : binding->second.requesters) {
+            addServiceTo(id, ret);
+        }
         return ret;
     }
 
@@ -378,16 +555,7 @@ std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::s
 
 void Ichor::DependencyManager::clearServiceRegistrations(ServiceIdType svcId) {
 
-    for(auto trackers = _dependencyRequestTrackers.begin(); trackers != _dependencyRequestTrackers.end(); ) {
-        std::erase_if(trackers->second, [&svcId](DependencyTrackerInfo const &info) {
-            return info.svcId == svcId;
-        });
-        if(trackers->second.empty()) {
-            trackers = _dependencyRequestTrackers.erase(trackers);
-        } else {
-            ++trackers;
-        }
-    }
+    eraseDependencyTrackers(svcId, {});
 
     for(auto callbacks = _eventCallbacks.begin(); callbacks != _eventCallbacks.end(); ) {
         std::erase_if(callbacks->second, [&svcId](std::unique_ptr<EventCallbackInfo> const &info) {
@@ -474,6 +642,9 @@ void Ichor::DependencyManager::removeInternalService(ServiceIdType svcId) {
         }
     }
 
+    // Before the DependencyUndoRequestEvents: their trackers can't get the services created for svcId offered to them anymore
+    unbindRemovedRequester(svcId);
+
     auto depReg = svcIt->second->getDependencyRegistry();
     if(depReg != nullptr) {
         // The interceptors of DependencyUndoRequestEvent, not those of the event being processed
@@ -493,6 +664,12 @@ void Ichor::DependencyManager::removeInternalService(ServiceIdType svcId) {
             auto const trackers = _dependencyRequestTrackers.find(depUndoReqEvt->dependency.interfaceNameHash);
             if (trackers != end(_dependencyRequestTrackers)) {
                 for (DependencyTrackerInfo const &info : trackers->second) {
+                    // The services a factory created are unbound below
+                    if(info.factory != nullptr) {
+                        handlerAmount++;
+                        continue;
+                    }
+
                     auto trackingSvc = _services.find(info.svcId);
 
                     if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
@@ -534,16 +711,7 @@ void Ichor::DependencyManager::removeInternalService(ServiceIdType svcId) {
     }
 
 
-    for(auto trackers = _dependencyRequestTrackers.begin(); trackers != _dependencyRequestTrackers.end(); ) {
-        std::erase_if(trackers->second, [&svcId](DependencyTrackerInfo const &info) {
-            return info.svcId == svcId;
-        });
-        if(trackers->second.empty()) {
-            trackers = _dependencyRequestTrackers.erase(trackers);
-        } else {
-            trackers++;
-        }
-    }
+    eraseDependencyTrackers(svcId, {});
 
     // fmt::println("Removed {}:{}", svcId, svcIt->second->implementationName());
     INTERNAL_DEBUG("Removed {}:{}", svcId, svcIt->second->implementationName());
@@ -1009,6 +1177,24 @@ Ichor::DependencyManager::TrackersView Ichor::DependencyManager::getTrackersForS
     }
 
     return TrackersView{._map=&_dependencyRequestTrackers, ._svcId=svcId};
+}
+
+std::vector<Ichor::ServiceIdType> Ichor::DependencyManager::getServicesCreatedBy(ServiceIdType svcId) const noexcept {
+    if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
+        if (this != Ichor::v1::Detail::_local_dm) [[unlikely]] {
+            ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
+            std::terminate();
+        }
+    }
+
+    std::vector<ServiceIdType> ret;
+    for(auto const &[boundId, binding] : _bindings) {
+        if(binding.owner == svcId && !binding.removing) {
+            ret.push_back(boundId);
+        }
+    }
+    std::ranges::sort(ret, [](ServiceIdType a, ServiceIdType b) { return a.value < b.value; });
+    return ret;
 }
 
 #ifdef ICHOR_HAVE_STD_STACKTRACE

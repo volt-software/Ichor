@@ -3,13 +3,20 @@
 void Ichor::DependencyManager::handleEvent(DependencyRequestEvent &evt, ProcessEventContext &ctx) {
     INTERNAL_DEBUG("DependencyRequestEvent {} {} {} {}", evt.id, evt.priority, evt.originatingService, evt.dependency.getInterfaceName());
 
-    auto const trackers = _dependencyRequestTrackers.find(evt.dependency.interfaceNameHash);
-    if (trackers == end(_dependencyRequestTrackers)) {
-        return;
-    }
-
     v1::ReferenceCountedPointer<Event> refEvt;
-    for (DependencyTrackerInfo const &info : trackers->second) {
+    // By index, looking the trackers up again after each one: a tracker or a service a factory starts can register trackers
+    for(std::size_t i = 0; ; ++i) {
+        auto const trackers = _dependencyRequestTrackers.find(evt.dependency.interfaceNameHash);
+        if (trackers == end(_dependencyRequestTrackers) || i >= trackers->second.size()) {
+            return;
+        }
+        DependencyTrackerInfo const &info = trackers->second[i];
+
+        if(info.factory != nullptr) {
+            handleFactoryRequest(info, evt.originatingService, evt.priority, evt.dependency, evt.properties);
+            continue;
+        }
+
         auto gen = info.trackFunc(evt);
         gen.set_service_id(info.svcId);
         gen.set_priority(evt.priority);
@@ -21,7 +28,6 @@ void Ichor::DependencyManager::handleEvent(DependencyRequestEvent &evt, ProcessE
                 ctx.evt = refEvt.get();
             }
             addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), refEvt});
-            // _scopedEvents.emplace(it.get_promise_id(), refEvt);
         }
     }
 }

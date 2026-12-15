@@ -60,7 +60,8 @@ void Ichor::DependencyManager::handleEvent(DependencyOfflineEvent &evt, ProcessE
             INTERNAL_DEBUG("DependencyOfflineEvent {} {} {}:{} state {} dependee {}:{} state {} dependee requesting stop", evt.id, evt.priority, evt.originatingService, manager->implementationName(), manager->getServiceState(), serviceId, depIt->second->implementationName(), depIt->second->getServiceState());
             auto& waitingSvcs = _pendingStopsDueToDependencies[serviceId];
             if(waitingSvcs.empty()) {
-                _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, priority, serviceId, evt.removeOriginatingServiceAfterStop, StopReason::AUTOMATIC);
+                // Stopped, not removed: only originatingService is removed afterwards (if it should be), see waitingSvcs
+                _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, priority, serviceId, false, StopReason::AUTOMATIC);
             }
             waitingSvcs.emplace_back(evt.originatingService, priority, evt.removeOriginatingServiceAfterStop, std::move(depIts));
             continue;
@@ -109,7 +110,8 @@ void Ichor::DependencyManager::finishAsyncEvent(ContinuableDependencyOfflineEven
         INTERNAL_DEBUG("ContinuableDependencyOfflineEvent {} {} {}:{} state {} dependee {}:{} state {} dependee requesting stop.", evt.id, evt.priority, originatingOfflineServiceIt->second->serviceId(), originatingOfflineServiceIt->second->implementationName(), originatingOfflineServiceIt->second->getServiceState(), serviceIt->second->serviceId(), serviceIt->second->implementationName(), serviceIt->second->getServiceState());
         auto& waitingSvcs = _pendingStopsDueToDependencies[origEvt.originatingService];
         if(waitingSvcs.empty() || (serviceIt->second->getServiceState() == ServiceState::UNINJECTING && serviceIt->second->getDependees().empty())) {
-            _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, evt.priority, origEvt.originatingService, origEvt.removeOriginatingOfflineServiceAfterStop, StopReason::AUTOMATIC);
+            // Stopped, not removed: only originatingOfflineServiceId is removed afterwards (if it should be), see waitingSvcs
+            _eventQueue.pushPrioritisedEvent<StopServiceEvent>(evt.originatingService, evt.priority, origEvt.originatingService, false, StopReason::AUTOMATIC);
         }
         waitingSvcs.emplace_back(origEvt.originatingOfflineServiceId, evt.priority, origEvt.removeOriginatingOfflineServiceAfterStop, std::move(origEvt.dependencyIterators));
         return;

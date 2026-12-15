@@ -31,13 +31,9 @@ namespace Ichor::v1 {
         Task<tl::expected<void, Ichor::StartError>> start() final;
         Task<void> stop() final;
 
-        AsyncGenerator<IchorBehaviour> handleDependencyRequest(v1::AlwaysNull<ITimerFactory*>, DependencyRequestEvent const &evt);
-        AsyncGenerator<IchorBehaviour> handleDependencyUndoRequest(v1::AlwaysNull<ITimerFactory*>, DependencyUndoRequestEvent const &evt);
-
         friend DependencyManager;
 
         Ichor::ScopedServiceProxy<IIOUringQueue*> _q {};
-        DependencyTrackerRegistration _trackerRegistration{};
         Detail::TimerFactoryTracker<IOUringTimer, IIOUringQueue> _tracker;
     };
 }
