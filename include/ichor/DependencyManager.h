@@ -511,26 +511,13 @@ namespace Ichor {
                 }
             }
 
-            auto existingHandlers = _eventCallbacks.find(EventT::TYPE);
-            if(existingHandlers == end(_eventCallbacks)) {
-                std::vector<EventCallbackInfo> v{};
-                v.template emplace_back<>(EventCallbackInfo{
-                        .listeningServiceId=self->getServiceId(),
-                        .filterServiceId=targetServiceId,
-                        .callback=std::function<AsyncGenerator<IchorBehaviour>(Event const &)>{
-                            [impl](Event const &evt) { return impl->handleEvent(static_cast<EventT const &>(evt)); }
-                        }
-                });
-                _eventCallbacks.emplace(EventT::TYPE, std::move(v));
-            } else {
-                existingHandlers->second.emplace_back(EventCallbackInfo{
-                    .listeningServiceId=self->getServiceId(),
-                    .filterServiceId=targetServiceId,
-                    .callback=std::function<AsyncGenerator<IchorBehaviour>(Event const &)>{
-                        [impl](Event const &evt) { return impl->handleEvent(static_cast<EventT const &>(evt)); }
-                    }
-                });
-            }
+            _eventCallbacks[EventT::TYPE].emplace_back(std::make_unique<EventCallbackInfo>(EventCallbackInfo{
+                .listeningServiceId=self->getServiceId(),
+                .filterServiceId=targetServiceId,
+                .callback=std::function<AsyncGenerator<IchorBehaviour>(Event const &)>{
+                    [impl](Event const &evt) { return impl->handleEvent(static_cast<EventT const &>(evt)); }
+                }
+            }));
             return EventHandlerRegistration(CallbackKey{self->getServiceId(), EventT::TYPE}, self->getServicePriority());
         }
 
@@ -561,18 +548,9 @@ namespace Ichor {
                 targetEventId = EventT::TYPE;
             }
             uint64_t interceptorId = _intercepterIdCounter++;
-            auto existingHandlers = _eventInterceptors.find(targetEventId);
-            if(existingHandlers == end(_eventInterceptors)) {
-                std::vector<EventInterceptInfo> v{};
-                v.template emplace_back<>(EventInterceptInfo{.interceptorId=interceptorId, .listeningServiceId=self->getServiceId(),
-                                   .preIntercept=std::function<bool(Event const &)>{[impl](Event const &evt){ return impl->preInterceptEvent(static_cast<EventT const &>(evt)); }},
-                                   .postIntercept=std::function<void(Event const &, bool)>{[impl](Event const &evt, bool processed){ impl->postInterceptEvent(static_cast<EventT const &>(evt), processed); }}});
-                _eventInterceptors.emplace(targetEventId, std::move(v));
-            } else {
-                existingHandlers->second.template emplace_back<>(EventInterceptInfo{.interceptorId=interceptorId, .listeningServiceId=self->getServiceId(),
-                                                      .preIntercept=std::function<bool(Event const &)>{[impl](Event const &evt){ return impl->preInterceptEvent(static_cast<EventT const &>(evt)); }},
-                                                      .postIntercept=std::function<void(Event const &, bool)>{[impl](Event const &evt, bool processed){ impl->postInterceptEvent(static_cast<EventT const &>(evt), processed); }}});
-            }
+            _eventInterceptors[targetEventId].emplace_back(std::make_unique<EventInterceptInfo>(EventInterceptInfo{.interceptorId=interceptorId, .listeningServiceId=self->getServiceId(),
+                .preIntercept=std::function<bool(Event const &)>{[impl](Event const &evt){ return impl->preInterceptEvent(static_cast<EventT const &>(evt)); }},
+                .postIntercept=std::function<void(Event const &, bool)>{[impl](Event const &evt, bool processed){ impl->postInterceptEvent(static_cast<EventT const &>(evt), processed); }}}));
             return {self->getServiceId(), interceptorId, targetEventId, self->getServicePriority()};
         }
 
@@ -600,18 +578,9 @@ namespace Ichor {
                 targetEventId = EventT::TYPE;
             }
             uint64_t interceptorId = _intercepterIdCounter++;
-            auto existingHandlers = _eventInterceptors.find(targetEventId);
-            if(existingHandlers == end(_eventInterceptors)) {
-                std::vector<EventInterceptInfo> v{};
-                v.template emplace_back<>(EventInterceptInfo{interceptorId, {},
-                    [fn = std::move(preInterceptFn)](const Event &evt) -> bool { return fn(static_cast<EventT const &>(evt)); },
-                    [fn = std::move(postInterceptFn)](const Event &evt, bool processed) -> void { fn(static_cast<EventT const &>(evt), processed); }});
-                _eventInterceptors.emplace(targetEventId, std::move(v));
-            } else {
-                existingHandlers->second.template emplace_back<>(EventInterceptInfo{interceptorId, {},
-                    [fn = std::move(preInterceptFn)](const Event &evt) -> bool { return fn(static_cast<EventT const &>(evt)); },
-                    [fn = std::move(postInterceptFn)](const Event &evt, bool processed) -> void { fn(static_cast<EventT const &>(evt), processed); }});
-            }
+            _eventInterceptors[targetEventId].emplace_back(std::make_unique<EventInterceptInfo>(EventInterceptInfo{interceptorId, {},
+                [fn = std::move(preInterceptFn)](const Event &evt) -> bool { return fn(static_cast<EventT const &>(evt)); },
+                [fn = std::move(postInterceptFn)](const Event &evt, bool processed) -> void { fn(static_cast<EventT const &>(evt), processed); }}));
             return {ServiceIdType{0}, interceptorId, targetEventId, INTERNAL_EVENT_PRIORITY};
         }
 
@@ -949,8 +918,6 @@ namespace Ichor {
             std::unique_ptr<Event> &uniqueEvt;
             /// The event being processed. A handler that moves uniqueEvt has to repoint this to wherever the event lives now, the post interceptors use it.
             Event *evt;
-            std::vector<EventInterceptInfo> &allEventInterceptorsCopy;
-            std::vector<EventInterceptInfo> &eventInterceptorsCopy;
         };
         // processEvent() dispatches every internal event type to one of these, each is implemented in its own file in src/ichor/event_handlers
         void handleEvent(DependencyOnlineEvent &evt, ProcessEventContext &ctx);
@@ -985,8 +952,14 @@ namespace Ichor {
         void stop();
         /// Called from the queue implementation
         void addInternalServiceManager(std::unique_ptr<ILifecycleManager> svc);
-        void clearServiceRegistrations(std::vector<EventInterceptInfo> &allEventInterceptorsCopy, std::vector<EventInterceptInfo> &eventInterceptorsCopy, ServiceIdType svcId);
-        void removeInternalService(std::vector<EventInterceptInfo> &allEventInterceptorsCopy, ServiceIdType svcId);
+        void clearServiceRegistrations(ServiceIdType svcId);
+        void removeInternalService(ServiceIdType svcId);
+        /// Calls fn with the interceptors of eventType (0 for those of all events) that were registered before interceptor id registeredBefore,
+        /// in the order they were registered
+        template <typename Fn>
+        void forEachInterceptor(uint64_t eventType, uint64_t registeredBefore, Fn &&fn);
+        /// Handles an internal event, see src/ichor/event_handlers. Returns false for other events.
+        bool handleInternalEvent(uint64_t evtType, ProcessEventContext &ctx);
         /// Check if there is a coroutine for the given serviceId that is still waiting on something
         /// \param serviceId
         /// \return
@@ -1002,7 +975,7 @@ namespace Ichor {
         /// \param eventName
         /// \return
         bool finishWaitingService(ServiceIdType serviceId, uint64_t eventType, [[maybe_unused]] std::string_view eventName) noexcept;
-        void checkIfCanQuit(std::vector<EventInterceptInfo> &allEventInterceptorsCopy, std::vector<EventInterceptInfo> &eventInterceptorsCopy) noexcept;
+        void checkIfCanQuit() noexcept;
         bool hasDependencyWaiter(ServiceIdType serviceId, uint64_t eventType) noexcept;
 
         struct [[nodiscard]] ScopedGenerator final {
@@ -1051,8 +1024,10 @@ namespace Ichor {
         unordered_map<ServiceIdType, ServiceIdType, ServiceIdHash> _onlyServiceOfProvider{}; // key = provider in _providersForService, value = its key there
         unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _dependentsByInterface{}; // key = interface name hash of a requested dependency
         unordered_map<DependencyTrackerKey, std::vector<DependencyTrackerInfo>, DependencyTrackerKeyHash, std::equal_to<>> _dependencyRequestTrackers{}; // key = interface name hash
-        unordered_map<uint64_t, std::vector<EventCallbackInfo>> _eventCallbacks{}; // key = event id
-        unordered_map<uint64_t, std::vector<EventInterceptInfo>> _eventInterceptors{}; // key = event id
+        // Each behind its own allocation, so that registering one while another runs doesn't move the running one. They are only removed by events,
+        // and when their service stops, never while they are being called.
+        unordered_map<uint64_t, std::vector<std::unique_ptr<EventCallbackInfo>>> _eventCallbacks{}; // key = event id
+        unordered_map<uint64_t, std::vector<std::unique_ptr<EventInterceptInfo>>> _eventInterceptors{}; // key = event id, 0 for all events. In the order of their ids.
         unordered_map<uint64_t, ScopedGenerator> _scopedGenerators{}; // key = promise id
         /// How many of the coroutines in _scopedGenerators concern a service. Entries stay at zero until the service is removed, so that parking and
         /// finishing coroutines doesn't insert and erase entries every time.

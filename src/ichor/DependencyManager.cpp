@@ -71,6 +71,47 @@ void Ichor::DependencyManager::start() {
 #endif
 }
 
+template <typename Fn>
+void Ichor::DependencyManager::forEachInterceptor(uint64_t eventType, uint64_t registeredBefore, Fn &&fn) {
+    // By index, looking the interceptors up again after every call: a call can register interceptors, which can move the vector, but it can't
+    // remove any. New ones are appended, their ids are higher.
+    for(std::size_t i = 0; ; i++) {
+        auto const interceptors = _eventInterceptors.find(eventType);
+        if(interceptors == _eventInterceptors.end() || i >= interceptors->second.size()) {
+            return;
+        }
+        EventInterceptInfo const &info = *interceptors->second[i];
+        if(info.interceptorId >= registeredBefore) {
+            return;
+        }
+        fn(info);
+    }
+}
+
+bool Ichor::DependencyManager::handleInternalEvent(uint64_t evtType, ProcessEventContext &ctx) {
+    // One handler per internal event type, see src/ichor/event_handlers. Anything else is a user event and gets broadcast to its handlers.
+    Event &evt = *ctx.evt;
+    switch (evtType) {
+        case DependencyOnlineEvent::TYPE: handleEvent(static_cast<DependencyOnlineEvent &>(evt), ctx); return true;
+        case DependencyOfflineEvent::TYPE: handleEvent(static_cast<DependencyOfflineEvent &>(evt), ctx); return true;
+        case DependencyRequestEvent::TYPE: handleEvent(static_cast<DependencyRequestEvent &>(evt), ctx); return true;
+        case QuitEvent::TYPE: handleEvent(static_cast<QuitEvent &>(evt), ctx); return true;
+        case InsertServiceEvent::TYPE: handleEvent(static_cast<InsertServiceEvent &>(evt), ctx); return true;
+        case StopServiceEvent::TYPE: handleEvent(static_cast<StopServiceEvent &>(evt), ctx); return true;
+        case StartServiceEvent::TYPE: handleEvent(static_cast<StartServiceEvent &>(evt), ctx); return true;
+        case RemoveServiceEvent::TYPE: handleEvent(static_cast<RemoveServiceEvent &>(evt), ctx); return true;
+        case RemoveEventHandlerEvent::TYPE: handleEvent(static_cast<RemoveEventHandlerEvent &>(evt), ctx); return true;
+        case RemoveEventInterceptorEvent::TYPE: handleEvent(static_cast<RemoveEventInterceptorEvent &>(evt), ctx); return true;
+        case AddTrackerEvent::TYPE: handleEvent(static_cast<AddTrackerEvent &>(evt), ctx); return true;
+        case RemoveTrackerEvent::TYPE: handleEvent(static_cast<RemoveTrackerEvent &>(evt), ctx); return true;
+        case ContinuableEvent::TYPE: handleEvent(static_cast<ContinuableEvent &>(evt), ctx); return true;
+        case ContinuableStartEvent::TYPE: handleEvent(static_cast<ContinuableStartEvent &>(evt), ctx); return true;
+        case RunFunctionEvent::TYPE: handleEvent(static_cast<RunFunctionEvent &>(evt), ctx); return true;
+        case RunFunctionEventAsync::TYPE: handleEvent(static_cast<RunFunctionEventAsync &>(evt), ctx); return true;
+        default: return false;
+    }
+}
+
 void Ichor::DependencyManager::processEvent(std::unique_ptr<Event> &uniqueEvt) {
     if(_quitDone) [[unlikely]] {
         return;
@@ -88,8 +129,6 @@ void Ichor::DependencyManager::processEvent(std::unique_ptr<Event> &uniqueEvt) {
 
     bool allowProcessing = true;
     uint64_t handlerAmount = 1; // for the non-default case below, the DepMan handles the event
-    std::vector<EventInterceptInfo> allEventInterceptorsCopy{};
-    std::vector<EventInterceptInfo> eventInterceptorsCopy{};
     auto evtType = evt->get_type();
 
     if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
@@ -99,69 +138,42 @@ void Ichor::DependencyManager::processEvent(std::unique_ptr<Event> &uniqueEvt) {
         }
     }
 
-    {
-        auto const interceptorsForAllEvents = _eventInterceptors.find(0);
-        auto const interceptorsForEvent = _eventInterceptors.find(evtType);
-
-        if (interceptorsForAllEvents != end(_eventInterceptors)) {
-            // Make copy because the vector can be modified in the preIntercept() call.
-            allEventInterceptorsCopy = interceptorsForAllEvents->second;
-            for (EventInterceptInfo const &info: allEventInterceptorsCopy) {
-                if (!info.preIntercept(*evt)) {
-                    allowProcessing = false;
-                }
-            }
+    // Interceptors registered while this event is processed get the next one
+    uint64_t const interceptorsBefore = _intercepterIdCounter;
+    auto const preIntercept = [evt, &allowProcessing](EventInterceptInfo const &info) {
+        if (!info.preIntercept(*evt)) {
+            allowProcessing = false;
         }
-
-        if (interceptorsForEvent != end(_eventInterceptors)) {
-            // Make copy because the vector can be modified in the preIntercept() call.
-            eventInterceptorsCopy = interceptorsForEvent->second;
-            for (EventInterceptInfo const &info: eventInterceptorsCopy) {
-                if (!info.preIntercept(*evt)) {
-                    allowProcessing = false;
-                }
-            }
-        }
+    };
+    // Usually there are none
+    bool const intercepted = !_eventInterceptors.empty();
+    if(intercepted) {
+        forEachInterceptor(0, interceptorsBefore, preIntercept);
+        forEachInterceptor(evtType, interceptorsBefore, preIntercept);
     }
 
-    if (allowProcessing) {
-        // One handler per internal event type, see src/ichor/event_handlers. Anything else is a user event and gets broadcast to its handlers.
-        ProcessEventContext ctx{.uniqueEvt = uniqueEvt, .evt = evt, .allEventInterceptorsCopy = allEventInterceptorsCopy, .eventInterceptorsCopy = eventInterceptorsCopy};
-        switch (evtType) {
-            case DependencyOnlineEvent::TYPE: handleEvent(static_cast<DependencyOnlineEvent &>(*evt), ctx); break;
-            case DependencyOfflineEvent::TYPE: handleEvent(static_cast<DependencyOfflineEvent &>(*evt), ctx); break;
-            case DependencyRequestEvent::TYPE: handleEvent(static_cast<DependencyRequestEvent &>(*evt), ctx); break;
-            case QuitEvent::TYPE: handleEvent(static_cast<QuitEvent &>(*evt), ctx); break;
-            case InsertServiceEvent::TYPE: handleEvent(static_cast<InsertServiceEvent &>(*evt), ctx); break;
-            case StopServiceEvent::TYPE: handleEvent(static_cast<StopServiceEvent &>(*evt), ctx); break;
-            case StartServiceEvent::TYPE: handleEvent(static_cast<StartServiceEvent &>(*evt), ctx); break;
-            case RemoveServiceEvent::TYPE: handleEvent(static_cast<RemoveServiceEvent &>(*evt), ctx); break;
-            case RemoveEventHandlerEvent::TYPE: handleEvent(static_cast<RemoveEventHandlerEvent &>(*evt), ctx); break;
-            case RemoveEventInterceptorEvent::TYPE: handleEvent(static_cast<RemoveEventInterceptorEvent &>(*evt), ctx); break;
-            case AddTrackerEvent::TYPE: handleEvent(static_cast<AddTrackerEvent &>(*evt), ctx); break;
-            case RemoveTrackerEvent::TYPE: handleEvent(static_cast<RemoveTrackerEvent &>(*evt), ctx); break;
-            case ContinuableEvent::TYPE: handleEvent(static_cast<ContinuableEvent &>(*evt), ctx); break;
-            case ContinuableStartEvent::TYPE: handleEvent(static_cast<ContinuableStartEvent &>(*evt), ctx); break;
-            case RunFunctionEvent::TYPE: handleEvent(static_cast<RunFunctionEvent &>(*evt), ctx); break;
-            case RunFunctionEventAsync::TYPE: handleEvent(static_cast<RunFunctionEventAsync &>(*evt), ctx); break;
-            default: {
-                INTERNAL_DEBUG("{} {} {}", evt->get_name(), evt->id, evt->priority);
-                auto ret = broadcastEvent(uniqueEvt);
-                handlerAmount = ret.first;
-                ctx.evt = ret.second;
-            }
-                break;
+    {
+        ProcessEventContext ctx{.uniqueEvt = uniqueEvt, .evt = evt};
+        // Interceptors only observe internal events: Ichor's bookkeeping relies on all of them being handled
+        if(handleInternalEvent(evtType, ctx)) {
+            allowProcessing = true;
+        } else if(allowProcessing) {
+            INTERNAL_DEBUG("{} {} {}", evt->get_name(), evt->id, evt->priority);
+            auto ret = broadcastEvent(uniqueEvt);
+            handlerAmount = ret.first;
+            ctx.evt = ret.second;
         }
         // handlers that took ownership of uniqueEvt repoint ctx.evt to where the event lives now
         evt = ctx.evt;
     }
 
-    for (EventInterceptInfo const &info : allEventInterceptorsCopy) {
-        info.postIntercept(*evt, allowProcessing && handlerAmount > 0);
-    }
-
-    for (EventInterceptInfo const &info : eventInterceptorsCopy) {
-        info.postIntercept(*evt, allowProcessing && handlerAmount > 0);
+    // After quitting, the services of the interceptors are gone
+    if(intercepted && !_quitDone) {
+        auto const postIntercept = [evt, processed = allowProcessing && handlerAmount > 0](EventInterceptInfo const &info) {
+            info.postIntercept(*evt, processed);
+        };
+        forEachInterceptor(0, interceptorsBefore, postIntercept);
+        forEachInterceptor(evtType, interceptorsBefore, postIntercept);
     }
 
     if(uniqueEvt) {
@@ -375,7 +387,7 @@ std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::s
     return ret;
 }
 
-void Ichor::DependencyManager::clearServiceRegistrations(std::vector<EventInterceptInfo> &allEventInterceptorsCopy, std::vector<EventInterceptInfo> &eventInterceptorsCopy, ServiceIdType svcId) {
+void Ichor::DependencyManager::clearServiceRegistrations(ServiceIdType svcId) {
 
     for(auto trackers = _dependencyRequestTrackers.begin(); trackers != _dependencyRequestTrackers.end(); ) {
         std::erase_if(trackers->second, [&svcId](DependencyTrackerInfo const &info) {
@@ -389,8 +401,8 @@ void Ichor::DependencyManager::clearServiceRegistrations(std::vector<EventInterc
     }
 
     for(auto callbacks = _eventCallbacks.begin(); callbacks != _eventCallbacks.end(); ) {
-        std::erase_if(callbacks->second, [&svcId](EventCallbackInfo const &info) {
-            return info.listeningServiceId == svcId;
+        std::erase_if(callbacks->second, [&svcId](std::unique_ptr<EventCallbackInfo> const &info) {
+            return info->listeningServiceId == svcId;
         });
         if(callbacks->second.empty()) {
             callbacks = _eventCallbacks.erase(callbacks);
@@ -400,8 +412,8 @@ void Ichor::DependencyManager::clearServiceRegistrations(std::vector<EventInterc
     }
 
     for(auto interceptors = _eventInterceptors.begin(); interceptors != _eventInterceptors.end(); ) {
-        std::erase_if(interceptors->second, [&svcId](EventInterceptInfo const &info) {
-            return info.listeningServiceId == svcId;
+        std::erase_if(interceptors->second, [&svcId](std::unique_ptr<EventInterceptInfo> const &info) {
+            return info->listeningServiceId == svcId;
         });
         if(interceptors->second.empty()) {
             interceptors = _eventInterceptors.erase(interceptors);
@@ -409,14 +421,6 @@ void Ichor::DependencyManager::clearServiceRegistrations(std::vector<EventInterc
             ++interceptors;
         }
     }
-
-    std::erase_if(allEventInterceptorsCopy, [&svcId](EventInterceptInfo const &info) {
-        return info.listeningServiceId == svcId;
-    });
-
-    std::erase_if(eventInterceptorsCopy, [&svcId](EventInterceptInfo const &info) {
-        return info.listeningServiceId == svcId;
-    });
     INTERNAL_DEBUG("cleared registrations for {}", svcId);
 }
 
@@ -449,7 +453,7 @@ namespace {
     }
 }
 
-void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptInfo> &allEventInterceptorsCopy, ServiceIdType svcId) {
+void Ichor::DependencyManager::removeInternalService(ServiceIdType svcId) {
     auto const svcIt = _services.find(svcId);
     if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
         if (svcIt == _services.end()) [[unlikely]] {
@@ -483,24 +487,19 @@ void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptI
 
     auto depReg = svcIt->second->getDependencyRegistry();
     if(depReg != nullptr) {
-        // The interceptors of DependencyUndoRequestEvent, not those of the event being processed. Copied, they can be changed by the calls.
-        std::vector<EventInterceptInfo> undoInterceptorsCopy{};
-        if(auto const undoInterceptors = _eventInterceptors.find(DependencyUndoRequestEvent::TYPE); undoInterceptors != end(_eventInterceptors)) {
-            undoInterceptorsCopy = undoInterceptors->second;
-        }
+        // The interceptors of DependencyUndoRequestEvent, not those of the event being processed
+        uint64_t const interceptorsBefore = _intercepterIdCounter;
         for(auto &dep : *depReg) {
             // this looks a lot like processEvent(), but because calling processEvent() directly would cause a lot of overhead, duplicate part of it.
             v1::ReferenceCountedPointer<DependencyUndoRequestEvent> depUndoReqEvt = v1::make_reference_counted<DependencyUndoRequestEvent>(_eventQueue.getNextEventId(), svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, std::get<Dependency>(dep.second), std::get<tl::optional<Properties>>(dep.second));
 
             uint64_t handlerAmount = 0;
 
-            for (EventInterceptInfo const &info : allEventInterceptorsCopy) {
+            auto const preIntercept = [&depUndoReqEvt](EventInterceptInfo const &info) {
                 info.preIntercept(*depUndoReqEvt);
-            }
-
-            for (EventInterceptInfo const &info : undoInterceptorsCopy) {
-                info.preIntercept(*depUndoReqEvt);
-            }
+            };
+            forEachInterceptor(0, interceptorsBefore, preIntercept);
+            forEachInterceptor(DependencyUndoRequestEvent::TYPE, interceptorsBefore, preIntercept);
 
             auto const trackers = _dependencyRequestTrackers.find(depUndoReqEvt->dependency.interfaceNameHash);
             if (trackers != end(_dependencyRequestTrackers)) {
@@ -537,13 +536,11 @@ void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptI
                 }
             }
 
-            for (EventInterceptInfo const &info : allEventInterceptorsCopy) {
+            auto const postIntercept = [&depUndoReqEvt, handlerAmount](EventInterceptInfo const &info) {
                 info.postIntercept(*depUndoReqEvt, handlerAmount > 0);
-            }
-
-            for (EventInterceptInfo const &info : undoInterceptorsCopy) {
-                info.postIntercept(*depUndoReqEvt, handlerAmount > 0);
-            }
+            };
+            forEachInterceptor(0, interceptorsBefore, postIntercept);
+            forEachInterceptor(DependencyUndoRequestEvent::TYPE, interceptorsBefore, postIntercept);
         }
     }
 
@@ -735,7 +732,7 @@ bool Ichor::DependencyManager::finishWaitingService(ServiceIdType serviceId, uin
     }
 }
 
-void Ichor::DependencyManager::checkIfCanQuit(std::vector<EventInterceptInfo> &allEventInterceptorsCopy, std::vector<EventInterceptInfo> &eventInterceptorsCopy) noexcept {
+void Ichor::DependencyManager::checkIfCanQuit() noexcept {
     // If a QuitEvent was received, check if this was the last service to stop and quit if so
     if(_quitEventReceived && !_quitDone && _scopedGenerators.empty()) {
         bool allServicesStopped{true};
@@ -768,8 +765,6 @@ void Ichor::DependencyManager::checkIfCanQuit(std::vector<EventInterceptInfo> &a
             if(_eventWaiters.empty() && _dependencyWaiters.empty() && _scopedGenerators.empty()) {
                 _eventQueue.quit();
                 clearServices();
-                allEventInterceptorsCopy.clear();
-                eventInterceptorsCopy.clear();
                 _logger = nullptr;
                 _quitDone = true;
             }
@@ -827,18 +822,23 @@ void Ichor::DependencyManager::handleEventCompletion(Ichor::Event const &evt) {
 }
 
 std::pair<uint64_t, Ichor::Event*> Ichor::DependencyManager::broadcastEvent(std::unique_ptr<Event> &uniqueEvt) {
-    auto const registeredListeners = _eventCallbacks.find(uniqueEvt->get_type());
+    auto const evtType = uniqueEvt->get_type();
+    auto const registeredListeners = _eventCallbacks.find(evtType);
 
     if(registeredListeners == end(_eventCallbacks)) {
         return {0, uniqueEvt.get()};
     }
 
-    // Make copy because the vector can be modified in the callback() call.
-    std::vector<EventCallbackInfo> callbacksCopy = registeredListeners->second;
+    // Handlers registered while broadcasting get the next event: they are appended, after these
+    auto const listenerCount = registeredListeners->second.size();
     Event *evt = uniqueEvt.get();
     v1::ReferenceCountedPointer<Event> refEvt{};
 
-    for (auto &callbackInfo: callbacksCopy) {
+    for (std::size_t i = 0; i < listenerCount; i++) {
+        // Looked up again after every callback, which can register handlers and so move the vector. Handlers aren't removed while broadcasting.
+        auto const callbacks = _eventCallbacks.find(evtType);
+        ICHOR_ASSERT(callbacks != _eventCallbacks.end() && i < callbacks->second.size(), "a handler of event type {} was removed while broadcasting", evtType);
+        EventCallbackInfo const &callbackInfo = *callbacks->second[i];
         auto const service = _services.find(callbackInfo.listeningServiceId);
         if (service == end(_services) ||
             (service->second->getServiceState() != ServiceState::ACTIVE && service->second->getServiceState() != ServiceState::INJECTING)) {
@@ -891,7 +891,7 @@ std::pair<uint64_t, Ichor::Event*> Ichor::DependencyManager::broadcastEvent(std:
         }
     }
 
-    return {callbacksCopy.size(), evt};
+    return {listenerCount, evt};
 }
 
 void Ichor::DependencyManager::runForOrQueueEmpty(std::chrono::milliseconds ms) const noexcept {

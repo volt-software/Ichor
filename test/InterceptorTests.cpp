@@ -332,3 +332,57 @@ TEST_CASE("InterceptorTests: Remove interceptors leaves others intact") {
 
     REQUIRE_FALSE(dm.isRunning());
 }
+
+namespace {
+    std::atomic<bool> flagServiceStarted{};
+
+    struct SetsFlagOnStartService final : public AdvancedService<SetsFlagOnStartService> {
+        SetsFlagOnStartService() = default;
+
+        Task<tl::expected<void, Ichor::StartError>> start() final {
+            flagServiceStarted.store(true, std::memory_order_release);
+            co_return {};
+        }
+    };
+}
+
+TEST_CASE("InterceptorTests: interceptors can't prevent handling internal events, only the others") {
+    auto queue = std::make_unique<PriorityQueue>();
+    auto &dm = queue->getManager();
+    flagServiceStarted = false;
+    bool testEventPostIntercepted{};
+    bool testEventProcessed{true};
+    bool startProcessed{};
+
+    // Prevents handling everything, except the QuitEvent so that the test always ends
+    auto interceptor = dm.registerGlobalEventInterceptor<Event>([](Event const &evt) -> bool {
+        return evt.get_type() == QuitEvent::TYPE ? AllowOthersHandling : PreventOthersHandling;
+    }, [&](Event const &evt, bool processed) {
+        if(evt.get_type() == TestEvent::TYPE) {
+            testEventPostIntercepted = true;
+            testEventProcessed = processed;
+        } else if(evt.get_type() == StartServiceEvent::TYPE) {
+            startProcessed = processed;
+        }
+    });
+
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+        dm.createServiceManager<EventHandlerService<TestEvent>, IEventHandlerService>();
+        dm.createServiceManager<SetsFlagOnStartService>();
+        queue->start(CaptureSigInt);
+    });
+
+    runForOrQueueEmpty(dm);
+    queue->pushEvent<TestEvent>(ServiceIdType{0});
+    runForOrQueueEmpty(dm);
+    queue->pushEvent<QuitEvent>(ServiceIdType{0});
+
+    t.join();
+
+    REQUIRE(flagServiceStarted.load(std::memory_order_acquire));
+    REQUIRE(startProcessed);
+    REQUIRE(testEventPostIntercepted);
+    REQUIRE_FALSE(testEventProcessed);
+}

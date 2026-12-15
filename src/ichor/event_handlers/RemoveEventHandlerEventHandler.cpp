@@ -6,8 +6,8 @@ void Ichor::DependencyManager::handleEvent(RemoveEventHandlerEvent &evt, Process
     // key.id = service id, key.type == event id
     auto const existingHandlers = _eventCallbacks.find(evt.key.type);
     if (existingHandlers != end(_eventCallbacks)) [[likely]] {
-        std::erase_if(existingHandlers->second, [&evt](const EventCallbackInfo &info) noexcept {
-            return info.listeningServiceId == ServiceIdType{evt.key.id};
+        std::erase_if(existingHandlers->second, [&evt](std::unique_ptr<EventCallbackInfo> const &info) noexcept {
+            return info->listeningServiceId == ServiceIdType{evt.key.id};
         });
     }
 }

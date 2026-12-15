@@ -101,7 +101,7 @@ void Ichor::DependencyManager::handleEvent(StopServiceEvent &evt, ProcessEventCo
         ICHOR_ASSERT_ALWAYS(toStopService->getServiceState() == ServiceState::INSTALLED, "service {}:{} is {} instead of INSTALLED after its stop() finished", evt.serviceId, toStopService->implementationName(), toStopService->getServiceState());
 
         finishStoppingService(evt, *toStopService, false, ctx);
-        checkIfCanQuit(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy);
+        checkIfCanQuit();
     } else if(toStopService->getServiceState() != ServiceState::UNINJECTING) {
         // Trigger dependency offline handling once; StopServiceEvent will be (re)scheduled
         // after all DependencyOfflineEvents have completed to avoid event storms.
@@ -159,7 +159,7 @@ void Ichor::DependencyManager::finishStoppingService(StopServiceEvent const &evt
         _pendingStopsDueToDependencies.erase(pendingSvcIt);
     }
 
-    clearServiceRegistrations(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy, evt.serviceId);
+    clearServiceRegistrations(evt.serviceId);
     // service is stopped, a stop that was postponed due to existing coroutines is no longer relevant
     _pendingStopsDueToCoroutine.erase(evt.serviceId);
 
@@ -167,7 +167,7 @@ void Ichor::DependencyManager::finishStoppingService(StopServiceEvent const &evt
     // removes svc, it must not be used after this
     if(evt.removeAfter) {
         forgetDependenciesOfRemovedService(evt.serviceId, svc);
-        removeInternalService(ctx.allEventInterceptorsCopy, evt.serviceId);
+        removeInternalService(evt.serviceId);
     }
 }
 

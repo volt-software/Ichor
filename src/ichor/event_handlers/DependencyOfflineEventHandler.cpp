@@ -67,7 +67,6 @@ void Ichor::DependencyManager::handleEvent(DependencyOfflineEvent &evt, ProcessE
         }
 
         // depIt->second->finishDependencyOffline(manager.get(), depIts);
-        // clearServiceRegistrations(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy, serviceId);
         // //finishWaitingService(serviceId, StopServiceEvent::TYPE, StopServiceEvent::NAME);
         // _eventQueue.pushPrioritisedEvent<DependencyOfflineEvent>(serviceId, priority, false);
         ICHOR_ASSERT_ALWAYS(it.get_value() != StartBehaviour::STOPPED, "DependencyOfflineEvent {} {} {}:{} state {} dependee {}:{} state {} dependee stopped?", evt.id, evt.priority, evt.originatingService, manager->implementationName(), manager->getServiceState(), serviceId, depIt->second->implementationName(), depIt->second->getServiceState());
@@ -118,7 +117,6 @@ void Ichor::DependencyManager::finishAsyncEvent(ContinuableDependencyOfflineEven
 
     if constexpr (DO_INTERNAL_DEBUG) {
         // serviceIt->second->finishDependencyOffline(originatingOfflineServiceIt->second.get(), origEvt.dependencyIterators);
-        // clearServiceRegistrations(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy, origEvt.originatingService);
         // //finishWaitingService(origEvt.originatingService, StopServiceEvent::TYPE, StopServiceEvent::NAME);
         // // The dependee of originatingOfflineServiceId went offline during the async handling of the original
         // // DependencyOfflineEvent. Add a proper DependencyOfflineEvent to handle that.

@@ -53,6 +53,6 @@ void Ichor::DependencyManager::handleEvent(ContinuableStartEvent &evt, ProcessEv
 
     // A stopped service might be the last one a QuitEvent waits for. This has to come after the erase, as there is no quitting while generators exist.
     if(origEvtType == StopServiceEvent::TYPE) {
-        checkIfCanQuit(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy);
+        checkIfCanQuit();
     }
 }

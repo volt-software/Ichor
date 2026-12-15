@@ -40,5 +40,5 @@ void Ichor::DependencyManager::handleEvent(QuitEvent &evt, ProcessEventContext &
         }
     }
 
-    checkIfCanQuit(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy);
+    checkIfCanQuit();
 }

@@ -510,7 +510,7 @@ int main() {
 
 ### Interceptors
 
-It is possible to intercept all events before they're handled by registered services (or Ichor itself!). An example:
+It is possible to intercept all events before they're handled by registered services (or Ichor itself!). An interceptor returning `PreventOthersHandling` stops the handlers of the event from getting it, except for Ichor's own events (starting and stopping services, dependencies coming and going, `RunFunctionEvent`, ...): those are always handled, interceptors only observe them. An example:
 
 ```c++
 // MyInterceptorService.h
