@@ -167,7 +167,7 @@ void Ichor::DependencyManager::finishStoppingService(StopServiceEvent const &evt
     // removes svc, it must not be used after this
     if(evt.removeAfter) {
         forgetDependenciesOfRemovedService(evt.serviceId, svc);
-        removeInternalService(ctx.allEventInterceptorsCopy, ctx.eventInterceptorsCopy, evt.serviceId);
+        removeInternalService(ctx.allEventInterceptorsCopy, evt.serviceId);
     }
 }
 

@@ -358,3 +358,68 @@ TEST_CASE("DependencyManager: Global Interceptor") {
 
     t.join();
 }
+
+namespace {
+    struct DependsOnUselessService final : public AdvancedService<DependsOnUselessService> {
+        DependsOnUselessService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)) {
+            reg.registerDependency<IUselessService>(this, DependencyFlags::REQUIRED);
+        }
+        ~DependsOnUselessService() final = default;
+
+    private:
+        void addDependencyInstance(Ichor::ScopedServiceProxy<IUselessService*>, IService &) {
+        }
+
+        void removeDependencyInstance(Ichor::ScopedServiceProxy<IUselessService*>, IService&) {
+        }
+
+        friend DependencyRegister;
+    };
+}
+
+TEST_CASE("DependencyManager: removing a service runs the DependencyUndoRequestEvent interceptors") {
+    auto queue = std::make_unique<PriorityQueue>();
+    auto &dm = queue->getManager();
+    ServiceIdType svcId{};
+    uint64_t undoPreIntercepted{};
+    uint64_t undoPostIntercepted{};
+    // Removing a service used to run the interceptors of the event being processed (here a StopServiceEvent) for its DependencyUndoRequestEvents,
+    // which casts those to the wrong type, instead of these
+    auto undoInterceptor = dm.registerGlobalEventInterceptor<DependencyUndoRequestEvent>([&](DependencyUndoRequestEvent const &evt) -> bool {
+        if(evt.originatingService == svcId) {
+            undoPreIntercepted++;
+        }
+        return AllowOthersHandling;
+    }, [&](DependencyUndoRequestEvent const &evt, bool) {
+        if(evt.originatingService == svcId) {
+            undoPostIntercepted++;
+        }
+    });
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+        dm.createServiceManager<UselessService, IUselessService>();
+        svcId = dm.createServiceManager<DependsOnUselessService>()->getServiceId();
+        queue->start(CaptureSigInt);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        dm.getEventQueue().pushEvent<StopServiceEvent>(ServiceIdType{0}, svcId, true);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        auto const svcs = dm.getAllServices();
+        REQUIRE(svcs.find(svcId) == svcs.end());
+        // One for its one dependency
+        REQUIRE(undoPreIntercepted == 1);
+        REQUIRE(undoPostIntercepted == 1);
+        undoInterceptor.reset();
+        dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+    });
+
+    t.join();
+}

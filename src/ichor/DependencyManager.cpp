@@ -251,7 +251,7 @@ void Ichor::DependencyManager::clearServiceRegistrations(std::vector<EventInterc
     INTERNAL_DEBUG("cleared registrations for {}", svcId);
 }
 
-void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptInfo> &allEventInterceptorsCopy, std::vector<EventInterceptInfo> &eventInterceptorsCopy, ServiceIdType svcId) {
+void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptInfo> &allEventInterceptorsCopy, ServiceIdType svcId) {
     auto const svcIt = _services.find(svcId);
     if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
         if (svcIt == _services.end()) [[unlikely]] {
@@ -294,6 +294,11 @@ void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptI
 
     auto depReg = svcIt->second->getDependencyRegistry();
     if(depReg != nullptr) {
+        // The interceptors of DependencyUndoRequestEvent, not those of the event being processed. Copied, they can be changed by the calls.
+        std::vector<EventInterceptInfo> undoInterceptorsCopy{};
+        if(auto const undoInterceptors = _eventInterceptors.find(DependencyUndoRequestEvent::TYPE); undoInterceptors != end(_eventInterceptors)) {
+            undoInterceptorsCopy = undoInterceptors->second;
+        }
         for(auto &dep : *depReg) {
             // this looks a lot like processEvent(), but because calling processEvent() directly would cause a lot of overhead, duplicate part of it.
             v1::ReferenceCountedPointer<DependencyUndoRequestEvent> depUndoReqEvt = v1::make_reference_counted<DependencyUndoRequestEvent>(_eventQueue.getNextEventId(), svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, std::get<Dependency>(dep.second), std::get<tl::optional<Properties>>(dep.second));
@@ -304,7 +309,7 @@ void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptI
                 info.preIntercept(*depUndoReqEvt);
             }
 
-            for (EventInterceptInfo const &info : eventInterceptorsCopy) {
+            for (EventInterceptInfo const &info : undoInterceptorsCopy) {
                 info.preIntercept(*depUndoReqEvt);
             }
 
@@ -347,7 +352,7 @@ void Ichor::DependencyManager::removeInternalService(std::vector<EventInterceptI
                 info.postIntercept(*depUndoReqEvt, handlerAmount > 0);
             }
 
-            for (EventInterceptInfo const &info : eventInterceptorsCopy) {
+            for (EventInterceptInfo const &info : undoInterceptorsCopy) {
                 info.postIntercept(*depUndoReqEvt, handlerAmount > 0);
             }
         }
