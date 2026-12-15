@@ -25,59 +25,55 @@ namespace Ichor {
 
     using PairType = std::pair<uint64_t, const std::tuple<Dependency, std::function<void(v1::NeverNull<void*>, IService&)>, std::function<void(v1::NeverNull<void*>, IService&)>, tl::optional<Properties>>>;
 
+    namespace {
+        // Registrations of the same interface are next to each other in the multimap, in the same order as when iterating over all of it
+        [[nodiscard]] bool takes(Dependency const &dep, bool satisfied) noexcept {
+            return (dep.flags & DependencyFlags::ALLOW_MULTIPLE) == DependencyFlags::ALLOW_MULTIPLE || (satisfied && dep.satisfied > 0) || (!satisfied && dep.satisfied == 0);
+        }
+
+        template <typename Registrations>
+        [[nodiscard]] auto findIn(Registrations &registrations, NameHashType hash, bool satisfied) noexcept {
+            auto [first, last] = registrations.equal_range(hash);
+            auto const it = std::find_if(first, last, [satisfied](auto const &node) noexcept {
+                return takes(std::get<Dependency>(node.second), satisfied);
+            });
+            return it == last ? registrations.end() : it;
+        }
+    }
+
     [[nodiscard]]
     bool DependencyRegister::contains(const Dependency &dependency) const noexcept {
-        return end() != std::ranges::find_if(*this, [&dependency](PairType const& dep) noexcept {
-            return std::get<Dependency>(dep.second).interfaceNameHash == dependency.interfaceNameHash;
-        });
+        return _registrations.contains(dependency.interfaceNameHash);
     }
 
     [[nodiscard]]
     auto DependencyRegister::find(const Dependency &dependency, bool satisfied) const noexcept -> typename decltype(_registrations)::const_iterator  {
-        return std::ranges::find_if(*this, [&dependency, satisfied](PairType const& node) noexcept {
-            auto const &dep = std::get<Dependency>(node.second);
-            return dep.interfaceNameHash == dependency.interfaceNameHash && ((dep.flags & DependencyFlags::ALLOW_MULTIPLE) == DependencyFlags::ALLOW_MULTIPLE || (satisfied && dep.satisfied > 0) || (!satisfied && dep.satisfied == 0));
-        });
+        return findIn(_registrations, dependency.interfaceNameHash, satisfied);
     }
 
     [[nodiscard]]
     auto DependencyRegister::find(const Dependency &dependency, bool satisfied) noexcept -> typename decltype(_registrations)::iterator  {
-        return std::ranges::find_if(*this, [&dependency, satisfied](PairType const& node) noexcept {
-            auto const &dep = std::get<Dependency>(node.second);
-            return dep.interfaceNameHash == dependency.interfaceNameHash && ((dep.flags & DependencyFlags::ALLOW_MULTIPLE) == DependencyFlags::ALLOW_MULTIPLE || (satisfied && dep.satisfied > 0) || (!satisfied && dep.satisfied == 0));
-        });
+        return findIn(_registrations, dependency.interfaceNameHash, satisfied);
     }
 
     [[nodiscard]]
     auto DependencyRegister::find(NameHashType hash, bool satisfied) const noexcept -> typename decltype(_registrations)::const_iterator  {
-        return std::ranges::find_if(*this, [hash, satisfied](PairType const& node) noexcept {
-            auto const &dep = std::get<Dependency>(node.second);
-            return dep.interfaceNameHash == hash && ((dep.flags & DependencyFlags::ALLOW_MULTIPLE) == DependencyFlags::ALLOW_MULTIPLE || (satisfied && dep.satisfied > 0) || (!satisfied && dep.satisfied == 0));
-        });
+        return findIn(_registrations, hash, satisfied);
     }
 
     [[nodiscard]]
     auto DependencyRegister::find(NameHashType hash, bool satisfied) noexcept -> typename decltype(_registrations)::iterator  {
-        return std::ranges::find_if(*this, [hash, satisfied](PairType const& node) noexcept {
-            auto const &dep = std::get<Dependency>(node.second);
-            return dep.interfaceNameHash == hash && ((dep.flags & DependencyFlags::ALLOW_MULTIPLE) == DependencyFlags::ALLOW_MULTIPLE || (satisfied && dep.satisfied > 0) || (!satisfied && dep.satisfied == 0));
-        });
+        return findIn(_registrations, hash, satisfied);
     }
 
     [[nodiscard]]
     auto DependencyRegister::find(NameHashType hash) const noexcept -> typename decltype(_registrations)::const_iterator  {
-        return std::ranges::find_if(*this, [hash](PairType const& node) noexcept {
-            auto const &dep = std::get<Dependency>(node.second);
-            return dep.interfaceNameHash == hash;
-        });
+        return _registrations.equal_range(hash).first;
     }
 
     [[nodiscard]]
     auto DependencyRegister::find(NameHashType hash) noexcept -> typename decltype(_registrations)::iterator  {
-        return std::ranges::find_if(*this, [hash](PairType const& node) noexcept {
-            auto const &dep = std::get<Dependency>(node.second);
-            return dep.interfaceNameHash == hash;
-        });
+        return _registrations.equal_range(hash).first;
     }
 
     [[nodiscard]]
