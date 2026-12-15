@@ -9,6 +9,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <atomic>
 #include <poll.h>
 #include <unistd.h>
 
@@ -176,10 +177,20 @@ TEST_CASE("HttpHostSocketTests") {
 #endif
     Ichor::v1::Detail::_local_dm = nullptr;
 
+    // No Catch2 macros on this thread: Catch2 changes shared state without its assertion lock when the main thread starts or ends a SECTION,
+    // an assertion here at the same time can abort, or hang in Catch2's handler for that abort.
+    enum class LoopState : uint8_t { PENDING, CREATED, FAILED };
+    std::atomic<LoopState> loopState{LoopState::PENDING};
     std::thread t([&]() {
 #ifdef TEST_URING
-        REQUIRE(queue->createEventLoop());
+        if(!queue->createEventLoop()) {
+            loopState.store(LoopState::FAILED, std::memory_order_release);
+            loopState.notify_one();
+            return;
+        }
 #endif
+        loopState.store(LoopState::CREATED, std::memory_order_release);
+        loopState.notify_one();
         auto &dm = queue->getManager();
         Ichor::v1::Detail::_local_dm = &dm;
         uint64_t priorityToEnsureHostStartingFirst = 51;
@@ -205,6 +216,9 @@ TEST_CASE("HttpHostSocketTests") {
         QIMPL &q;
         std::thread &thread;
     } quit{.q = *queue, .thread = t};
+
+    loopState.wait(LoopState::PENDING, std::memory_order_acquire);
+    REQUIRE(loopState.load(std::memory_order_acquire) == LoopState::CREATED);
 
     SECTION("closing after a response doesn't reset a client that is still sending") {
         int fd = connectToServer();
