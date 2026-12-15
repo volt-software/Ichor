@@ -10,15 +10,10 @@
 namespace Ichor {
     class DependencyManager;
 
-    // Most of the time, insertion order is not important, priority is. Not guaranteeing insertion order improves performance and somehow reduces the amount of memory used in benchmarks.
+    // Lower priorities first, and events with the same priority in the order they were pushed: event ids increase. Without the latter, the order
+    // of two events with the same priority depends on what else is in the queue: a QuitEvent pushed after millions of events with the same
+    // priority came out after a few dozen of them.
     struct PriorityQueueCompare final {
-        [[nodiscard]] bool operator()(const std::unique_ptr<Event> &lhs, const std::unique_ptr<Event> &rhs) const noexcept {
-            return lhs->priority > rhs->priority;
-        }
-    };
-
-    // When determinism is necessary, use this.
-    struct OrderedPriorityQueueCompare final {
         [[nodiscard]] bool operator()(const std::unique_ptr<Event>& lhs, const std::unique_ptr<Event>& rhs) const noexcept {
             if(lhs->priority == rhs->priority) {
                 return lhs->id > rhs->id;
@@ -27,6 +22,9 @@ namespace Ichor {
             return lhs->priority > rhs->priority;
         }
     };
+
+    // The PriorityQueue used to leave the order of events with the same priority unspecified, unlike this one. Both keep it now.
+    using OrderedPriorityQueueCompare = PriorityQueueCompare;
 
     template <typename COMPARE = PriorityQueueCompare>
     class TemplatePriorityQueue final : public BaseEventQueue {
@@ -67,5 +65,5 @@ namespace Ichor {
     };
 
     using PriorityQueue = TemplatePriorityQueue<PriorityQueueCompare>;
-    using OrderedPriorityQueue = TemplatePriorityQueue<OrderedPriorityQueueCompare>;
+    using OrderedPriorityQueue = PriorityQueue;
 }

@@ -26,7 +26,7 @@
 #else
 #include <ichor/event_queues/PriorityQueue.h>
 #ifdef ORDERED_EXAMPLE
-#define QIMPL OrderedPriorityQueue
+#define QIMPL PriorityQueue
 #else
 #define QIMPL PriorityQueue
 #endif

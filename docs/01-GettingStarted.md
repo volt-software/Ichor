@@ -585,6 +585,8 @@ getManager().pushPrioritisedEvent<TimerEvent>(getServiceId(), 10u);
 
 The default priority for events is 1000. For dependency related things (like start service, dependency online events) it is 100.
 
+The `PriorityQueue` handles events with the same priority in the order they were pushed. The `IOUringQueue` ignores priorities and handles all events in the order they were pushed.
+
 ### Memory allocation
 
 Ichor used to provide `std::pmr::memory_resource` based allocation, however that had a big impact on the ergonomy of the code. Moreover, clang 15 (at the time this was written, clang-15 was still supported) does not support `<memory_resource>` at all. Instead, Ichor recommends using mimalloc to reduce the resource contention when using multiple threads.

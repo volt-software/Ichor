@@ -725,3 +725,32 @@ TEST_CASE("QueueTests") {
 
 #endif
 }
+
+TEST_CASE("QueueTests: the PriorityQueue handles events with the same priority in the order they were pushed") {
+    auto queue = std::make_unique<PriorityQueue>();
+    auto &dm = queue->getManager();
+    std::vector<uint64_t> handled{};
+    constexpr uint64_t EVENTS = 64;
+
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        // Mixed with other priorities, which move events with the same priority around in the heap
+        for(uint64_t i = 0; i < EVENTS; i++) {
+            queue->pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 1, [&handled, i]() {
+                handled.push_back(i);
+            });
+            queue->pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 2 + (i % 3), []() {});
+        }
+        queue->pushPrioritisedEvent<QuitEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 10);
+        queue->start(CaptureSigInt);
+    });
+
+    t.join();
+
+    std::vector<uint64_t> expected{};
+    expected.reserve(EVENTS);
+    for(uint64_t i = 0; i < EVENTS; i++) {
+        expected.push_back(i);
+    }
+    REQUIRE(handled == expected);
+}

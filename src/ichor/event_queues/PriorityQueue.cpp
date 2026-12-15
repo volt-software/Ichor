@@ -160,4 +160,3 @@ namespace Ichor {
 }
 
 template class Ichor::TemplatePriorityQueue<Ichor::PriorityQueueCompare>;
-template class Ichor::TemplatePriorityQueue<Ichor::OrderedPriorityQueueCompare>;

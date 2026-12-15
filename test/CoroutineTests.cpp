@@ -36,11 +36,7 @@ uint64_t AwaitNoCopy::countMoved{};
 #include <ichor/event_queues/PriorityQueue.h>
 #include <ichor/services/timer/TimerFactoryFactory.h>
 #define TFFIMPL TimerFactoryFactory
-#ifdef TEST_ORDERED
-#define QIMPL OrderedPriorityQueue
-#else
 #define QIMPL PriorityQueue
-#endif
 #endif
 
 #if defined(TEST_URING)
@@ -67,11 +63,7 @@ TEST_CASE("CoroutineTests_uring") {
 #elif defined(TEST_SDEVENT)
 TEST_CASE("CoroutineTests_sdevent") {
 #else
-#ifdef TEST_ORDERED
-TEST_CASE("CoroutineTests_ordered") {
-#else
 TEST_CASE("CoroutineTests") {
-#endif
 #endif
 
     testEvt = std::make_unique<Ichor::AsyncManualResetEvent>();
