@@ -254,6 +254,11 @@ TEST_CASE("FactoryTests: requests with the same key share one service, removed o
         REQUIRE(injectedB[0] != thingA);
         REQUIRE(injectedNone.empty());
         REQUIRE(stateOf(dm, requesterNone) == ServiceState::INSTALLED);
+        // There is a factory, it declined
+        auto const missing = dm.getMissingDependencies();
+        REQUIRE(missing.size() == 1);
+        REQUIRE(missing[0].service == requesterNone);
+        REQUIRE(missing[0].hasFactory);
 
         // Gets the active one of its scope right away
         requesterA3 = dm.createServiceManager<Requester>(requesterProps(injectedA3, "a"))->getServiceId();

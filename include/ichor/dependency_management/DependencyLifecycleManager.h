@@ -41,6 +41,17 @@ namespace Ichor::v1::Detail {
                 return ret;
             }
 
+            // With Selects, which registration a provider filled depends on its properties: remembered by dependencyOnline()
+            if(_registry.hasSelects()) {
+                if(_filledRegistrations == nullptr) {
+                    return ret;
+                }
+                if(auto const filled = _filledRegistrations->find(dependentService->serviceId()); filled != _filledRegistrations->end()) {
+                    ret = filled->second;
+                }
+                return ret;
+            }
+
             for(auto const &interface : dependentService->getInterfaces()) {
                 auto dep = _registry.find(interface, true);
                 INTERNAL_DEBUG("interestedInDependencyGoingOffline() svc {}:{} interface {} {} dependent {}:{}", serviceId(), implementationName(), interface.getInterfaceName(), getServiceState(), dependentService->serviceId(), dependentService->implementationName());
@@ -75,14 +86,21 @@ namespace Ichor::v1::Detail {
 
             auto interested = DependencyChange::NOT_FOUND;
 
+            bool const hasSelects = _registry.hasSelects();
             for(auto const &interface : dependentService->getInterfaces()) {
-                auto depIt = _registry.find(interface, false);
+                auto depIt = hasSelects ? _registry.findFor(interface.interfaceNameHash, dependentService->serviceId(), [&dependentService]() -> Properties const & { return dependentService->getProperties(); }) : _registry.find(interface, false);
 
                 if(depIt == _registry.end()) {
                     continue;
                 }
 
                 auto &dep = std::get<Dependency>(depIt->second);
+                if(hasSelects) {
+                    if(_filledRegistrations == nullptr) {
+                        _filledRegistrations = std::make_unique<unordered_map<ServiceIdType, std::vector<Dependency*>, ServiceIdHash>>();
+                    }
+                    (*_filledRegistrations)[dependentService->serviceId()].push_back(&dep);
+                }
 
                 INTERNAL_DEBUG("dependencyOnline() dep {} {} {}", dep.getInterfaceName(), dep.satisfied, dep.flags);
                 if(dep.satisfied == 0) {
@@ -224,6 +242,9 @@ namespace Ichor::v1::Detail {
 
             _serviceIdsOfInjectedDependenciesButGoingAway.erase(dependentService->serviceId());
             _serviceIdsOfInjectedDependencies.erase(dependentService->serviceId());
+            if(_filledRegistrations != nullptr) {
+                _filledRegistrations->erase(dependentService->serviceId());
+            }
         }
 
         /// We found a dependency that we're interested in, tell that dependency to inject itself into us
@@ -386,5 +407,6 @@ namespace Ichor::v1::Detail {
         unordered_set<ServiceIdType, ServiceIdHash> _serviceIdsOfInjectedDependencies; // Services that this service depends on.
         unordered_set<ServiceIdType, ServiceIdHash> _serviceIdsOfInjectedDependenciesButGoingAway; // Services that this service depends on.
         unordered_set<ServiceIdType, ServiceIdHash> _serviceIdsOfDependees; // services that depend on this service
+        std::unique_ptr<unordered_map<ServiceIdType, std::vector<Dependency*>, ServiceIdHash>> _filledRegistrations; // only with Selects: the registrations each injected service filled. Allocated when the first one is injected.
     };
 }

@@ -113,6 +113,44 @@ private:
     QuitBenchmarkState *_state;
 };
 
+struct IScoped {
+};
+
+/// Provides IScoped with a "scope" property
+class ScopedProvider final : public IScoped, public AdvancedService<ScopedProvider> {
+public:
+    explicit ScopedProvider(Properties props) : AdvancedService(std::move(props)) {}
+    ~ScopedProvider() final = default;
+};
+
+/// Selects the IScoped of its "Scope". The last one to start quits.
+class SelectingService final : public AdvancedService<SelectingService> {
+public:
+    SelectingService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)), _state(Ichor::v1::getProperty<QuitBenchmarkStateRef>(getProperties(), "State").state) {
+        reg.registerDependency<IScoped>(this, DependencyFlags::REQUIRED, Select::where("scope", Ichor::v1::getProperty<uint64_t>(getProperties(), "Scope")));
+    }
+    ~SelectingService() final = default;
+
+private:
+    Task<tl::expected<void, Ichor::StartError>> start() final {
+        if(++_state->started == _state->services) {
+            _state->measureStart = std::chrono::steady_clock::now();
+            GetThreadLocalEventQueue().pushEvent<QuitEvent>(getServiceId());
+        }
+        co_return {};
+    }
+
+    void addDependencyInstance(Ichor::ScopedServiceProxy<IScoped*>, IService &) {
+    }
+
+    void removeDependencyInstance(Ichor::ScopedServiceProxy<IScoped*>, IService&) {
+    }
+
+    friend DependencyRegister;
+
+    QuitBenchmarkState *_state;
+};
+
 struct IQuitBase {
 };
 

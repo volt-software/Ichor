@@ -805,6 +805,17 @@ namespace Ichor {
         [[nodiscard]] DependentServicesView getDependentsForService(ServiceIdType svcId) const noexcept;
         [[nodiscard]] std::span<Dependency const> getProvidedInterfacesForService(ServiceIdType svcId) const noexcept;
         [[nodiscard]] TrackersView getTrackersForService(ServiceIdType svcId) const noexcept;
+        /// A required dependency of a service that isn't running, that no provider fills
+        struct MissingDependency final {
+            ServiceIdType service;
+            std::string_view implementationName;
+            std::string_view interfaceName;
+            /// Whether a factory of the interface is registered (registerFactory()), which may be declining the request
+            bool hasFactory;
+        };
+        /// What keeps services from starting: the required dependencies of the services that aren't started (INSTALLED) that nothing fills.
+        /// In the order of the service ids. Diagnostics, it looks at all services.
+        [[nodiscard]] std::vector<MissingDependency> getMissingDependencies() const noexcept;
         /// The services that the factories of svcId (see registerFactory()) created and that are not going away, in the order they were created
         [[nodiscard]] std::vector<ServiceIdType> getServicesCreatedBy(ServiceIdType svcId) const noexcept;
 
@@ -1111,6 +1122,11 @@ namespace Ichor {
         void addDependencyTracker(DependencyTrackerKey key, DependencyTrackerInfo &&info);
         /// Erases the trackers of svcId, those of interfaceHash only if given. The services its factories created are stopped and removed.
         void eraseDependencyTrackers(ServiceIdType svcId, tl::optional<uint64_t> interfaceHash);
+        /// Indexes the providers of interfaceHash by the property of select as well, see _selectedPropertiesByInterface
+        void addSelectedProperty(uint64_t interfaceHash, Select::Label const &label);
+        /// Calls fn(key) for the keys of _providersBySelectedProperty and _selectingDependents that provider mgr is under
+        template <typename Fn>
+        void forEachSelectedPropertyKey(ILifecycleManager const &mgr, Fn &&fn) const;
         /// Adds the entry of svcId in _services, if it is there
         void addServiceTo(ServiceIdType svcId, std::vector<ServiceEntry*> &entries);
         /// Puts entries in the order of _services, without duplicates
@@ -1133,7 +1149,18 @@ namespace Ichor {
             bool removing{}; // it is being stopped and removed
         };
         unordered_map<ServiceIdType, Binding, ServiceIdHash> _bindings{}; // key = bound service
-        unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _dependentsByInterface{}; // key = interface name hash of a requested dependency
+        unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _dependentsByInterface{}; // key = interface name hash of a dependency requested without a Select
+        // Requests with a Select are indexed by what they select: one provider id, or the value of one property (their first Select::where()).
+        // Providers are indexed by the values of the properties that requests of their interfaces select on.
+        struct SelectedProperty final {
+            std::string key;
+            uint64_t typeHash;
+            uint64_t (*hash)(Ichor::v1::any const &) noexcept;
+        };
+        unordered_map<uint64_t, std::vector<SelectedProperty>> _selectedPropertiesByInterface{}; // key = interface name hash. Only grows.
+        unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _providersBySelectedProperty{}; // key = selectedPropertyKey(), unbound providers only
+        unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _selectingDependents{}; // key = selectedPropertyKey() or selectedIdKey()
+        unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _selectingDependentsByInterface{}; // key = interface name hash, for servicesRequesting()
         unordered_map<DependencyTrackerKey, std::vector<DependencyTrackerInfo>, DependencyTrackerKeyHash, std::equal_to<>> _dependencyRequestTrackers{}; // key = interface name hash
         // Each behind its own allocation, so that registering one while another runs doesn't move the running one. They are only removed by events,
         // and when their service stops, never while they are being called.

@@ -14,7 +14,7 @@
 
 // Measures how long quitting takes with many services that each have suspended coroutines, and how many StopServiceEvents and
 // DependencyOfflineEvents that takes. Ideally that's about one of each per service. Also measures coalesced async pushes with many in flight,
-// and starting and quitting many services that each get a logger from a LoggerFactory.
+// and starting and quitting many services that each get a logger from a LoggerFactory, or that each select a provider by a property.
 // With --check, checks that stopping services and coalesced pushes don't get slower with many unrelated coroutines or events waiting, which
 // they would if finding the coroutines of a service or the event to coalesce with were a linear search again. And that starting and quitting
 // take time linear in the number of services, which they wouldn't if matching services with their dependencies looked through all of them.
@@ -81,16 +81,43 @@ namespace {
         std::chrono::nanoseconds quit{};
     };
 
-    StartAndQuit runFactoryServices(uint64_t services) {
+    enum class Kind {
+        FACTORY, // services that each get a logger from a LoggerFactory
+        SELECT, // services that each select a provider by a property
+    };
+
+    [[nodiscard]] char const *describe(Kind kind) {
+        return kind == Kind::FACTORY ? "services with a logger each" : "services selecting a provider each";
+    }
+
+    StartAndQuit runStartAndQuit(Kind kind, uint64_t services) {
         QuitBenchmarkState state{.services = services};
         auto start = std::chrono::steady_clock::now();
         {
             auto queue = std::make_unique<PriorityQueue>();
             auto &dm = queue->getManager();
             dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
-            dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();
-            for(uint64_t i = 0; i < services; i++) {
-                dm.createServiceManager<FactoryUsingService>(stateProperties(state));
+            if(kind == Kind::FACTORY) {
+                dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();
+                for(uint64_t i = 0; i < services; i++) {
+                    dm.createServiceManager<FactoryUsingService>(stateProperties(state));
+                }
+            } else {
+                auto const provider = [&dm](uint64_t scope) {
+                    dm.createServiceManager<ScopedProvider, IScoped>(Properties{{"scope", Ichor::v1::make_any<uint64_t>(scope)}});
+                };
+                // Half of the providers before the services selecting them, half after
+                for(uint64_t i = 0; i < services; i += 2) {
+                    provider(i);
+                }
+                for(uint64_t i = 0; i < services; i++) {
+                    auto props = stateProperties(state);
+                    props.emplace("Scope", Ichor::v1::make_any<uint64_t>(i));
+                    dm.createServiceManager<SelectingService>(std::move(props));
+                }
+                for(uint64_t i = 1; i < services; i += 2) {
+                    provider(i);
+                }
             }
             queue->start(CaptureSigInt);
         }
@@ -99,23 +126,30 @@ namespace {
     }
 
     void runFactory(char const *name, uint64_t services) {
-        auto const times = runFactoryServices(services);
+        auto const times = runStartAndQuit(Kind::FACTORY, services);
         fmt::println("{} start and quit of {:L} services with a logger each from a LoggerFactory: start took {:L} µs, quit took {:L} µs with {:L} peak memory usage",
                      name, services, std::chrono::duration_cast<std::chrono::microseconds>(times.start).count(),
                      std::chrono::duration_cast<std::chrono::microseconds>(times.quit).count(), getPeakRSS());
     }
 
+    void runSelect(char const *name, uint64_t services) {
+        auto const times = runStartAndQuit(Kind::SELECT, services);
+        fmt::println("{} start and quit of {:L} services each selecting one of {:L} providers by a property: start took {:L} µs, quit took {:L} µs with {:L} peak memory usage",
+                     name, services, services, std::chrono::duration_cast<std::chrono::microseconds>(times.start).count(),
+                     std::chrono::duration_cast<std::chrono::microseconds>(times.quit).count(), getPeakRSS());
+    }
+
     /// Starts and quits CHECK_FACTORY_SERVICES and four times as many services, best of three each. Returns whether the time per service of
     /// starting and of quitting at most doubles, or true if this build's timings can't be judged.
-    bool checkLinearInServices(char const *name) {
+    bool checkLinearInServices(char const *name, Kind kind) {
         auto const nsPerService = [](std::chrono::nanoseconds ns, uint64_t services) {
             return static_cast<double>(ns.count()) / static_cast<double>(services);
         };
         std::array<double, 2> startFew{std::numeric_limits<double>::max(), std::numeric_limits<double>::max()};
         std::array<double, 2> startMany = startFew;
         for(uint64_t i = 0; i < 3; i++) {
-            auto const few = runFactoryServices(CHECK_FACTORY_SERVICES);
-            auto const many = runFactoryServices(4 * CHECK_FACTORY_SERVICES);
+            auto const few = runStartAndQuit(kind, CHECK_FACTORY_SERVICES);
+            auto const many = runStartAndQuit(kind, 4 * CHECK_FACTORY_SERVICES);
             startFew[0] = std::min(startFew[0], nsPerService(few.start, CHECK_FACTORY_SERVICES));
             startFew[1] = std::min(startFew[1], nsPerService(few.quit, CHECK_FACTORY_SERVICES));
             startMany[0] = std::min(startMany[0], nsPerService(many.start, 4 * CHECK_FACTORY_SERVICES));
@@ -126,11 +160,11 @@ namespace {
             char const *what = i == 0 ? "start" : "quit";
 #ifdef ICHOR_QUIT_BENCHMARK_CHECK_TIMINGS
             bool const linear = startMany[i] <= 2 * startFew[i];
-            fmt::println("{} {} of services with a logger each: {:.0f} ns per service for {:L}, {:.0f} ns for {:L}: {}", name, what, startFew[i], CHECK_FACTORY_SERVICES,
+            fmt::println("{} {} of {}: {:.0f} ns per service for {:L}, {:.0f} ns for {:L}: {}", name, what, describe(kind), startFew[i], CHECK_FACTORY_SERVICES,
                          startMany[i], 4 * CHECK_FACTORY_SERVICES, linear ? "ok" : "FAILED, more than twice as slow per service");
             ok = ok && linear;
 #else
-            fmt::println("{} {} of services with a logger each: {:.0f} ns per service for {:L}, {:.0f} ns for {:L} (not judged in this build)", name, what, startFew[i],
+            fmt::println("{} {} of {}: {:.0f} ns per service for {:L}, {:.0f} ns for {:L} (not judged in this build)", name, what, describe(kind), startFew[i],
                          CHECK_FACTORY_SERVICES, startMany[i], 4 * CHECK_FACTORY_SERVICES);
 #endif
         }
@@ -209,6 +243,7 @@ int main(int argc, char *argv[]) {
     bool quitOnly{};
     bool coalesceOnly{};
     bool factoryOnly{};
+    bool selectOnly{};
     bool check{};
     uint64_t services{};
     uint64_t coroutines{QUIT_COROUTINES_PER_SERVICE};
@@ -218,6 +253,7 @@ int main(int argc, char *argv[]) {
                | lyra::opt(quitOnly)["-q"]["--quit"]("Only the quit benchmark")
                | lyra::opt(coalesceOnly)["-c"]["--coalesce"]("Only the coalesced async push benchmark")
                | lyra::opt(factoryOnly)["-f"]["--factory"]("Only the start and quit of services that each get a logger from a LoggerFactory")
+               | lyra::opt(selectOnly)["-s"]["--select"]("Only the start and quit of services that each select a provider by a property")
                | lyra::opt(check)["--check"]("Also check that stops and coalesced pushes don't get slower with many unrelated coroutines or events waiting, and that starting and quitting are linear in the number of services, exit code 1 if not")
                | lyra::opt(services, "services")["-n"]["--services"]("Number of services (default: depends on the benchmark)")
                | lyra::opt(coroutines, "coroutines")["-k"]["--coroutines"]("Suspended coroutines per service at quit")
@@ -234,7 +270,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
-    bool const all = !quitOnly && !coalesceOnly && !factoryOnly;
+    bool const all = !quitOnly && !coalesceOnly && !factoryOnly && !selectOnly;
     if(all || quitOnly) {
         runQuit(argv[0], services == 0 ? QUIT_SERVICES_COUNT : services, coroutines);
     }
@@ -244,11 +280,15 @@ int main(int argc, char *argv[]) {
     if(all || factoryOnly) {
         runFactory(argv[0], services == 0 ? FACTORY_SERVICES_COUNT : services);
     }
+    if(all || selectOnly) {
+        runSelect(argv[0], services == 0 ? FACTORY_SERVICES_COUNT : services);
+    }
 
     if(check) {
         bool ok = checkUnaffectedByWaiting(argv[0], "stop and start of a service", [](uint64_t parked) { return runCycles(parked, CHECK_CYCLES); });
         ok = checkUnaffectedByWaiting(argv[0], "coalesced async push", [](uint64_t inFlight) { return runCoalescedPushes(inFlight, CHECK_PUSHES); }) && ok;
-        ok = checkLinearInServices(argv[0]) && ok;
+        ok = checkLinearInServices(argv[0], Kind::FACTORY) && ok;
+        ok = checkLinearInServices(argv[0], Kind::SELECT) && ok;
         if(!ok) {
             return 1;
         }

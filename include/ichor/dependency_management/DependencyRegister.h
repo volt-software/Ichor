@@ -5,6 +5,7 @@
 #include <ichor/stl/NeverAlwaysNull.h>
 #include <ichor/Concepts.h>
 #include <ichor/dependency_management/IService.h>
+#include <ichor/dependency_management/Select.h>
 #include <tl/optional.h>
 
 namespace Ichor {
@@ -16,8 +17,10 @@ namespace Ichor {
 
     struct DependencyRegister final {
 
+        /// Requests Interface. props: properties of the request, which factories and trackers get. select: which providers it takes,
+        /// see Select (any by default).
         template<typename Interface, DerivedTemplated<AdvancedService> Impl>
-        void registerDependency(Impl *svc, DependencyFlags flags, tl::optional<Properties> props = {}) {
+        void registerDependency(Impl *svc, DependencyFlags flags, tl::optional<Properties> props = {}, Select select = {}) {
             static_assert(!std::is_same_v<Interface, Impl>, "Impl and interface need to be separate classes");
             static_assert(!DerivedTemplated<Interface, AdvancedService>, "Interface needs to be a non-service class.");
             // Some weird bug in MSVC
@@ -30,6 +33,7 @@ namespace Ichor {
 #endif
             ICHOR_ASSERT(!_frozen, "registerDependency<{}>() after the service was inserted: dependencies are registered in the constructor", typeName<Interface>());
 
+            _hasSelects = _hasSelects || !select.empty();
             _registrations.emplace(typeNameHash<Interface>(), std::make_tuple(
                     Dependency{typeNameHash<Interface>(), typeName<Interface>(), flags, 0},
                     std::function<void(v1::NeverNull<void*>, IService&)>{[svc](v1::NeverNull<void*> dep, IService& isvc){
@@ -40,7 +44,13 @@ namespace Ichor {
                         ScopedServiceProxy<Interface*> proxy{reinterpret_cast<Interface*>(dep.get()), isvc.getServiceId()};
                         svc->removeDependencyInstance(std::move(proxy), isvc);
                     }},
-                    std::move(props)));
+                    std::move(props),
+                    std::move(select)));
+        }
+
+        template<typename Interface, DerivedTemplated<AdvancedService> Impl>
+        void registerDependency(Impl *svc, DependencyFlags flags, Select select) {
+            registerDependency<Interface>(svc, flags, tl::optional<Properties>{}, std::move(select));
         }
 
         template<typename Interface, Derived<IService> Impl>
@@ -67,7 +77,8 @@ namespace Ichor {
                             svc->template removeDependencyInstance<Interface>(proxy, &isvc);
                         }
                     }},
-                    tl::optional<Properties>{}));
+                    tl::optional<Properties>{},
+                    Select{}));
         }
 
         DependencyRegister() = default;
@@ -79,9 +90,45 @@ namespace Ichor {
 
     private:
         mutable bool _frozen{}; // only bookkeeping about the registrations, which the DependencyManager only has const access to
+        bool _hasSelects{};
     public:
 
-        std::unordered_multimap<uint64_t, std::tuple<Dependency, std::function<void(v1::NeverNull<void*>, IService&)>, std::function<void(v1::NeverNull<void*>, IService&)>, tl::optional<Properties>>> _registrations;
+        std::unordered_multimap<uint64_t, std::tuple<Dependency, std::function<void(v1::NeverNull<void*>, IService&)>, std::function<void(v1::NeverNull<void*>, IService&)>, tl::optional<Properties>, Select>> _registrations;
+
+        /// Whether a registration has a non-empty Select
+        [[nodiscard]] bool hasSelects() const noexcept {
+            return _hasSelects;
+        }
+
+        /// The registration of interface hash that the provider providerId fills: one that takes another provider (not satisfied yet, or
+        /// ALLOW_MULTIPLE) and whose Select matches it. Those with a non-empty Select first, the others would also take providers they don't
+        /// select. end() if there is none. providerProperties() gives the provider's properties, only called for a non-empty Select.
+        template <typename GetProperties>
+        [[nodiscard]]
+        typename decltype(_registrations)::iterator findFor(NameHashType hash, ServiceIdType providerId, GetProperties &&providerProperties) noexcept {
+            auto [first, last] = _registrations.equal_range(hash);
+            auto withoutSelect = _registrations.end();
+
+            for(auto it = first; it != last; ++it) {
+                auto const &dep = std::get<Dependency>(it->second);
+                bool const takes = (dep.flags & DependencyFlags::ALLOW_MULTIPLE) == DependencyFlags::ALLOW_MULTIPLE || dep.satisfied == 0;
+                if(!takes) {
+                    continue;
+                }
+                auto const &select = std::get<Select>(it->second);
+                if(select.empty()) {
+                    if(withoutSelect == _registrations.end()) {
+                        withoutSelect = it;
+                    }
+                    continue;
+                }
+                if(select.matches(providerId, providerProperties())) {
+                    return it;
+                }
+            }
+
+            return withoutSelect;
+        }
 
         /// The DependencyManager indexes the registrations when it inserts the service, registering more afterwards is a bug (checked with hardening)
         void freeze() const noexcept {

@@ -63,7 +63,7 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
                 std::function<void(NeverNull<void*>, IService&)>{},
                 std::function<void(NeverNull<void*>, IService&)>{},
-                tl::optional<Properties>{})
+                tl::optional<Properties>{}, Select{})
             );
         REQUIRE(!f.matches(fm));
         dr._registrations.emplace(
@@ -72,17 +72,7 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
                 std::function<void(NeverNull<void*>, IService&)>{},
                 std::function<void(NeverNull<void*>, IService&)>{},
-                Properties{})
-            );
-        REQUIRE(!f.matches(fm));
-        dr._registrations.clear();
-        dr._registrations.emplace(
-            typeNameHash<Interface1>(),
-            std::make_tuple(
-                Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                Properties{{"TestProp", Ichor::v1::make_any<int>(5)}})
+                Properties{}, Select{})
             );
         REQUIRE(!f.matches(fm));
         dr._registrations.clear();
@@ -92,7 +82,7 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
                 std::function<void(NeverNull<void*>, IService&)>{},
                 std::function<void(NeverNull<void*>, IService&)>{},
-                Properties{{"TestProp", Ichor::v1::make_any<bool>(false)}})
+                Properties{{"TestProp", Ichor::v1::make_any<int>(5)}}, Select{})
             );
         REQUIRE(!f.matches(fm));
         dr._registrations.clear();
@@ -102,7 +92,17 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
                 std::function<void(NeverNull<void*>, IService&)>{},
                 std::function<void(NeverNull<void*>, IService&)>{},
-                Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}})
+                Properties{{"TestProp", Ichor::v1::make_any<bool>(false)}}, Select{})
+            );
+        REQUIRE(!f.matches(fm));
+        dr._registrations.clear();
+        dr._registrations.emplace(
+            typeNameHash<Interface1>(),
+            std::make_tuple(
+                Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
+                std::function<void(NeverNull<void*>, IService&)>{},
+                std::function<void(NeverNull<void*>, IService&)>{},
+                Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}}, Select{})
             );
         REQUIRE(f.matches(fm));
         dr._registrations.clear();
@@ -112,7 +112,7 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
                 Dependency{typeNameHash<Interface2>(), typeName<Interface2>(), DependencyFlags::NONE, 0},
                 std::function<void(NeverNull<void*>, IService&)>{},
                 std::function<void(NeverNull<void*>, IService&)>{},
-                Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}})
+                Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}}, Select{})
             );
         REQUIRE(!f.matches(fm));
     }
@@ -129,7 +129,7 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
                 std::function<void(NeverNull<void*>, IService&)>{},
                 std::function<void(NeverNull<void*>, IService&)>{},
-                tl::optional<Properties>{})
+                tl::optional<Properties>{}, Select{})
             );
         REQUIRE(f.matches(fm));
         dr._registrations.emplace(
@@ -138,17 +138,7 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
                 std::function<void(NeverNull<void*>, IService&)>{},
                 std::function<void(NeverNull<void*>, IService&)>{},
-                Properties{})
-            );
-        REQUIRE(f.matches(fm));
-        dr._registrations.clear();
-        dr._registrations.emplace(
-            typeNameHash<Interface1>(),
-            std::make_tuple(
-                Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                Properties{{"TestProp", Ichor::v1::make_any<int>(5)}})
+                Properties{}, Select{})
             );
         REQUIRE(f.matches(fm));
         dr._registrations.clear();
@@ -158,7 +148,17 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
                 std::function<void(NeverNull<void*>, IService&)>{},
                 std::function<void(NeverNull<void*>, IService&)>{},
-                Properties{{"TestProp", Ichor::v1::make_any<bool>(false)}})
+                Properties{{"TestProp", Ichor::v1::make_any<int>(5)}}, Select{})
+            );
+        REQUIRE(f.matches(fm));
+        dr._registrations.clear();
+        dr._registrations.emplace(
+            typeNameHash<Interface1>(),
+            std::make_tuple(
+                Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
+                std::function<void(NeverNull<void*>, IService&)>{},
+                std::function<void(NeverNull<void*>, IService&)>{},
+                Properties{{"TestProp", Ichor::v1::make_any<bool>(false)}}, Select{})
             );
         REQUIRE(!f.matches(fm));
         dr._registrations.clear();
@@ -168,7 +168,7 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
                 std::function<void(NeverNull<void*>, IService&)>{},
                 std::function<void(NeverNull<void*>, IService&)>{},
-                Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}})
+                Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}}, Select{})
             );
         REQUIRE(f.matches(fm));
         dr._registrations.clear();
@@ -178,7 +178,7 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
                 Dependency{typeNameHash<Interface2>(), typeName<Interface2>(), DependencyFlags::NONE, 0},
                 std::function<void(NeverNull<void*>, IService&)>{},
                 std::function<void(NeverNull<void*>, IService&)>{},
-                Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}})
+                Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}}, Select{})
             );
         REQUIRE(f.matches(fm));
     }

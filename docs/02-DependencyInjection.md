@@ -179,6 +179,23 @@ MyService(DependencyRegister &reg, Properties props) : AdvancedService(std::move
 }
 ```
 
+## Choosing providers
+
+By default a dependency takes any provider of its interface (the first one, or all of them with `ALLOW_MULTIPLE`). A `Select` makes the requesting service choose, by the properties of the providers or by id:
+
+```c++
+MyService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)) {
+    // Only storage with region "eu" that isn't a replica. The values have to have the same type as the properties: "eu" is compared as a std::string.
+    reg.registerDependency<IStorage>(this, DependencyFlags::REQUIRED, Select::where("region", "eu").andWhere("replica", false));
+    // Properties for factories and trackers, and a Select
+    reg.registerDependency<IHostService>(this, DependencyFlags::REQUIRED, Properties{}, Select::serviceId(hostId));
+}
+```
+
+Ichor indexes these, so a service with a `Select` isn't offered every provider of the interface. When a service registers an interface more than once, a provider goes to a registration that selects it before one without a `Select`. A provider's `Filter` (a property named `Filter`, see `ichor/Filter.h`) is the older way for providers to choose their requesters, it still has to match as well.
+
+When services don't start, `DependencyManager::getMissingDependencies()` lists the required dependencies that nothing provides, and whether a factory for them exists.
+
 ## Factories: a service per requester
 
 Normally every service requesting an interface gets the same provider. Sometimes each one needs its own: a logger with its own log level, a connection, a timer factory that knows who it creates timers for. A factory creates them on request. It registers in its `start()`, and only says how to create one:
