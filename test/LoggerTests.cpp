@@ -168,6 +168,20 @@ namespace {
 TEST_CASE("Loggers: SpdlogSeparateFrameworkLogger") {
     auto sink = std::make_shared<CountingSink>();
 
+    SECTION("uses the given LogLevel") {
+        auto props = separateLoggerProperties(sink);
+        props.emplace("LogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE));
+        SpdlogSeparateFrameworkLogger logger{std::move(props)};
+
+        REQUIRE(logger.getLogLevel() == LogLevel::LOG_TRACE);
+    }
+
+    SECTION("keeps its LogLevel without one given") {
+        SpdlogSeparateFrameworkLogger logger{separateLoggerProperties(sink)};
+
+        REQUIRE(logger.getLogLevel() == LogLevel::LOG_WARN);
+    }
+
     SECTION("flushes in error()") {
         SpdlogSeparateFrameworkLogger logger{separateLoggerProperties(sink)};
         IFrameworkLogger *frameworkLogger = &logger;

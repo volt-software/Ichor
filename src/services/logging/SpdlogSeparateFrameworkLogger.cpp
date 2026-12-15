@@ -25,7 +25,7 @@ Ichor::v1::SpdlogSeparateFrameworkLogger::SpdlogSeparateFrameworkLogger(Properti
         _logger = any_cast<ReferenceCountedPointer<spdlog::logger>>(propIt->second);
     }
 
-    if(auto logLevelProp = getProperties().find("LogLevel"); logLevelProp == getProperties().end()) {
+    if(auto logLevelProp = getProperties().find("LogLevel"); logLevelProp != getProperties().end()) {
         setLogLevel(Ichor::v1::any_cast<LogLevel>(logLevelProp->second));
     }
 
