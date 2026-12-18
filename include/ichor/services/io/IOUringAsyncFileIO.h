@@ -34,11 +34,21 @@ namespace Ichor::v1 {
         Task<tl::expected<void, Ichor::StartError>> start() final;
         Task<void> stop() final;
 
-        void recursiveSubmitReadWholeFile(AsyncManualResetEvent &evt, int &res, std::string &contents, uint64_t &sizeLeft, uint64_t offset, uint64_t fileSize, int fd, uint32_t maxSubmissions);
-        UringCallback createNewEventHandlerReadWholeFile(AsyncManualResetEvent &evt, int &res, std::string &contents, uint64_t &sizeLeft, uint64_t fileSize, int fd, uint32_t maxSubmissions, uint64_t offset, char *buf, bool isLastInBatch);
-        void recursiveSubmitCopyFile(AsyncManualResetEvent &evt, int &res, uint64_t &sizeLeft, uint64_t offset, uint64_t fileSize, int fromFd, int toFd, uint32_t maxSubmissions);
-        UringCallback createNewEventHandlerCopyFileReadPart(AsyncManualResetEvent &evt, int &res, uint64_t &sizeLeft, uint64_t fileSize, int fromFd, int toFd, uint32_t maxSubmissions, uint64_t offset, char *buf, bool isLastInBatch);
-        UringCallback createNewEventHandlerCopyFileWritePart(Ichor::AsyncManualResetEvent &evt, int &res, char *buf, bool isLastInBatch);
+        struct Transfer;
+        /// openFlag: O_TRUNC or O_APPEND
+        Task<tl::expected<void, IOError>> writeContents(std::filesystem::path const &file, std::string_view contents, int openFlag);
+        [[nodiscard]] uint32_t partsInParallel(uint64_t fileSize) const noexcept;
+        /// Requests the next part of the file, or finishes one of the transfer's active parts if there is nothing left to do. Don't use transfer
+        /// after calling these: the last part to finish continues the coroutine it belongs to.
+        void readNextPart(Transfer &transfer, char *contents);
+        void copyNextPart(Transfer &transfer, char *buffer);
+        void finishPart(Transfer &transfer) noexcept;
+        void readPart(Transfer &transfer, char *contents, uint64_t offset, uint32_t size);
+        /// Reads size bytes at offset into buffer and then writes them, with more requests if a read or write is shorter
+        void copyPart(Transfer &transfer, char *buffer, uint64_t offset, uint32_t size);
+        /// Writes buffer[written, size) to offset + written, after which the unread bytes of the part that follow still have to be copied
+        void writePart(Transfer &transfer, char *buffer, uint64_t offset, uint32_t written, uint32_t size, uint32_t unread);
+        void failTransfer(Transfer &transfer, int error, std::string_view what);
 
         Ichor::ScopedServiceProxy<IIOUringQueue*> _q {};
         Ichor::ScopedServiceProxy<ILogger*> _logger {};

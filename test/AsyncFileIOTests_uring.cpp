@@ -5,11 +5,15 @@
 #include <ichor/services/logging/CoutLogger.h>
 #include <fstream>
 #include <filesystem>
+#include <ranges>
+#include <ichor/ichor_liburing.h>
 #include <ichor/event_queues/IOUringQueue.h>
 #include <ichor/services/io/IOUringAsyncFileIO.h>
 #include <ichor/stl/LinuxUtils.h>
 #include <catch2/generators/catch_generators.hpp>
 #include "../examples/common/DebugService.h"
+#include <fcntl.h>
+#include <unistd.h>
 
 #define IOIMPL IOUringAsyncFileIO
 #define QIMPL IOUringQueue
@@ -35,6 +39,100 @@ struct AsyncFileIOExpensiveSetup {
 
 namespace {
     tl::optional<Version> emulateKernelVersion;
+
+    /// Every 16 bytes are different, so that it matters where a part of the file ends up. Not a multiple of the buffer size of the service.
+    std::string numberedContents(size_t size) {
+        std::string contents;
+        contents.reserve(size + 16);
+        for(uint64_t i = 0; contents.size() < size; i++) {
+            fmt::format_to(std::back_inserter(contents), "{:015}\n", i);
+        }
+        contents.resize(size);
+        return contents;
+    }
+
+    /// Reads of the file have to come from the disk afterwards, if it is on one: those complete in any order
+    void dropFromPageCache(char const *file) {
+        int const fd = ::open(file, O_RDONLY | O_CLOEXEC);
+        REQUIRE(fd >= 0);
+        REQUIRE(::fsync(fd) == 0);
+        REQUIRE(::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED) == 0);
+        ::close(fd);
+    }
+
+    /// Passes everything on to another queue, but if more than two requests are waiting for completion, the completions are held until all of them
+    /// are there and then given in reverse: io_uring doesn't guarantee an order. (Two are left alone, for requests linked to each other.)
+    class ReversingQueue final : public IIOUringQueue {
+    public:
+        explicit ReversingQueue(IIOUringQueue &queue) : _queue(queue) {}
+        ~ReversingQueue() final = default;
+
+        io_uring_sqe* getSqeWithData(IService *self, UringCallback fun) noexcept final {
+            return getSqeWithData(self->getServiceId(), std::move(fun));
+        }
+        io_uring_sqe* getSqeWithData(ServiceIdType serviceId, UringCallback fun) noexcept final {
+            _callbacks.emplace_back(std::make_unique<UringCallback>(std::move(fun)));
+            _outstanding++;
+            return _queue.getSqeWithData(serviceId, [this, callback = _callbacks.back().get()](io_uring_cqe *cqe) {
+                if(_outstanding > 2) {
+                    _reversing = true;
+                }
+                _held.push_back(Held{.callback = callback, .res = cqe->res});
+                if(_reversing && _held.size() < _outstanding) {
+                    return;
+                }
+                auto held = std::move(_held);
+                _held.clear();
+                _reversing = false;
+                _outstanding = 0;
+                reversed += held.size() > 1 ? 1 : 0;
+                for(auto &completion : held | std::views::reverse) {
+                    io_uring_cqe given{};
+                    given.res = completion.res;
+                    (*completion.callback)(&given);
+                }
+            });
+        }
+
+        [[nodiscard]] v1::NeverNull<io_uring*> getRing() noexcept final { return _queue.getRing(); }
+        [[nodiscard]] unsigned int getMaxEntriesCount() const noexcept final { return _queue.getMaxEntriesCount(); }
+        [[nodiscard]] uint32_t sqeSpaceLeft() const noexcept final { return _queue.sqeSpaceLeft(); }
+        void submitIfNeeded() final { _queue.submitIfNeeded(); }
+        void forceSubmit() final { _queue.forceSubmit(); }
+        void submitAndWait(uint32_t waitNr) final { _queue.submitAndWait(waitNr); }
+        [[nodiscard]] io_uring_sqe* getSqe() noexcept final { return _queue.getSqe(); }
+        [[nodiscard]] v1::Version getKernelVersion() const noexcept final { return _queue.getKernelVersion(); }
+        [[nodiscard]] tl::expected<IOUringBuf, v1::IOError> createProvidedBuffer(unsigned short entries, unsigned int entryBufferSize) noexcept final { return _queue.createProvidedBuffer(entries, entryBufferSize); }
+
+        // Not used for events
+        [[nodiscard]] bool empty() const final { return true; }
+        [[nodiscard]] uint64_t size() const final { return 0; }
+        [[nodiscard]] bool is_running() const noexcept final { return false; }
+        [[nodiscard]] NameHashType get_queue_name_hash() const noexcept final { return typeNameHash<ReversingQueue>(); }
+        bool start(bool) final { return false; }
+
+        uint64_t reversed{}; // how many times completions were reversed
+
+    private:
+        bool shouldQuit() final { return false; }
+        void quit() final {}
+        void pushEventInternal(uint64_t, std::unique_ptr<Event> &&) final { std::terminate(); }
+
+        struct Held final {
+            UringCallback *callback;
+            int res;
+        };
+
+        IIOUringQueue &_queue;
+        std::vector<std::unique_ptr<UringCallback>> _callbacks; // kept until the end of the test
+        std::vector<Held> _held;
+        uint64_t _outstanding{};
+        bool _reversing{};
+    };
+
+    std::ptrdiff_t openFiles() {
+        return std::distance(std::filesystem::directory_iterator{"/proc/self/fd"}, std::filesystem::directory_iterator{});
+    }
 }
 
 TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Reading non-existent file should error") {
@@ -500,6 +598,140 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Copying lar
         auto now = std::chrono::steady_clock::now();
         REQUIRE(now - start < 20s);
     }
+
+    t.join();
+}
+
+TEST_CASE("AsyncFileIOTests_uring: copying and reading keep the contents in order, whatever order requests complete in, and close the files") {
+    bool const reverse = GENERATE(false, true);
+
+    auto version = Ichor::v1::kernelVersion();
+
+    REQUIRE(version);
+    if(version < v1::Version{.major=5, .minor=18, .patch=0}) {
+        SKIP("Kernel version too old to run test.");
+        return;
+    }
+
+    // More than one batch of reads
+    auto const contents = numberedContents(6 * 1024 * 1024 + 12'345);
+    {
+        std::ofstream out("Numbered.txt", std::ios::binary | std::ios::trunc);
+        out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+        out.close();
+        REQUIRE(!out.fail());
+    }
+
+    auto queue = std::make_unique<QIMPL>(500, 100'000'000);
+    auto &dm = queue->getManager();
+    ServiceIdType ioSvcId{};
+    IOIMPL *io{};
+
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
+        auto svc = dm.createServiceManager<IOIMPL, IAsyncFileIO>();
+        io = svc.get();
+        ioSvcId = svc->getServiceId();
+        queue->start(CaptureSigInt);
+    });
+    Ichor::v1::Detail::_local_dm = nullptr;
+
+    // Not on the thread of the other queue: a thread can have one DependencyManager
+    auto const reversingQueue = std::make_unique<ReversingQueue>(*queue);
+    Ichor::v1::Detail::_local_dm = nullptr;
+
+    waitForRunning(dm);
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEventAsync>(ServiceIdType{0}, [&]() -> AsyncGenerator<IchorBehaviour> {
+        auto async_io_svc = dm.getService<IAsyncFileIO>(ioSvcId);
+        if(reverse) {
+            io->addDependencyInstance(Ichor::ScopedServiceProxy<IIOUringQueue*>{reversingQueue.get(), ioSvcId}, *io);
+        }
+        auto const openBefore = openFiles();
+        uint32_t wrongCopies{};
+        uint32_t wrongReads{};
+        for(uint32_t i = 0; i < 10; i++) {
+            dropFromPageCache("Numbered.txt");
+            tl::expected<void, Ichor::v1::IOError> const copied = co_await async_io_svc->first->copyFile("Numbered.txt", "Copy.txt");
+            REQUIRE(copied);
+            {
+                std::ifstream in("Copy.txt", std::ios::binary);
+                std::string const copy{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+                wrongCopies += copy == contents ? 0 : 1;
+            }
+            dropFromPageCache("Numbered.txt");
+            tl::expected<std::string, Ichor::v1::IOError> const read = co_await async_io_svc->first->readWholeFile("Numbered.txt");
+            REQUIRE(read);
+            wrongReads += *read == contents ? 0 : 1;
+        }
+        CHECK(reverse == (reversingQueue->reversed > 0));
+        CHECK(wrongCopies == 0);
+        CHECK(wrongReads == 0);
+        CHECK(openFiles() == openBefore);
+        queue->pushEvent<QuitEvent>(ServiceIdType{0});
+        co_return {};
+    });
+
+    t.join();
+}
+
+TEST_CASE("AsyncFileIOTests_uring: failing copies and writes say so, and leave the destination alone") {
+    auto version = Ichor::v1::kernelVersion();
+
+    REQUIRE(version);
+    if(version < v1::Version{.major=5, .minor=18, .patch=0}) {
+        SKIP("Kernel version too old to run test.");
+        return;
+    }
+
+    auto queue = std::make_unique<QIMPL>(500, 100'000'000);
+    auto &dm = queue->getManager();
+    ServiceIdType ioSvcId{};
+
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
+        ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
+        queue->start(CaptureSigInt);
+    });
+    Ichor::v1::Detail::_local_dm = nullptr;
+
+    waitForRunning(dm);
+    runForOrQueueEmpty(dm);
+
+    queue->pushEvent<RunFunctionEventAsync>(ServiceIdType{0}, [&]() -> AsyncGenerator<IchorBehaviour> {
+        auto &io = *dm.getService<IAsyncFileIO>(ioSvcId)->first;
+        auto const openBefore = openFiles();
+
+        // No co_await inside the assertion macros: gcc 12 also runs it in their unevaluated copy of the expression
+        tl::expected<void, Ichor::v1::IOError> const written = co_await io.writeFile("Existing.txt", "first");
+        REQUIRE(written);
+        tl::expected<void, Ichor::v1::IOError> const appended = co_await io.appendFile("Existing.txt", " second");
+        REQUIRE(appended);
+        tl::expected<void, Ichor::v1::IOError> const missing = co_await io.copyFile("DoesNotExist.txt", "Existing.txt");
+        REQUIRE(!missing);
+        CHECK(missing.error() == IOError::FILE_DOES_NOT_EXIST);
+        tl::expected<std::string, Ichor::v1::IOError> const kept = co_await io.readWholeFile("Existing.txt");
+        // Separately, so that a failure shows what it was
+        REQUIRE(kept);
+        CHECK(*kept == "first second");
+
+        // A device that is always full: opening it works, writing doesn't
+        tl::expected<void, Ichor::v1::IOError> const fullWrite = co_await io.writeFile("/dev/full", "contents");
+        CHECK(!fullWrite);
+        tl::expected<void, Ichor::v1::IOError> const fullAppend = co_await io.appendFile("/dev/full", "contents");
+        CHECK(!fullAppend);
+        tl::expected<void, Ichor::v1::IOError> const fullCopy = co_await io.copyFile("Existing.txt", "/dev/full");
+        CHECK(!fullCopy);
+
+        CHECK(openFiles() == openBefore);
+        queue->pushEvent<QuitEvent>(ServiceIdType{0});
+        co_return {};
+    });
 
     t.join();
 }
