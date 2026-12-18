@@ -6,8 +6,29 @@
 #include <ichor/coroutines/Task.h>
 #include "Dependency.h"
 #include "DependencyRegister.h"
+#include "ServiceMeta.h"
+#include <ichor/Concepts.h>
 
 namespace Ichor {
+    class DependencyManager;
+
+    namespace v1::Detail {
+        /// Gives service the Config in config. Returns false if it doesn't take one at run time, or if config holds something else.
+        template <typename ServiceType>
+        [[nodiscard]] bool updateServiceConfig([[maybe_unused]] ServiceType &service, [[maybe_unused]] Ichor::v1::any &&config) {
+            if constexpr (TakesConfigAtRunTime<ServiceType>) {
+                auto *value = Ichor::v1::any_cast<typename ServiceType::Config *>(&config);
+                if(value == nullptr) {
+                    return false;
+                }
+                service.onConfigChanged(std::move(*value));
+                return true;
+            } else {
+                return false;
+            }
+        }
+    }
+
     /// Type erasure abstract class.
     class ILifecycleManager {
     public:
@@ -38,8 +59,28 @@ namespace Ichor {
         virtual void insertSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, std::function<void(v1::NeverNull<void*>, IService&)>&) = 0;
         virtual void removeSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, std::function<void(v1::NeverNull<void*>, IService&)>&) = 0;
 
+        /// The labels and filter of the service
+        [[nodiscard]] ServiceMeta const & getMeta() const noexcept {
+            return _meta;
+        }
+
+        /// Adds changes to the properties of the service, replacing those with the same keys, and tells the service.
+        /// \return false if it has none
+        virtual bool updateProperties([[maybe_unused]] Properties &&changes) {
+            return false;
+        }
+        /// Gives the service a new Config.
+        /// \return false if it doesn't take one at run time, or if config isn't its Config
+        virtual bool updateConfig([[maybe_unused]] Ichor::v1::any &&config) {
+            return false;
+        }
+
     protected:
         static Task<void> waitForService(ServiceIdType serviceId, uint64_t eventType) noexcept;
         static bool hasDependencyWaiter(ServiceIdType serviceId, uint64_t eventType) noexcept;
+
+        friend DependencyManager; // sets _meta when creating the service
+
+        ServiceMeta _meta{};
     };
 }

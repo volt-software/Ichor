@@ -41,7 +41,7 @@ namespace Ichor::v1::Detail {
                 return ret;
             }
 
-            // With Selects, which registration a provider filled depends on its properties: remembered by dependencyOnline()
+            // With Selects, which registration a provider filled depends on its labels: remembered by dependencyOnline()
             if(_registry.hasSelects()) {
                 if(_filledRegistrations == nullptr) {
                     return ret;
@@ -88,7 +88,7 @@ namespace Ichor::v1::Detail {
 
             bool const hasSelects = _registry.hasSelects();
             for(auto const &interface : dependentService->getInterfaces()) {
-                auto depIt = hasSelects ? _registry.findFor(interface.interfaceNameHash, dependentService->serviceId(), [&dependentService]() -> Properties const & { return dependentService->getProperties(); }) : _registry.find(interface, false);
+                auto depIt = hasSelects ? _registry.findFor(interface.interfaceNameHash, dependentService->serviceId(), dependentService->getMeta().labels()) : _registry.find(interface, false);
 
                 if(depIt == _registry.end()) {
                     continue;
@@ -396,6 +396,15 @@ namespace Ichor::v1::Detail {
 
         [[nodiscard]] Properties const & getProperties() const noexcept final {
             return _service._properties;
+        }
+
+        bool updateProperties(Properties &&changes) final {
+            _service.internalUpdateProperties(std::move(changes));
+            return true;
+        }
+
+        bool updateConfig(Ichor::v1::any &&config) final {
+            return updateServiceConfig(_service, std::move(config));
         }
 
         [[nodiscard]] DependencyRegister const * getDependencyRegistry() const noexcept final {

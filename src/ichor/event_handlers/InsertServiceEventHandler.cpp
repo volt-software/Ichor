@@ -27,11 +27,7 @@ void Ichor::DependencyManager::injectActiveProviders(ILifecycleManager &svc, uin
     for (auto *entry : activeProvidersFor(svc, onlyMissing)) {
         auto const key = entry->first;
         auto &mgr = entry->second;
-        auto const filterProp = mgr->getProperties().find("Filter");
-        const Filter *filter = nullptr;
-        if (filterProp != cend(mgr->getProperties())) {
-            filter = Ichor::v1::any_cast<Filter const *>(&filterProp->second);
-        }
+        auto const *filter = mgr->getMeta().filter();
 
         if (filter != nullptr && !filter->compareTo(svc)) {
             INTERNAL_DEBUG("injectActiveProviders {}:{} can be interested in {}:{} but rejected by its filter '{}'", svc.serviceId(), svc.implementationName(), key, mgr->implementationName(), filter->getDescription());

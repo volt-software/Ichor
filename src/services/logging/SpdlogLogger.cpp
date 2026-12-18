@@ -70,6 +70,10 @@ void Ichor::v1::SpdlogLogger::setLogLevel(LogLevel level) noexcept {
     _level = level;
 }
 
+void Ichor::v1::SpdlogLogger::onPropertiesChanged(Properties const &changed) {
+    setLogLevel(getPropertyOr<LogLevel>(changed, "LogLevel", getLogLevel()));
+}
+
 Ichor::LogLevel Ichor::v1::SpdlogLogger::getLogLevel() const noexcept {
     return _level;
 }

@@ -18,6 +18,8 @@ namespace Ichor::v1 {
         [[nodiscard]] LogLevel getLogLevel() const noexcept final;
 
     private:
+        void onPropertiesChanged(Properties const &changed) final;
+
         LogLevel _level{LogLevel::LOG_WARN};
     };
 }

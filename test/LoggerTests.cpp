@@ -77,7 +77,7 @@ namespace {
 }
 
 TEST_CASE("Loggers: CoutFrameworkLogger flushes std::cout in error()") {
-    CoutFrameworkLogger logger{};
+    CoutFrameworkLogger logger{Properties{}};
     IFrameworkLogger *frameworkLogger = &logger;
 
     auto const syncs = coutSyncsOf(frameworkLogger);

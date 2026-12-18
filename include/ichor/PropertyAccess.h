@@ -16,7 +16,7 @@ namespace Ichor::v1 {
     }
 
     /// The value of property key, which has to be there as a T: terminates with the key in the message otherwise. Unlike
-    /// any_cast<T>(props["key"]), it doesn't insert an empty value for a missing key, which properties can't get after the service is created.
+    /// any_cast<T>(props["key"]), it doesn't insert an empty value for a missing key.
     template <typename T>
     [[nodiscard]] T const & getProperty(Properties const &props, std::string_view key) noexcept {
         auto const *value = findProperty<T>(props, key);

@@ -61,6 +61,16 @@ private:
                 ICHOR_EMERGENCY_LOG2(_logger, "\t\tProperty {} value {} size {} type {}", key, val, val.get_size(), val.type_name());
             }
 
+            if(auto const meta = GetThreadLocalManager().getServiceMeta(svc->getServiceId()); meta) {
+                ICHOR_EMERGENCY_LOG1(_logger, "\tLabels:");
+                for(auto &[key, val] : (*meta)->labels()) {
+                    ICHOR_EMERGENCY_LOG2(_logger, "\t\tLabel {} value {} type {}", key, val, val.type_name());
+                }
+                if(auto const *filter = (*meta)->filter(); filter != nullptr) {
+                    ICHOR_EMERGENCY_LOG2(_logger, "\tFilter: {}", *filter);
+                }
+            }
+
             auto deps = GetThreadLocalManager().getDependencyRequestsForService(svc->getServiceId());
             ICHOR_EMERGENCY_LOG1(_logger, "\tDependencies:");
             for(auto &dep : deps) {

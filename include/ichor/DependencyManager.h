@@ -27,7 +27,6 @@ using namespace std::chrono_literals;
 
 namespace Ichor {
     class CommunicationChannel;
-    class Filter;
     class BaseEventQueue;
     struct RunFunctionEvent;
     struct RunFunctionEventAsync;
@@ -348,7 +347,7 @@ namespace Ichor {
         requires ImplementsAll<Impl, Interfaces...>
 #endif
         v1::ServiceProtectedPointer<Impl> createServiceManager() {
-            return internalCreateServiceManager<Impl, Impl, Interfaces...>(Properties{});
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(Properties{}, ServiceMeta{});
         }
 
         template<DerivedTemplated<AdvancedService> Impl, typename... Interfaces>
@@ -357,19 +356,56 @@ namespace Ichor {
         requires ImplementsAll<Impl, Interfaces...>
 #endif
         v1::ServiceProtectedPointer<Impl> createServiceManager(Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), priority);
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), ServiceMeta{}, priority);
+        }
+
+        /// Creates a service with metadata: labels other services select it by, and/or a filter for which services it is offered to. The properties
+        /// can be left out. (Those overloads deduce the type of meta, so that a {} argument still means Properties.)
+        template<DerivedTemplated<AdvancedService> Impl, typename... Interfaces>
+        // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
+#if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+        requires ImplementsAll<Impl, Interfaces...>
+#endif
+        v1::ServiceProtectedPointer<Impl> createServiceManager(Properties&& properties, ServiceMeta&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), std::move(meta), priority);
+        }
+
+        template<DerivedTemplated<AdvancedService> Impl, typename... Interfaces>
+        // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
+#if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+        requires ImplementsAll<Impl, Interfaces...>
+#endif
+        v1::ServiceProtectedPointer<Impl> createServiceManager(std::same_as<ServiceMeta> auto&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(Properties{}, std::forward<decltype(meta)>(meta), priority);
         }
 
         /// Creates a service with typed configuration: it declares `using Config = ...;` and is constructed with
-        /// Impl(DependencyRegister&, Properties, Config), or Impl(Properties, Config) without dependencies. The properties are for what Ichor
-        /// reads, such as a Filter.
+        /// Impl(DependencyRegister&, Properties, Config), or Impl(Properties, Config) without dependencies.
         template<DerivedTemplated<AdvancedService> Impl, typename... Interfaces>
         // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...> && HasConfig<Impl>
 #endif
         v1::ServiceProtectedPointer<Impl> createServiceManager(typename Impl::Config config, Properties&& properties = {}, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), priority, std::move(config));
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), ServiceMeta{}, priority, std::move(config));
+        }
+
+        template<DerivedTemplated<AdvancedService> Impl, typename... Interfaces>
+        // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
+#if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+        requires ImplementsAll<Impl, Interfaces...> && HasConfig<Impl>
+#endif
+        v1::ServiceProtectedPointer<Impl> createServiceManager(typename Impl::Config config, std::same_as<ServiceMeta> auto&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(Properties{}, std::forward<decltype(meta)>(meta), priority, std::move(config));
+        }
+
+        template<DerivedTemplated<AdvancedService> Impl, typename... Interfaces>
+        // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
+#if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+        requires ImplementsAll<Impl, Interfaces...> && HasConfig<Impl>
+#endif
+        v1::ServiceProtectedPointer<Impl> createServiceManager(typename Impl::Config config, Properties&& properties, ServiceMeta&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), std::move(meta), priority, std::move(config));
         }
 
         /// Creates a service that is only offered to requester, and that is stopped and removed when requester is removed.
@@ -381,7 +417,7 @@ namespace Ichor {
         requires ImplementsAll<Impl, Interfaces...>
 #endif
         v1::ServiceProtectedPointer<Impl> createServiceManagerFor(ServiceIdType requester, Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            Impl *svc = internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), priority).get();
+            Impl *svc = serviceOf(internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), ServiceMeta{}, priority));
             bindNewService(svc->getServiceId(), requester, nullptr, ServiceIdType{0});
             return v1::ServiceProtectedPointer<Impl>{svc};
         }
@@ -392,7 +428,7 @@ namespace Ichor {
         requires ImplementsAll<Impl, Interfaces...>
 #endif
         v1::ServiceProtectedPointer<IService> createServiceManagerFor(ServiceIdType requester, Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            IService *svc = createConstructorInjectorServiceManager<Impl, Interfaces...>(std::move(properties), priority).get();
+            IService *svc = serviceOf(createConstructorInjectorServiceManager<Impl, Interfaces...>(std::move(properties), priority));
             bindNewService(svc->getServiceId(), requester, nullptr, ServiceIdType{0});
             return v1::ServiceProtectedPointer<IService>{svc};
         }
@@ -420,8 +456,39 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...>
 #endif
-        v1::ServiceProtectedPointer<IService> createConstructorInjectorServiceManager(Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return internalCreateServiceManager<ConstructorInjectionService<Impl>, IService, Interfaces...>(std::move(properties), priority);
+        v1::ServiceProtectedPointer<IService> createServiceManager(Properties&& properties, ServiceMeta&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+            return createConstructorInjectorServiceManager<Impl, Interfaces...>(std::move(properties), priority, std::move(meta));
+        }
+
+        template<typename Impl, typename... Interfaces>
+        // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
+#if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+        requires ImplementsAll<Impl, Interfaces...>
+#endif
+        v1::ServiceProtectedPointer<IService> createServiceManager(std::same_as<ServiceMeta> auto&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+            return createConstructorInjectorServiceManager<Impl, Interfaces...>(Properties{}, priority, std::forward<decltype(meta)>(meta));
+        }
+
+        template<typename Impl, typename... Interfaces>
+        // msvc compiler bug, see https://developercommunity.visualstudio.com/t/c20-Friend-definition-of-class-with-re/10197302
+#if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+        requires ImplementsAll<Impl, Interfaces...>
+#endif
+        v1::ServiceProtectedPointer<IService> createConstructorInjectorServiceManager(Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY, ServiceMeta&& meta = {}) {
+            return internalCreateServiceManager<ConstructorInjectionService<Impl>, IService, Interfaces...>(std::move(properties), std::move(meta), priority);
+        }
+
+        /// Adds changes to the properties (settings) of service id, replacing those with the same keys, and calls its onPropertiesChanged(). It happens
+        /// in an UpdatePropertiesEvent on the event loop of this DependencyManager, so this can be called from any thread.
+        void updateProperties(ServiceIdType id, Properties changes, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+            _eventQueue.pushPrioritisedEvent<UpdatePropertiesEvent>(id, priority, id, std::move(changes));
+        }
+
+        /// Gives service id, an Impl, a new Config: calls its `void onConfigChanged(Config)`, which has to be public. It happens in an
+        /// UpdateConfigEvent on the event loop of this DependencyManager, so this can be called from any thread.
+        template <TakesConfigAtRunTime Impl>
+        void updateConfig(ServiceIdType id, typename Impl::Config config, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
+            _eventQueue.pushPrioritisedEvent<UpdateConfigEvent>(id, priority, id, Ichor::v1::make_unformattable_any<typename Impl::Config>(std::move(config)));
         }
 
         /// Push event into event loop with the default priority asynchronously
@@ -720,6 +787,9 @@ namespace Ichor {
         [[nodiscard]] tl::optional<v1::NeverNull<const IService*>> getIService(Uuid id) const noexcept;
 
 
+        /// The labels and filter of service id, if it exists. Valid until it is removed.
+        [[nodiscard]] tl::optional<v1::NeverNull<ServiceMeta const*>> getServiceMeta(ServiceIdType id) const noexcept;
+
         template <typename Interface>
         [[nodiscard]] tl::optional<std::pair<Interface*, IService*>> getService(ServiceIdType id) const noexcept {
             if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
@@ -868,10 +938,17 @@ namespace Ichor {
     private:
         /// extra: further constructor arguments of Impl, its Config if it has one
         template<typename Impl, typename ReturnImpl, typename... Interfaces, typename... Extra>
-        v1::ServiceProtectedPointer<ReturnImpl> internalCreateServiceManager(Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY, Extra&&... extra) {
+        v1::ServiceProtectedPointer<ReturnImpl> internalCreateServiceManager(Properties&& properties, ServiceMeta&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY, Extra&&... extra) {
             if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
                 if (_started.load(std::memory_order_acquire) && this != v1::Detail::_local_dm) [[unlikely]] {
                     ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
+                    std::terminate();
+                }
+            }
+            if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
+                // Until ServiceMeta, it was a property. Without this check, the service would be offered to all services.
+                if (auto const filter = properties.find("Filter"); filter != properties.end() && filter->second.type_hash() == typeNameHash<Filter>()) [[unlikely]] {
+                    ICHOR_EMERGENCY_LOG1(_logger, "Ichor doesn't read a Filter from the properties of a service, give the service a ServiceMeta with that filter instead");
                     std::terminate();
                 }
             }
@@ -879,6 +956,7 @@ namespace Ichor {
                 static_assert(!std::is_default_constructible_v<Impl>, "Cannot have a dependencies constructor and a default constructor simultaneously.");
                 static_assert(!RequestsProperties<Impl>, "Cannot have a dependencies constructor and a properties constructor simultaneously.");
                 auto cmpMgr = v1::Detail::DependencyLifecycleManager<Impl>::template create<>(std::forward<Properties>(properties), InterfacesList<Interfaces...>, std::forward<Extra>(extra)...);
+                cmpMgr->_meta = std::move(meta);
                 auto serviceId = cmpMgr->serviceId();
 
                 if constexpr (sizeof...(Interfaces) > 0) {
@@ -924,6 +1002,7 @@ namespace Ichor {
             } else {
                 static_assert(!(std::is_default_constructible_v<Impl> && RequestsProperties<Impl>), "Cannot have a properties constructor and a default constructor simultaneously.");
                 auto cmpMgr = v1::Detail::LifecycleManager<Impl, Interfaces...>::template create<>(std::forward<Properties>(properties), InterfacesList<Interfaces...>, std::forward<Extra>(extra)...);
+                cmpMgr->_meta = std::move(meta);
                 auto serviceId = cmpMgr->serviceId();
 
                 if constexpr (sizeof...(Interfaces) > 0) {
@@ -956,6 +1035,12 @@ namespace Ichor {
                     return v1::ServiceProtectedPointer{impl};
                 }
             }
+        }
+
+        /// The service lives longer than the pointer to it, which the lifetime annotations of ServiceProtectedPointer don't know
+        template <typename T>
+        [[nodiscard]] static T *serviceOf(v1::ServiceProtectedPointer<T> const &svc) noexcept {
+            return svc.get();
         }
 
         /// Convenience function to log adding of services
@@ -1027,6 +1112,8 @@ namespace Ichor {
         void handleEvent(StopServiceEvent &evt, ProcessEventContext &ctx);
         void handleEvent(StartServiceEvent &evt, ProcessEventContext &ctx);
         void handleEvent(RemoveServiceEvent &evt, ProcessEventContext &ctx);
+        void handleEvent(UpdatePropertiesEvent &evt, ProcessEventContext &ctx);
+        void handleEvent(UpdateConfigEvent &evt, ProcessEventContext &ctx);
         void handleEvent(RemoveEventHandlerEvent &evt, ProcessEventContext &ctx);
         void handleEvent(RemoveEventInterceptorEvent &evt, ProcessEventContext &ctx);
         void handleEvent(AddTrackerEvent &evt, ProcessEventContext &ctx);
@@ -1133,11 +1220,11 @@ namespace Ichor {
         void addDependencyTracker(DependencyTrackerKey key, DependencyTrackerInfo &&info);
         /// Erases the trackers of svcId, those of interfaceHash only if given. The services its factories created are stopped and removed.
         void eraseDependencyTrackers(ServiceIdType svcId, tl::optional<uint64_t> interfaceHash);
-        /// Indexes the providers of interfaceHash by the property of select as well, see _selectedPropertiesByInterface
-        void addSelectedProperty(uint64_t interfaceHash, Select::Label const &label);
-        /// Calls fn(key) for the keys of _providersBySelectedProperty and _selectingDependents that provider mgr is under
+        /// Indexes the providers of interfaceHash by that label as well, see _selectedLabelsByInterface
+        void addSelectedLabel(uint64_t interfaceHash, Select::Label const &label);
+        /// Calls fn(key) for the keys of _providersBySelectedLabel and _selectingDependents that provider mgr is under
         template <typename Fn>
-        void forEachSelectedPropertyKey(ILifecycleManager const &mgr, Fn &&fn) const;
+        void forEachSelectedLabelKey(ILifecycleManager const &mgr, Fn &&fn) const;
         /// Adds the entry of svcId in _services, if it is there
         void addServiceTo(ServiceIdType svcId, std::vector<ServiceEntry*> &entries);
         /// Puts entries in the order of _services, without duplicates
@@ -1146,8 +1233,8 @@ namespace Ichor {
         unordered_map<ServiceIdType, std::unique_ptr<ILifecycleManager>, ServiceIdHash> _services{}; // key = service id
         static_assert(std::contiguous_iterator<decltype(_services)::iterator>, "the order of _services is the order of the addresses of its entries, which decides the order dependencies are offered in, see inServicesOrder()");
         // Which services can be interested in each other, so that inserting a service or one coming online doesn't look through all services.
-        // A bound service (see Binding) is only in _providersForService, under each service it is offered to. Dependencies and a Filter
-        // are read when a service is inserted, its properties can't change afterwards.
+        // A bound service (see Binding) is only in _providersForService, under each service it is offered to. Dependencies and the
+        // ServiceMeta are read when a service is inserted, they can't change afterwards.
         unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _providersByInterface{}; // key = interface name hash
         unordered_map<ServiceIdType, std::vector<ServiceIdType>, ServiceIdHash> _providersForService{}; // key = a service bound services are offered to, value = those, usually one
         /// A service that is only offered to some services: created by a factory or with createServiceManagerFor() for them, or with a Filter
@@ -1161,16 +1248,16 @@ namespace Ichor {
         };
         unordered_map<ServiceIdType, Binding, ServiceIdHash> _bindings{}; // key = bound service
         unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _dependentsByInterface{}; // key = interface name hash of a dependency requested without a Select
-        // Requests with a Select are indexed by what they select: one provider id, or the value of one property (their first Select::where()).
-        // Providers are indexed by the values of the properties that requests of their interfaces select on.
-        struct SelectedProperty final {
+        // Requests with a Select are indexed by what they select: one provider id, or the value of one label (their first Select::where()).
+        // Providers are indexed by the values of the labels that requests of their interfaces select on.
+        struct SelectedLabel final {
             std::string key;
             uint64_t typeHash;
             uint64_t (*hash)(Ichor::v1::any const &) noexcept;
         };
-        unordered_map<uint64_t, std::vector<SelectedProperty>> _selectedPropertiesByInterface{}; // key = interface name hash. Only grows.
-        unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _providersBySelectedProperty{}; // key = selectedPropertyKey(), unbound providers only
-        unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _selectingDependents{}; // key = selectedPropertyKey() or selectedIdKey()
+        unordered_map<uint64_t, std::vector<SelectedLabel>> _selectedLabelsByInterface{}; // key = interface name hash. Only grows.
+        unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _providersBySelectedLabel{}; // key = selectedLabelKey(), unbound providers only
+        unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _selectingDependents{}; // key = selectedLabelKey() or selectedIdKey()
         unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _selectingDependentsByInterface{}; // key = interface name hash, for servicesRequesting()
         unordered_map<DependencyTrackerKey, std::vector<DependencyTrackerInfo>, DependencyTrackerKeyHash, std::equal_to<>> _dependencyRequestTrackers{}; // key = interface name hash
         // Each behind its own allocation, so that registering one while another runs doesn't move the running one. They are only removed by events,

@@ -29,6 +29,16 @@ public:
                 ICHOR_LOG_INFO(_logger, "\t\tProperty {} value {} size {} type {}", key, val, val.get_size(), val.type_name());
             }
 
+            if(auto const meta = dm->getServiceMeta(svc->getServiceId()); meta) {
+                ICHOR_LOG_INFO(_logger, "\tLabels:");
+                for(auto &[key, val] : (*meta)->labels()) {
+                    ICHOR_LOG_INFO(_logger, "\t\tLabel {} value {} type {}", key, val, val.type_name());
+                }
+                if(auto const *filter = (*meta)->filter(); filter != nullptr) {
+                    ICHOR_LOG_INFO(_logger, "\tFilter: {}", *filter);
+                }
+            }
+
             auto deps = dm->getDependencyRequestsForService(svc->getServiceId());
             ICHOR_LOG_INFO(_logger, "\tDependencies:");
             for(auto &dep : deps) {

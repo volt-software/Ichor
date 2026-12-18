@@ -90,6 +90,10 @@ void Ichor::v1::CoutLogger::setLogLevel(LogLevel level) noexcept {
     _level = level;
 }
 
+void Ichor::v1::CoutLogger::onPropertiesChanged(Properties const &changed) {
+    setLogLevel(getPropertyOr<LogLevel>(changed, "LogLevel", getLogLevel()));
+}
+
 Ichor::LogLevel Ichor::v1::CoutLogger::getLogLevel() const noexcept {
     return _level;
 }

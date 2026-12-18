@@ -100,6 +100,8 @@ bool Ichor::DependencyManager::handleInternalEvent(uint64_t evtType, ProcessEven
         case StopServiceEvent::TYPE: handleEvent(static_cast<StopServiceEvent &>(evt), ctx); return true;
         case StartServiceEvent::TYPE: handleEvent(static_cast<StartServiceEvent &>(evt), ctx); return true;
         case RemoveServiceEvent::TYPE: handleEvent(static_cast<RemoveServiceEvent &>(evt), ctx); return true;
+        case UpdatePropertiesEvent::TYPE: handleEvent(static_cast<UpdatePropertiesEvent &>(evt), ctx); return true;
+        case UpdateConfigEvent::TYPE: handleEvent(static_cast<UpdateConfigEvent &>(evt), ctx); return true;
         case RemoveEventHandlerEvent::TYPE: handleEvent(static_cast<RemoveEventHandlerEvent &>(evt), ctx); return true;
         case RemoveEventInterceptorEvent::TYPE: handleEvent(static_cast<RemoveEventInterceptorEvent &>(evt), ctx); return true;
         case AddTrackerEvent::TYPE: handleEvent(static_cast<AddTrackerEvent &>(evt), ctx); return true;
@@ -225,27 +227,12 @@ void Ichor::DependencyManager::addInternalServiceManager(std::unique_ptr<ILifecy
 }
 
 namespace {
-    // The only service the Filter property of mgr can match, if there is one
-    [[nodiscard]] tl::optional<Ichor::ServiceIdType> onlyServiceOfFilter(Ichor::ILifecycleManager const &mgr) noexcept {
-        auto const filterProp = mgr.getProperties().find("Filter");
-        if(filterProp == cend(mgr.getProperties())) {
-            return {};
-        }
-        auto const *filter = Ichor::v1::any_cast<Ichor::Filter const *>(&filterProp->second);
-        if(filter == nullptr) {
-            return {};
-        }
-        return filter->onlyMatchingServiceId();
-    }
-}
-
-namespace {
     [[nodiscard]] uint64_t mixKeys(uint64_t a, uint64_t b) noexcept {
         return ankerl::unordered_dense::detail::wyhash::mix(a, b);
     }
 
-    /// The key of the providers of interfaceHash whose property key holds a value of type typeHash with hash valueHash
-    [[nodiscard]] uint64_t selectedPropertyKey(uint64_t interfaceHash, std::string_view key, uint64_t typeHash, uint64_t valueHash) noexcept {
+    /// The key of the providers of interfaceHash whose label key holds a value of type typeHash with hash valueHash
+    [[nodiscard]] uint64_t selectedLabelKey(uint64_t interfaceHash, std::string_view key, uint64_t typeHash, uint64_t valueHash) noexcept {
         return mixKeys(mixKeys(mixKeys(interfaceHash, ankerl::unordered_dense::hash<std::string_view>{}(key)), typeHash), valueHash);
     }
 
@@ -260,7 +247,7 @@ namespace {
             return selectedIdKey(*id);
         }
         auto const &label = select.labels().front();
-        return selectedPropertyKey(interfaceHash, label.key, label.typeHash, label.hash(label.value));
+        return selectedLabelKey(interfaceHash, label.key, label.typeHash, label.hash(label.value));
     }
 
     template <typename Map>
@@ -275,32 +262,35 @@ namespace {
 }
 
 template <typename Fn>
-void Ichor::DependencyManager::forEachSelectedPropertyKey(ILifecycleManager const &mgr, Fn &&fn) const {
-    // Without requests selecting on properties, also with a manager without properties (IServiceInterestedLifecycleManager)
-    if(_selectedPropertiesByInterface.empty()) {
+void Ichor::DependencyManager::forEachSelectedLabelKey(ILifecycleManager const &mgr, Fn &&fn) const {
+    // Without requests selecting on labels
+    if(_selectedLabelsByInterface.empty()) {
         return;
     }
-    auto const &props = mgr.getProperties();
+    auto const &labels = mgr.getMeta().labels();
+    if(labels.empty()) {
+        return;
+    }
     for(auto const &intf : mgr.getInterfaces()) {
-        auto const selected = _selectedPropertiesByInterface.find(intf.interfaceNameHash);
-        if(selected == _selectedPropertiesByInterface.end()) {
+        auto const selected = _selectedLabelsByInterface.find(intf.interfaceNameHash);
+        if(selected == _selectedLabelsByInterface.end()) {
             continue;
         }
-        for(auto const &property : selected->second) {
-            auto const value = props.find(property.key);
-            if(value != props.end() && value->second.type_hash() == property.typeHash) {
-                fn(selectedPropertyKey(intf.interfaceNameHash, property.key, property.typeHash, property.hash(value->second)));
+        for(auto const &label : selected->second) {
+            auto const value = labels.find(label.key);
+            if(value != labels.end() && value->second.type_hash() == label.typeHash) {
+                fn(selectedLabelKey(intf.interfaceNameHash, label.key, label.typeHash, label.hash(value->second)));
             }
         }
     }
 }
 
-void Ichor::DependencyManager::addSelectedProperty(uint64_t interfaceHash, Select::Label const &label) {
-    auto &selected = _selectedPropertiesByInterface[interfaceHash];
-    if(std::ranges::any_of(selected, [&label](SelectedProperty const &property) { return property.key == label.key && property.typeHash == label.typeHash; })) {
+void Ichor::DependencyManager::addSelectedLabel(uint64_t interfaceHash, Select::Label const &label) {
+    auto &selected = _selectedLabelsByInterface[interfaceHash];
+    if(std::ranges::any_of(selected, [&label](SelectedLabel const &other) { return other.key == label.key && other.typeHash == label.typeHash; })) {
         return;
     }
-    selected.push_back(SelectedProperty{.key = label.key, .typeHash = label.typeHash, .hash = label.hash});
+    selected.push_back(SelectedLabel{.key = label.key, .typeHash = label.typeHash, .hash = label.hash});
 
     // The providers inserted before the first request selecting on it
     auto const providers = _providersByInterface.find(interfaceHash);
@@ -312,10 +302,10 @@ void Ichor::DependencyManager::addSelectedProperty(uint64_t interfaceHash, Selec
         if(provider == _services.end()) {
             continue;
         }
-        auto const &props = provider->second->getProperties();
-        auto const value = props.find(label.key);
-        if(value != props.end() && value->second.type_hash() == label.typeHash) {
-            _providersBySelectedProperty[selectedPropertyKey(interfaceHash, label.key, label.typeHash, label.hash(value->second))].insert(id);
+        auto const &labels = provider->second->getMeta().labels();
+        auto const value = labels.find(label.key);
+        if(value != labels.end() && value->second.type_hash() == label.typeHash) {
+            _providersBySelectedLabel[selectedLabelKey(interfaceHash, label.key, label.typeHash, label.hash(value->second))].insert(id);
         }
     }
 }
@@ -326,7 +316,8 @@ void Ichor::DependencyManager::indexService(ILifecycleManager const &mgr) {
     if(!mgr.getInterfaces().empty()) {
         auto binding = _bindings.find(svcId);
         if(binding == _bindings.end()) {
-            if(auto const onlyFor = onlyServiceOfFilter(mgr); onlyFor) {
+            auto const *filter = mgr.getMeta().filter();
+            if(auto const onlyFor = filter == nullptr ? tl::optional<ServiceIdType>{} : filter->onlyMatchingServiceId(); onlyFor) {
                 binding = _bindings.emplace(svcId, Binding{.requesters = {*onlyFor}}).first;
             }
         }
@@ -339,8 +330,8 @@ void Ichor::DependencyManager::indexService(ILifecycleManager const &mgr) {
             for(auto const &intf : mgr.getInterfaces()) {
                 _providersByInterface[intf.interfaceNameHash].insert(svcId);
             }
-            forEachSelectedPropertyKey(mgr, [this, svcId](uint64_t key) {
-                _providersBySelectedProperty[key].insert(svcId);
+            forEachSelectedLabelKey(mgr, [this, svcId](uint64_t key) {
+                _providersBySelectedLabel[key].insert(svcId);
             });
         }
     }
@@ -354,7 +345,7 @@ void Ichor::DependencyManager::indexService(ILifecycleManager const &mgr) {
                 continue;
             }
             if(!select.selectedServiceId()) {
-                addSelectedProperty(interfaceHash, select.labels().front());
+                addSelectedLabel(interfaceHash, select.labels().front());
             }
             _selectingDependents[selectKey(interfaceHash, select)].insert(svcId);
             _selectingDependentsByInterface[interfaceHash].insert(svcId);
@@ -382,9 +373,9 @@ void Ichor::DependencyManager::unindexService(ILifecycleManager const &mgr) {
         for(auto const &intf : mgr.getInterfaces()) {
             eraseFromIndex(_providersByInterface, intf.interfaceNameHash, svcId);
         }
-        // _selectedPropertiesByInterface only grows: the same keys as when it was indexed, plus those it was added under later
-        forEachSelectedPropertyKey(mgr, [this, svcId](uint64_t key) {
-            eraseFromIndex(_providersBySelectedProperty, key, svcId);
+        // _selectedLabelsByInterface only grows: the same keys as when it was indexed, plus those it was added under later
+        forEachSelectedLabelKey(mgr, [this, svcId](uint64_t key) {
+            eraseFromIndex(_providersBySelectedLabel, key, svcId);
         });
     }
 
@@ -408,8 +399,8 @@ void Ichor::DependencyManager::clearServices() noexcept {
     _providersForService.clear();
     _bindings.clear();
     _dependentsByInterface.clear();
-    _selectedPropertiesByInterface.clear();
-    _providersBySelectedProperty.clear();
+    _selectedLabelsByInterface.clear();
+    _providersBySelectedLabel.clear();
     _selectingDependents.clear();
     _selectingDependentsByInterface.clear();
 }
@@ -626,7 +617,7 @@ std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::a
                     add(*id);
                 }
             } else {
-                addAll(_providersBySelectedProperty, selectKey(interfaceHash, select));
+                addAll(_providersBySelectedLabel, selectKey(interfaceHash, select));
             }
         }
     }
@@ -663,7 +654,7 @@ std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::p
     }
     if(!_selectingDependents.empty()) {
         addAll(_selectingDependents, selectedIdKey(mgr.serviceId()));
-        forEachSelectedPropertyKey(mgr, [this, &addAll](uint64_t key) {
+        forEachSelectedLabelKey(mgr, [this, &addAll](uint64_t key) {
             addAll(_selectingDependents, key);
         });
     }
@@ -1217,6 +1208,23 @@ void Ichor::DependencyManager::runForOrQueueEmpty(std::chrono::milliseconds ms) 
     }
 
     return svc->second->getIService();
+}
+
+tl::optional<Ichor::v1::NeverNull<Ichor::ServiceMeta const*>> Ichor::DependencyManager::getServiceMeta(ServiceIdType id) const noexcept {
+    if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
+        if (this != Ichor::v1::Detail::_local_dm) [[unlikely]] {
+            ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
+            std::terminate();
+        }
+    }
+
+    auto const svc = _services.find(id);
+
+    if(svc == _services.end()) {
+        return {};
+    }
+
+    return v1::NeverNull<ServiceMeta const*>{&svc->second->getMeta()};
 }
 
 tl::optional<Ichor::v1::NeverNull<const Ichor::IService*>> Ichor::DependencyManager::getIService(Uuid id) const noexcept {

@@ -121,6 +121,42 @@ namespace Ichor {
         static constexpr std::string_view NAME = typeName<StopServiceEvent>();
     };
 
+    /// Adds changes to the properties of serviceId, see DependencyManager::updateProperties()
+    struct UpdatePropertiesEvent final : public Event {
+        UpdatePropertiesEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId, Properties _changes) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId), changes(std::move(_changes)) {}
+        ~UpdatePropertiesEvent() final = default;
+
+        [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
+            return NAME;
+        }
+        [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr NameHashType get_type() const noexcept final {
+            return TYPE;
+        }
+
+        ServiceIdType const serviceId;
+        Properties changes;
+        static constexpr NameHashType TYPE = typeNameHash<UpdatePropertiesEvent>();
+        static constexpr std::string_view NAME = typeName<UpdatePropertiesEvent>();
+    };
+
+    /// Gives serviceId a new Config, see DependencyManager::updateConfig()
+    struct UpdateConfigEvent final : public Event {
+        UpdateConfigEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId, Ichor::v1::any _config) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId), config(std::move(_config)) {}
+        ~UpdateConfigEvent() final = default;
+
+        [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
+            return NAME;
+        }
+        [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr NameHashType get_type() const noexcept final {
+            return TYPE;
+        }
+
+        ServiceIdType const serviceId;
+        Ichor::v1::any config;
+        static constexpr NameHashType TYPE = typeNameHash<UpdateConfigEvent>();
+        static constexpr std::string_view NAME = typeName<UpdateConfigEvent>();
+    };
+
     struct StartServiceEvent final : public Event {
         constexpr StartServiceEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId) {}
         constexpr ~StartServiceEvent() final = default;

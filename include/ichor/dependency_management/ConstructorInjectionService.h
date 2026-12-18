@@ -420,6 +420,12 @@ namespace Ichor {
             return _serviceState;
         }
 
+        void internalUpdateProperties(Properties &&changes) {
+            for(auto &[key, value] : changes) {
+                _properties.insert_or_assign(key, std::move(value));
+            }
+        }
+
         void setProperties(Properties&& properties) noexcept(std::is_nothrow_move_assignable_v<Properties>) {
             _properties = std::move(properties);
         }
@@ -655,6 +661,12 @@ namespace Ichor {
 
         [[nodiscard]] ServiceState getState() const noexcept {
             return _serviceState;
+        }
+
+        void internalUpdateProperties(Properties &&changes) {
+            for(auto &[key, value] : changes) {
+                _properties.insert_or_assign(key, std::move(value));
+            }
         }
 
         void setProperties(Properties&& properties) noexcept(std::is_nothrow_move_assignable_v<Properties>) {

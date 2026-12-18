@@ -22,6 +22,7 @@ namespace Ichor::v1 {
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
         Task<void> stop() final;
+        void onPropertiesChanged(Properties const &changed) final;
 
         friend DependencyRegister;
 

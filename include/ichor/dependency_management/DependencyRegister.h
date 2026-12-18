@@ -102,10 +102,9 @@ namespace Ichor {
 
         /// The registration of interface hash that the provider providerId fills: one that takes another provider (not satisfied yet, or
         /// ALLOW_MULTIPLE) and whose Select matches it. Those with a non-empty Select first, the others would also take providers they don't
-        /// select. end() if there is none. providerProperties() gives the provider's properties, only called for a non-empty Select.
-        template <typename GetProperties>
+        /// select. end() if there is none.
         [[nodiscard]]
-        typename decltype(_registrations)::iterator findFor(NameHashType hash, ServiceIdType providerId, GetProperties &&providerProperties) noexcept {
+        typename decltype(_registrations)::iterator findFor(NameHashType hash, ServiceIdType providerId, Properties const &providerLabels) noexcept {
             auto [first, last] = _registrations.equal_range(hash);
             auto withoutSelect = _registrations.end();
 
@@ -122,7 +121,7 @@ namespace Ichor {
                     }
                     continue;
                 }
-                if(select.matches(providerId, providerProperties())) {
+                if(select.matches(providerId, providerLabels)) {
                     return it;
                 }
             }

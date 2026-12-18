@@ -17,7 +17,7 @@ namespace {
     };
 
     struct Provider final : public IProvider, public AdvancedService<Provider> {
-        explicit Provider(Properties props) : AdvancedService(std::move(props)) {}
+        Provider() = default;
         ~Provider() final = default;
     };
 
@@ -105,8 +105,8 @@ namespace {
         AsyncManualResetEvent *_stopWaitsFor;
     };
 
-    Properties scoped(std::string scope) {
-        return Properties{{"scope", Ichor::v1::make_any<std::string>(std::move(scope))}};
+    ServiceMeta scoped(std::string scope) {
+        return ServiceMeta{}.label("scope", std::move(scope));
     }
 
     template <typename Fn>
@@ -133,13 +133,13 @@ namespace {
 
     /// Two providers and a dependent, which has one of the providers injected once the constructor returns
     struct Fixture final {
-        explicit Fixture(DependentConfig config, Properties firstProps = {}, Properties secondProps = {}) {
+        explicit Fixture(DependentConfig config, ServiceMeta firstMeta = {}, ServiceMeta secondMeta = {}) {
             config.record = &record;
-            thread = std::thread([this, config = std::move(config), firstProps = std::move(firstProps), secondProps = std::move(secondProps)]() mutable {
+            thread = std::thread([this, config = std::move(config), firstMeta = std::move(firstMeta), secondMeta = std::move(secondMeta)]() mutable {
                 Ichor::v1::Detail::_local_dm = &dm;
                 dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
-                first = dm.createServiceManager<Provider, IProvider>(std::move(firstProps))->getServiceId();
-                second = dm.createServiceManager<Provider, IProvider>(std::move(secondProps))->getServiceId();
+                first = dm.createServiceManager<Provider, IProvider>(std::move(firstMeta))->getServiceId();
+                second = dm.createServiceManager<Provider, IProvider>(std::move(secondMeta))->getServiceId();
                 dependent = dm.createServiceManager<Dependent, IDependent>(std::move(config))->getServiceId();
                 queue->start(CaptureSigInt);
             });
@@ -343,7 +343,7 @@ TEST_CASE("FailoverTests: only providers the service selects, and whose Filter a
     }
 
     SECTION("Filter") {
-        Fixture f{DependentConfig{}, {}, Properties{{"Filter", Ichor::v1::make_any<Filter>(ServiceIdFilterEntry{ServiceIdType{1'000'000}})}}};
+        Fixture f{DependentConfig{}, {}, ServiceMeta{}.filter(ServiceIdFilterEntry{ServiceIdType{1'000'000}})};
         REQUIRE(f.provider == f.first);
 
         f.run([&]() { stopService(f.dm, f.provider); });

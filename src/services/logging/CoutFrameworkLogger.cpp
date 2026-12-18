@@ -4,7 +4,7 @@
 #include <iostream>
 static constexpr size_t INLINE_BUFFER_SIZE = 1024;
 
-Ichor::v1::CoutFrameworkLogger::CoutFrameworkLogger() : IFrameworkLogger(), AdvancedService() {
+Ichor::v1::CoutFrameworkLogger::CoutFrameworkLogger(Properties props) : AdvancedService(std::move(props)) {
     auto logLevelProp = getProperties().find("LogLevel");
     if(logLevelProp != end(getProperties())) {
         setLogLevel(Ichor::v1::any_cast<LogLevel>(logLevelProp->second));
@@ -102,6 +102,10 @@ Ichor::Task<void> Ichor::v1::CoutFrameworkLogger::stop() {
 
 void Ichor::v1::CoutFrameworkLogger::setLogLevel(LogLevel level) noexcept {
     _level = level;
+}
+
+void Ichor::v1::CoutFrameworkLogger::onPropertiesChanged(Properties const &changed) {
+    setLogLevel(getPropertyOr<LogLevel>(changed, "LogLevel", getLogLevel()));
 }
 
 Ichor::LogLevel Ichor::v1::CoutFrameworkLogger::getLogLevel() const noexcept {

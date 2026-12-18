@@ -467,11 +467,8 @@ struct LoggerFactory final {
         }
 
 
-        Properties props{};
-        // Filter is a special property in Ichor, if this is detected, it gets checked before asking another service if they're interested in it.
-        // In this case, we apply a filter specifically so that the requesting service id is the only one that will match.
-        props.template emplace<>("Filter", Ichor::v1::make_any<Filter>(ServiceIdFilterEntry{evt.originatingService}));
-        auto *newLogger = _dm->createServiceManager<Logger, ILogger>(std::move(props));
+        // The filter decides which services get offered this logger: only the one that requested it.
+        auto newLogger = _dm->createServiceManager<Logger, ILogger>(ServiceMeta{}.filter(ServiceIdFilterEntry{evt.originatingService}));
         _loggers.emplace(evt.originatingService, newLogger->getServiceId());
 
         co_return {};
@@ -507,6 +504,8 @@ int main() {
     return 0;
 }
 ```
+
+Ichor can do the bookkeeping of such a factory itself, see [Factories](02-DependencyInjection.md#factories-a-service-per-requester).
 
 ### Interceptors
 

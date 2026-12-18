@@ -144,6 +144,15 @@ namespace Ichor::v1::Detail {
             return _service._properties;
         }
 
+        bool updateProperties(Properties &&changes) final {
+            _service.internalUpdateProperties(std::move(changes));
+            return true;
+        }
+
+        bool updateConfig(Ichor::v1::any &&config) final {
+            return updateServiceConfig(_service, std::move(config));
+        }
+
         [[nodiscard]] DependencyRegister const * getDependencyRegistry() const noexcept final {
             return nullptr;
         }

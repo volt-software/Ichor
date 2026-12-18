@@ -65,6 +65,13 @@ namespace Ichor {
     template <class ImplT>
     concept HasConfig = requires { typename ImplT::Config; };
 
+    /// A service with a Config that can get a new one while it exists, see DependencyManager::updateConfig(). onConfigChanged() has to be public:
+    /// clang 23+ checks access from the concept's context.
+    template <class ImplT>
+    concept TakesConfigAtRunTime = HasConfig<ImplT> && requires(ImplT impl, typename ImplT::Config config) {
+        { impl.onConfigChanged(std::move(config)) } -> std::same_as<void>;
+    };
+
     /// Constructed as ImplT(DependencyRegister&, Properties, Extra...), the extra arguments being its Config if it has one
     template <class ImplT, typename... Extra>
     concept RequestsDependenciesWith = requires(DependencyRegister &deps, Properties properties, Extra... extra) {

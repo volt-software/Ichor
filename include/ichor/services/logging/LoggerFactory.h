@@ -47,6 +47,11 @@ namespace Ichor::v1 {
             co_return;
         }
 
+        /// The level of loggers it creates from now on
+        void onPropertiesChanged(Properties const &changed) final {
+            setDefaultLogLevel(Ichor::v1::getPropertyOr<LogLevel>(changed, "DefaultLogLevel", getDefaultLogLevel()));
+        }
+
         void addDependencyInstance(Ichor::ScopedServiceProxy<IFrameworkLogger*> logger, IService&) noexcept {
             _logger = std::move(logger);
         }

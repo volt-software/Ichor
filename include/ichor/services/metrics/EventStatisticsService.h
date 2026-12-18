@@ -55,6 +55,9 @@ namespace Ichor::v1 {
         EventStatisticsService(DependencyRegister &reg, Properties const &props);
         ~EventStatisticsService() final = default;
 
+        /// See DependencyManager::updateConfig()
+        void onConfigChanged(Config config);
+
         [[nodiscard]] const unordered_map<uint64_t, std::vector<StatisticEntry>>& getRecentStatistics() const noexcept final;
         [[nodiscard]] const unordered_map<uint64_t, std::vector<AveragedStatisticEntry>>& getAverageStatistics() const noexcept final;
     private:

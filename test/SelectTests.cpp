@@ -18,7 +18,7 @@ namespace {
     };
 
     struct Thing final : public IThing, public AdvancedService<Thing> {
-        explicit Thing(Properties props) : AdvancedService(std::move(props)) {}
+        Thing() = default;
         ~Thing() final = default;
     };
 
@@ -59,8 +59,8 @@ namespace {
         std::vector<ServiceIdType> *_removed;
     };
 
-    Properties scoped(std::string scope) {
-        return Properties{{"scope", Ichor::v1::make_any<std::string>(std::move(scope))}};
+    ServiceMeta scoped(std::string scope) {
+        return ServiceMeta{}.label("scope", std::move(scope));
     }
 
     template <typename Fn>
@@ -80,27 +80,29 @@ namespace {
     }
 }
 
-TEST_CASE("SelectTests: matching properties") {
-    Properties props{};
-    props.emplace("scope", Ichor::v1::make_any<std::string>("a"));
-    props.emplace("port", Ichor::v1::make_any<uint16_t>(static_cast<uint16_t>(80)));
-    props.emplace("level", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_WARN));
+TEST_CASE("SelectTests: matching labels") {
+    // The last one of a key counts
+    auto const meta = ServiceMeta{}.label("scope", "b").label("scope", "a"sv).label("port", static_cast<uint16_t>(80)).label("level", LogLevel::LOG_WARN);
+    auto const &labels = meta.labels();
+    REQUIRE(labels.size() == 3);
+    REQUIRE(meta.filter() == nullptr);
+    REQUIRE(ServiceMeta{}.labels().empty());
 
     REQUIRE(Select{}.empty());
-    REQUIRE(Select{}.matches(ServiceIdType{1}, props));
+    REQUIRE(Select{}.matches(ServiceIdType{1}, labels));
     // String literals and string_views are compared as std::string
-    REQUIRE(Select::where("scope", "a").matches(ServiceIdType{1}, props));
-    REQUIRE(Select::where("scope", "a"sv).matches(ServiceIdType{1}, props));
-    REQUIRE(!Select::where("scope", "b").matches(ServiceIdType{1}, props));
-    REQUIRE(!Select::where("missing", "a").matches(ServiceIdType{1}, props));
-    REQUIRE(Select::where("port", static_cast<uint16_t>(80)).matches(ServiceIdType{1}, props));
+    REQUIRE(Select::where("scope", "a").matches(ServiceIdType{1}, labels));
+    REQUIRE(Select::where("scope", "a"sv).matches(ServiceIdType{1}, labels));
+    REQUIRE(!Select::where("scope", "b").matches(ServiceIdType{1}, labels));
+    REQUIRE(!Select::where("missing", "a").matches(ServiceIdType{1}, labels));
+    REQUIRE(Select::where("port", static_cast<uint16_t>(80)).matches(ServiceIdType{1}, labels));
     // Another type doesn't match, even with the same value
-    REQUIRE(!Select::where("port", 80).matches(ServiceIdType{1}, props));
-    REQUIRE(Select::where("level", LogLevel::LOG_WARN).matches(ServiceIdType{1}, props));
-    REQUIRE(Select::where("scope", "a").andWhere("level", LogLevel::LOG_WARN).matches(ServiceIdType{1}, props));
-    REQUIRE(!Select::where("scope", "a").andWhere("level", LogLevel::LOG_INFO).matches(ServiceIdType{1}, props));
-    REQUIRE(Select::serviceId(ServiceIdType{1}).matches(ServiceIdType{1}, props));
-    REQUIRE(!Select::serviceId(ServiceIdType{1}).matches(ServiceIdType{2}, props));
+    REQUIRE(!Select::where("port", 80).matches(ServiceIdType{1}, labels));
+    REQUIRE(Select::where("level", LogLevel::LOG_WARN).matches(ServiceIdType{1}, labels));
+    REQUIRE(Select::where("scope", "a").andWhere("level", LogLevel::LOG_WARN).matches(ServiceIdType{1}, labels));
+    REQUIRE(!Select::where("scope", "a").andWhere("level", LogLevel::LOG_INFO).matches(ServiceIdType{1}, labels));
+    REQUIRE(Select::serviceId(ServiceIdType{1}).matches(ServiceIdType{1}, labels));
+    REQUIRE(!Select::serviceId(ServiceIdType{1}).matches(ServiceIdType{2}, labels));
     REQUIRE(!Select::serviceId(ServiceIdType{1}).empty());
     REQUIRE(Select::where("scope", "a").getDescription() == "Select scope=a");
 }
@@ -124,7 +126,7 @@ TEST_CASE("SelectTests: requesters only get the providers they select, whichever
         thingA = dm.createServiceManager<Thing, IThing>(scoped("a"))->getServiceId();
         // Before any provider it selects
         requesterB = dm.createServiceManager<Requester>(RequesterConfig{.injected = &injectedB, .removed = nullptr, .select = Select::where("scope", "b")})->getServiceId();
-        // After the provider it selects, before the property was selected on
+        // After the provider it selects, before the label was selected on
         dm.createServiceManager<Requester>(RequesterConfig{.injected = &injectedA, .removed = nullptr, .select = Select::where("scope", "a")});
         dm.createServiceManager<Requester>(RequesterConfig{.injected = &injectedAll, .removed = nullptr, .select = Select::where("scope", "a"), .flags = DependencyFlags::REQUIRED | DependencyFlags::ALLOW_MULTIPLE});
         dm.createServiceManager<Requester>(RequesterConfig{.injected = &injectedAny, .removed = nullptr, .select = Select{}});
@@ -259,10 +261,10 @@ TEST_CASE("SelectTests: the Filter of a provider still has to match") {
         Ichor::v1::Detail::_local_dm = &dm;
         dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         requester = dm.createServiceManager<Requester>(RequesterConfig{.injected = &injected, .removed = nullptr, .select = Select::where("scope", "a")})->getServiceId();
-        // Selected, but its Filter only matches services with a property the requester doesn't have
-        auto props = scoped("a");
-        props.emplace("Filter", Ichor::v1::make_any<Filter>(PropertiesFilterEntry<bool, false>{"Allowed", true}));
-        dm.createServiceManager<Thing, IThing>(std::move(props));
+        // Selected, but its filter only matches services with a label the requester doesn't have
+        dm.createServiceManager<Thing, IThing>(scoped("a").filter(LabelFilterEntry<bool, false>{"Allowed", true}));
+        // A property isn't a label
+        dm.createServiceManager<Thing, IThing>(Properties{{"scope", Ichor::v1::make_any<std::string>("a")}});
         queue->start(CaptureSigInt);
     });
 

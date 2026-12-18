@@ -8,44 +8,41 @@ struct Interface2{};
 using namespace Ichor;
 using namespace Ichor::v1;
 
-TEST_CASE("FilterTests: PropertiesFilterEntry") {
+TEST_CASE("FilterTests: LabelFilterEntry") {
     {
-        PropertiesFilterEntry<bool, false> f{"TestProp", true};
+        LabelFilterEntry<bool, false> f{"TestProp", true};
         FakeLifecycleManager fm;
         REQUIRE(!f.matches(fm));
-        fm._properties.emplace("TestProp", Ichor::v1::make_any<int>(5));
-        REQUIRE(!f.matches(fm));
-        fm._properties.clear();
-        fm._properties.emplace("TestProp", Ichor::v1::make_any<bool>(false));
-        REQUIRE(!f.matches(fm));
-        fm._properties.clear();
+        // A property isn't a label
         fm._properties.emplace("TestProp", Ichor::v1::make_any<bool>(true));
+        REQUIRE(!f.matches(fm));
+        fm.setMeta(ServiceMeta{}.label("TestProp", 5));
+        REQUIRE(!f.matches(fm));
+        fm.setMeta(ServiceMeta{}.label("TestProp", false));
+        REQUIRE(!f.matches(fm));
+        fm.setMeta(ServiceMeta{}.label("TestProp", true));
         REQUIRE(f.matches(fm));
-        fm._properties.clear();
     }
     {
-        PropertiesFilterEntry<bool, true> f{"TestProp", true};
+        LabelFilterEntry<bool, true> f{"TestProp", true};
         FakeLifecycleManager fm;
         REQUIRE(f.matches(fm));
-        fm._properties.emplace("TestProp", Ichor::v1::make_any<int>(5));
+        fm.setMeta(ServiceMeta{}.label("TestProp", 5));
         REQUIRE(f.matches(fm));
-        fm._properties.clear();
-        fm._properties.emplace("TestProp", Ichor::v1::make_any<bool>(false));
+        fm.setMeta(ServiceMeta{}.label("TestProp", false));
         REQUIRE(!f.matches(fm));
-        fm._properties.clear();
-        fm._properties.emplace("TestProp", Ichor::v1::make_any<bool>(true));
+        fm.setMeta(ServiceMeta{}.label("TestProp", true));
         REQUIRE(f.matches(fm));
-        fm._properties.clear();
     }
 }
 
 TEST_CASE("FilterTests: Filter copies an lvalue entry") {
-    PropertiesFilterEntry<int, false> entry{"TestProp", 5};
+    LabelFilterEntry<int, false> entry{"TestProp", 5};
     Filter filter{entry};
     entry.val = 6;
 
     FakeLifecycleManager fm;
-    fm._properties.emplace("TestProp", Ichor::v1::make_any<int>(5));
+    fm.setMeta(ServiceMeta{}.label("TestProp", 5));
     REQUIRE(filter.compareTo(fm));
 }
 
@@ -206,5 +203,5 @@ namespace {
 TEST_CASE("FilterTests: only filters that can match one service say which one") {
     REQUIRE(Filter{ServiceIdFilterEntry{ServiceIdType{5}}}.onlyMatchingServiceId() == ServiceIdType{5});
     REQUIRE(Filter{OnlyServiceEntry{ServiceIdType{6}}}.onlyMatchingServiceId() == ServiceIdType{6});
-    REQUIRE(!Filter{PropertiesFilterEntry<bool, false>{"TestProp", true}}.onlyMatchingServiceId().has_value());
+    REQUIRE(!Filter{LabelFilterEntry<bool, false>{"TestProp", true}}.onlyMatchingServiceId().has_value());
 }

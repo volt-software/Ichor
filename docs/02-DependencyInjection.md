@@ -116,9 +116,14 @@ private:
 
 ## Configuration
 
-A service gets its configuration when it is created, and it doesn't change afterwards: `getProperties()` only gives read access, because Ichor reads some of them (such as a `Filter`) when it inserts the service.
+There are two kinds of information about a service:
 
-Properties are a map from names to `Ichor::v1::any`. Read them with the functions in `ichor/PropertyAccess.h` instead of `operator[]`, which can't insert into read-only properties anyway:
+- Its **settings**, for the service itself: a log level, an address, a timeout. Ichor doesn't look at them, and they can be changed while the service runs.
+- Its **metadata**, for Ichor: the labels other services select it by, and a filter for which services it is offered to. It is given when the service is created and can't change afterwards, because Ichor indexes it. See [Choosing providers](#choosing-providers).
+
+### Settings
+
+Properties are a map from names to `Ichor::v1::any`. Read them with the functions in `ichor/PropertyAccess.h` instead of `operator[]`, which would insert an empty value for a missing one:
 
 ```c++
 auto const &address = Ichor::v1::getProperty<std::string>(getProperties(), "Address"); // terminates, naming the property, if it's missing or not a std::string
@@ -147,11 +152,31 @@ private:
 };
 
 dm.createServiceManager<MyService>(MyConfig{.port = 9000});
-// Properties for what Ichor reads, and a priority, can still be given after the config
-dm.createServiceManager<MyService>(MyConfig{.port = 9000}, Properties{}, INTERNAL_EVENT_PRIORITY);
+// Properties, metadata and a priority can still be given after the config
+dm.createServiceManager<MyService>(MyConfig{.port = 9000}, Properties{}, ServiceMeta{}.label("region", "eu"), INTERNAL_EVENT_PRIORITY);
 ```
 
 Without dependencies the constructor is `MyService(Properties props, Config config)`. A service can have both constructors, with the properties one turning the properties into a `Config`: the `EventStatisticsService` does that.
+
+### Changing settings at run time
+
+```c++
+// Can be called from any thread, the service gets them on its own event loop
+dm.updateProperties(loggerId, Properties{{"LogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_DEBUG)}});
+dm.updateConfig<MyService>(myServiceId, MyConfig{.port = 9001});
+```
+
+`updateProperties()` adds the given properties, replacing those with the same names, and then calls `onPropertiesChanged()` with the changes. Override it to act on them:
+
+```c++
+void onPropertiesChanged(Properties const &changed) final {
+    _level = Ichor::v1::getPropertyOr<LogLevel>(changed, "LogLevel", _level);
+}
+```
+
+`updateConfig()` calls `void onConfigChanged(Config config)`, which has to be a public function of the service. A service without it doesn't compile with `updateConfig()`.
+
+Both happen whatever the state of the service is. If it isn't running yet, its `start()` sees the new settings. If its `start()` or `stop()` is waiting for something, the change arrives in between. Don't keep references to the values of properties: an update replaces them.
 
 ## Multiple Requests Of Same Type
 
@@ -181,18 +206,25 @@ MyService(DependencyRegister &reg, Properties props) : AdvancedService(std::move
 
 ## Choosing providers
 
-By default a dependency takes any provider of its interface (the first one, or all of them with `ALLOW_MULTIPLE`). A `Select` makes the requesting service choose, by the properties of the providers or by id:
+By default a dependency takes any provider of its interface (the first one, or all of them with `ALLOW_MULTIPLE`). A `Select` makes the requesting service choose, by the labels of the providers or by id:
 
 ```c++
+dm.createServiceManager<Storage, IStorage>(Properties{}, ServiceMeta{}.label("region", "eu").label("replica", false));
 MyService(DependencyRegister &reg, Properties props) : AdvancedService(std::move(props)) {
-    // Only storage with region "eu" that isn't a replica. The values have to have the same type as the properties: "eu" is compared as a std::string.
+    // Only storage with region "eu" that isn't a replica. The values have to have the same type as the labels: "eu" is stored and compared as a std::string.
     reg.registerDependency<IStorage>(this, DependencyFlags::REQUIRED, Select::where("region", "eu").andWhere("replica", false));
     // Properties for factories and trackers, and a Select
     reg.registerDependency<IHostService>(this, DependencyFlags::REQUIRED, Properties{}, Select::serviceId(hostId));
 }
 ```
 
-Ichor indexes these, so a service with a `Select` isn't offered every provider of the interface. When a service registers an interface more than once, a provider goes to a registration that selects it before one without a `Select`. A provider's `Filter` (a property named `Filter`, see `ichor/Filter.h`) is the older way for providers to choose their requesters, it still has to match as well.
+Ichor indexes these, so a service with a `Select` isn't offered every provider of the interface. When a service registers an interface more than once, a provider goes to a registration that selects it before one without a `Select`. A provider can also choose its requesters, with a filter. If it has one, that has to match as well:
+
+```c++
+dm.createServiceManager<Storage, IStorage>(Properties{}, ServiceMeta{}.filter(ServiceIdFilterEntry{requesterId}));
+```
+
+`ichor/Filter.h` has entries that match a service by id, by a label, or by the properties it requested a dependency with. Any type with `matches(ILifecycleManager const &)` and `getDescription()` works too. Filters other than by id are called for every service requesting the interface, so prefer a `Select` when the requester can choose.
 
 When a provider goes away, a dependency that takes one provider gets another active one, if there is any. A service requiring it is stopped, loses the old provider, gets the new one and is started again (unless it was stopped manually). For a dependency that isn't `REQUIRED` the provider is replaced while the service keeps running. In both cases `removeDependencyInstance()` with the old provider comes before `addDependencyInstance()` with the new one.
 

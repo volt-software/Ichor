@@ -82,6 +82,10 @@ void Ichor::v1::SpdlogSeparateFrameworkLogger::setLogLevel(LogLevel level) noexc
     _level = level;
 }
 
+void Ichor::v1::SpdlogSeparateFrameworkLogger::onPropertiesChanged(Properties const &changed) {
+    setLogLevel(getPropertyOr<LogLevel>(changed, "LogLevel", getLogLevel()));
+}
+
 Ichor::LogLevel Ichor::v1::SpdlogSeparateFrameworkLogger::getLogLevel() const noexcept {
     return _level;
 }

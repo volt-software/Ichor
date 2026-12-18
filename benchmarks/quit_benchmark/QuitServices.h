@@ -116,10 +116,10 @@ private:
 struct IScoped {
 };
 
-/// Provides IScoped with a "scope" property
+/// Provides IScoped with a "scope" label
 class ScopedProvider final : public IScoped, public AdvancedService<ScopedProvider> {
 public:
-    explicit ScopedProvider(Properties props) : AdvancedService(std::move(props)) {}
+    ScopedProvider() = default;
     ~ScopedProvider() final = default;
 };
 

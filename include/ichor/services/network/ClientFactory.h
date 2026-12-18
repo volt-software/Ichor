@@ -18,8 +18,6 @@ namespace Ichor::v1 {
         ConnectionIdType createNewConnection(NeverNull<IService*> requestingSvc, Properties properties) final {
             pruneRemovedConnections();
 
-            // A Filter would make the connection match other services than requestingSvc
-            properties.erase("Filter");
             ConnectionIdType count = ++_connectionCounter;
 
             ICHOR_LOG_TRACE(_logger, "Creating new connection {}", count.value);
@@ -75,8 +73,6 @@ namespace Ichor::v1 {
 
             ICHOR_LOG_TRACE(_logger, "{} creating {} for {}", typeName<ClientFactory<NetworkType, NetworkInterfaceType>>(), typeName<NetworkInterfaceType>(), req.requester);
             auto newProps = *req.properties.value();
-            // A Filter would make the connection match other services than the requester
-            newProps.erase("Filter");
 
             return GetThreadLocalManager().template createServiceManager<NetworkType, NetworkInterfaceType>(std::move(newProps), req.priority)->getServiceId();
         }

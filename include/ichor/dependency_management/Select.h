@@ -3,6 +3,7 @@
 #include <ichor/Common.h>
 #include <ichor/CoreTypes.h>
 #include <ichor/ConstevalHash.h>
+#include <ichor/dependency_management/ServiceMeta.h>
 #include <tl/optional.h>
 #include <fmt/format.h>
 #include <memory>
@@ -13,25 +14,25 @@
 #include <vector>
 
 namespace Ichor {
-    /// Which providers a service wants for a dependency, given to DependencyRegister::registerDependency(): equality on the properties of
-    /// providers, or one provider by id. An empty one (the default) takes any provider. The provider's own Filter, if it has one, has to match
+    /// Which providers a service wants for a dependency, given to DependencyRegister::registerDependency(): equality on the labels of
+    /// providers (see ServiceMeta), or one provider by id. An empty one (the default) takes any provider. The provider's own Filter, if it has one, has to match
     /// as well.
     ///
-    ///     reg.registerDependency<IStorage>(this, DependencyFlags::REQUIRED, {}, Select::where("region", "eu"s).andWhere("replica", false));
+    ///     reg.registerDependency<IStorage>(this, DependencyFlags::REQUIRED, Select::where("region", "eu").andWhere("replica", false));
     ///
     /// The DependencyManager indexes them: a service with a Select doesn't get offered all providers of the interface.
     class Select final {
     public:
-        /// A condition on one property of a provider
+        /// A condition on one label of a provider
         struct Label final {
             std::string key;
             Ichor::v1::any value;
-            /// typeNameHash of the type of value: a provider's property of another type doesn't match
+            /// typeNameHash of the type of value: a provider's label of another type doesn't match
             uint64_t typeHash;
-            /// Hash of a property holding that type, for the DependencyManager's index
+            /// Hash of a label holding that type, for the DependencyManager's index
             uint64_t (*hash)(Ichor::v1::any const &) noexcept;
-            /// Whether a property holding that type equals value
-            bool (*equals)(Ichor::v1::any const &property, Ichor::v1::any const &value) noexcept;
+            /// Whether a label holding that type equals value
+            bool (*equals)(Ichor::v1::any const &label, Ichor::v1::any const &value) noexcept;
         };
 
         Select() noexcept = default;
@@ -46,7 +47,7 @@ namespace Ichor {
         Select &operator=(Select &&) noexcept = default;
         ~Select() = default;
 
-        /// Providers whose property key holds a value of the same type, equal to value. String literals and std::string_views are compared as
+        /// Providers whose label key holds a value of the same type, equal to value. String literals and std::string_views are compared as
         /// std::string. The type needs an ankerl::unordered_dense::hash and operator==.
         template <typename T>
         [[nodiscard]] static Select where(std::string_view key, T &&value) {
@@ -73,8 +74,8 @@ namespace Ichor {
             return _data == nullptr;
         }
 
-        /// Whether a provider with this id and these properties is selected
-        [[nodiscard]] bool matches(ServiceIdType providerId, Properties const &providerProperties) const noexcept {
+        /// Whether a provider with this id and these labels is selected
+        [[nodiscard]] bool matches(ServiceIdType providerId, Properties const &providerLabels) const noexcept {
             if(_data == nullptr) {
                 return true;
             }
@@ -83,8 +84,8 @@ namespace Ichor {
             }
 
             for(auto const &label : _data->_labels) {
-                auto const property = providerProperties.find(label.key);
-                if(property == providerProperties.end() || property->second.type_hash() != label.typeHash || !label.equals(property->second, label.value)) {
+                auto const provided = providerLabels.find(label.key);
+                if(provided == providerLabels.end() || provided->second.type_hash() != label.typeHash || !label.equals(provided->second, label.value)) {
                     return false;
                 }
             }
@@ -120,25 +121,17 @@ namespace Ichor {
     private:
         template <typename T>
         void addLabel(std::string_view key, T &&value) {
-            using V = std::conditional_t<std::is_convertible_v<T, std::string_view>, std::string, std::remove_cvref_t<T>>;
-            static_assert(std::is_copy_constructible_v<V>, "Select::where() needs a copyable value");
-
-            Ichor::v1::any stored;
-            if constexpr (fmt::is_formattable<V>::value) {
-                stored = Ichor::v1::make_any<V>(std::forward<T>(value));
-            } else {
-                stored = Ichor::v1::make_unformattable_any<V>(std::forward<T>(value));
-            }
+            using V = v1::Detail::LabelValue<T>;
 
             data()._labels.push_back(Label{
                 .key = std::string{key},
-                .value = std::move(stored),
+                .value = v1::Detail::makeLabelValue(std::forward<T>(value)),
                 .typeHash = typeNameHash<V>(),
-                .hash = [](Ichor::v1::any const &property) noexcept -> uint64_t {
-                    return ankerl::unordered_dense::hash<V>{}(*Ichor::v1::any_cast<V const *>(&property));
+                .hash = [](Ichor::v1::any const &provided) noexcept -> uint64_t {
+                    return ankerl::unordered_dense::hash<V>{}(*Ichor::v1::any_cast<V const *>(&provided));
                 },
-                .equals = [](Ichor::v1::any const &property, Ichor::v1::any const &wanted) noexcept -> bool {
-                    auto const *p = Ichor::v1::any_cast<V const *>(&property);
+                .equals = [](Ichor::v1::any const &provided, Ichor::v1::any const &wanted) noexcept -> bool {
+                    auto const *p = Ichor::v1::any_cast<V const *>(&provided);
                     return p != nullptr && *p == *Ichor::v1::any_cast<V const *>(&wanted);
                 },
             });

@@ -104,8 +104,22 @@ namespace Ichor {
             co_return;
         }
 
+        /// Called on the event loop of this service after DependencyManager::updateProperties() changed properties, in any state: before it
+        /// started the new values just are what start() reads. changed has the new values, getProperties() already contains them.
+        virtual void onPropertiesChanged([[maybe_unused]] Properties const &changed) {
+        }
+
+        /// The settings of this service. Ichor doesn't read them, see ServiceMeta for what it does.
         Properties _properties;
     private:
+        void internalUpdateProperties(Properties &&changes) {
+            Properties const changed{std::move(changes)};
+            for(auto const &[key, value] : changed) {
+                _properties.insert_or_assign(key, value);
+            }
+            onPropertiesChanged(changed);
+        }
+
         ///
         /// \return
         [[nodiscard]] Task<StartBehaviour> internal_start(DependencyRegister const *_dependencies) {

@@ -79,6 +79,10 @@ public:
 
     }
 
+    void setMeta(ServiceMeta &&meta) {
+        _meta = std::move(meta);
+    }
+
     unordered_set<ServiceIdType, ServiceIdHash> _serviceIdsOfDependees; // services that depend on this service
     Properties _properties;
     DependencyRegister *_dependencyRegistry{};

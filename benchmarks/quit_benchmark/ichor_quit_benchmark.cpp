@@ -14,7 +14,7 @@
 
 // Measures how long quitting takes with many services that each have suspended coroutines, and how many StopServiceEvents and
 // DependencyOfflineEvents that takes. Ideally that's about one of each per service. Also measures coalesced async pushes with many in flight,
-// and starting and quitting many services that each get a logger from a LoggerFactory, or that each select a provider by a property.
+// and starting and quitting many services that each get a logger from a LoggerFactory, or that each select a provider by a label.
 // With --check, checks that stopping services and coalesced pushes don't get slower with many unrelated coroutines or events waiting, which
 // they would if finding the coroutines of a service or the event to coalesce with were a linear search again. And that starting and quitting
 // take time linear in the number of services, which they wouldn't if matching services with their dependencies looked through all of them.
@@ -83,7 +83,7 @@ namespace {
 
     enum class Kind {
         FACTORY, // services that each get a logger from a LoggerFactory
-        SELECT, // services that each select a provider by a property
+        SELECT, // services that each select a provider by a label
     };
 
     [[nodiscard]] char const *describe(Kind kind) {
@@ -104,7 +104,7 @@ namespace {
                 }
             } else {
                 auto const provider = [&dm](uint64_t scope) {
-                    dm.createServiceManager<ScopedProvider, IScoped>(Properties{{"scope", Ichor::v1::make_any<uint64_t>(scope)}});
+                    dm.createServiceManager<ScopedProvider, IScoped>(ServiceMeta{}.label("scope", uint64_t{scope}));
                 };
                 // Half of the providers before the services selecting them, half after
                 for(uint64_t i = 0; i < services; i += 2) {
@@ -134,7 +134,7 @@ namespace {
 
     void runSelect(char const *name, uint64_t services) {
         auto const times = runStartAndQuit(Kind::SELECT, services);
-        fmt::println("{} start and quit of {:L} services each selecting one of {:L} providers by a property: start took {:L} µs, quit took {:L} µs with {:L} peak memory usage",
+        fmt::println("{} start and quit of {:L} services each selecting one of {:L} providers by a label: start took {:L} µs, quit took {:L} µs with {:L} peak memory usage",
                      name, services, services, std::chrono::duration_cast<std::chrono::microseconds>(times.start).count(),
                      std::chrono::duration_cast<std::chrono::microseconds>(times.quit).count(), getPeakRSS());
     }
@@ -253,7 +253,7 @@ int main(int argc, char *argv[]) {
                | lyra::opt(quitOnly)["-q"]["--quit"]("Only the quit benchmark")
                | lyra::opt(coalesceOnly)["-c"]["--coalesce"]("Only the coalesced async push benchmark")
                | lyra::opt(factoryOnly)["-f"]["--factory"]("Only the start and quit of services that each get a logger from a LoggerFactory")
-               | lyra::opt(selectOnly)["-s"]["--select"]("Only the start and quit of services that each select a provider by a property")
+               | lyra::opt(selectOnly)["-s"]["--select"]("Only the start and quit of services that each select a provider by a label")
                | lyra::opt(check)["--check"]("Also check that stops and coalesced pushes don't get slower with many unrelated coroutines or events waiting, and that starting and quitting are linear in the number of services, exit code 1 if not")
                | lyra::opt(services, "services")["-n"]["--services"]("Number of services (default: depends on the benchmark)")
                | lyra::opt(coroutines, "coroutines")["-k"]["--coroutines"]("Suspended coroutines per service at quit")

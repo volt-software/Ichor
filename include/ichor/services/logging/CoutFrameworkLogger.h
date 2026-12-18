@@ -7,7 +7,7 @@ namespace Ichor::v1 {
 
     class CoutFrameworkLogger final : public IFrameworkLogger, public AdvancedService<CoutFrameworkLogger> {
     public:
-        CoutFrameworkLogger();
+        explicit CoutFrameworkLogger(Properties props);
         ~CoutFrameworkLogger() final = default;
 
         void trace(const char * ICHOR_RESTRICT filename_in, int line_in, const char * ICHOR_RESTRICT funcname_in, std::string_view format_str, fmt::format_args args) ICHOR_RESTRICT_THIS final;
@@ -22,6 +22,7 @@ namespace Ichor::v1 {
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
         Task<void> stop() final;
+        void onPropertiesChanged(Properties const &changed) final;
 
         friend DependencyRegister;
 

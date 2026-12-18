@@ -22,11 +22,7 @@ void Ichor::DependencyManager::handleEvent(DependencyOnlineEvent &evt, ProcessEv
     finishWaitingService(evt.originatingService, DependencyOnlineEvent::TYPE, DependencyOnlineEvent::NAME);
 
     if(!manager->getInterfaces().empty()) {
-        auto const filterProp = manager->getProperties().find("Filter");
-        const Filter *filter = nullptr;
-        if (filterProp != cend(manager->getProperties())) {
-            filter = Ichor::v1::any_cast<Filter const *>(&filterProp->second);
-        }
+        auto const *filter = manager->getMeta().filter();
 
         for (auto *entry : possibleDependentsOf(*manager)) {
             auto const serviceId = entry->first;

@@ -96,9 +96,9 @@ TEST_CASE("DependencyManager: Check Multiple Registrations Different Properties"
 
     dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
     dm.createServiceManager<MultipleSeparateDependencyRequestsService>();
-    dm.createServiceManager<UselessService, IUselessService>(Properties{{"Filter", Ichor::v1::make_any<Filter>(ScopeFilter{"scope_one"})}});
-    dm.createServiceManager<UselessService, IUselessService>(Properties{{"Filter", Ichor::v1::make_any<Filter>(ScopeFilter{"scope_two"})}});
-    dm.createServiceManager<UselessService, IUselessService>(Properties{{"Filter", Ichor::v1::make_any<Filter>(ScopeFilter{"scope_three"})}});
+    dm.createServiceManager<UselessService, IUselessService>(ServiceMeta{}.filter(ScopeFilter{"scope_one"}));
+    dm.createServiceManager<UselessService, IUselessService>(ServiceMeta{}.filter(ScopeFilter{"scope_two"}));
+    dm.createServiceManager<UselessService, IUselessService>(ServiceMeta{}.filter(ScopeFilter{"scope_three"}));
     queue->start(CaptureSigInt);
 
     REQUIRE_FALSE(dm.isRunning());
@@ -462,10 +462,8 @@ namespace {
         return props;
     }
 
-    Properties onlyFor(ServiceIdType svcId) {
-        Properties props{};
-        props.emplace("Filter", Ichor::v1::make_any<Filter>(ServiceIdFilterEntry{svcId}));
-        return props;
+    ServiceMeta onlyFor(ServiceIdType svcId) {
+        return ServiceMeta{}.filter(ServiceIdFilterEntry{svcId});
     }
 }
 

@@ -3,6 +3,7 @@
 #include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <ichor/event_queues/PriorityQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
+#include <ichor/Filter.h>
 #include <ichor/PropertyAccess.h>
 #include <cstdio>
 #include <cstring>
@@ -120,7 +121,7 @@ namespace {
 
 int main(int argc, char **argv) {
     if(argc != 2) {
-        std::puts("usage: AssertFailure always|hardened|removed-service|late-registration|missing-property");
+        std::puts("usage: AssertFailure always|hardened|removed-service|late-registration|missing-property|filter-property");
         return 1;
     }
 
@@ -137,6 +138,13 @@ int main(int argc, char **argv) {
         Ichor::Properties props{};
         props.emplace("Address", Ichor::v1::make_any<std::string>("localhost"));
         fmt::println("port {}", Ichor::v1::getProperty<uint16_t>(props, argc == 2 ? "Port" : "Address"));
+    } else if(std::strcmp(argv[1], "filter-property") == 0) {
+        auto queue = std::make_unique<Ichor::PriorityQueue>();
+        queue->getManager().createServiceManager<RemovedService>(Ichor::Properties{{"Filter", Ichor::v1::make_any<Ichor::Filter>(Ichor::ServiceIdFilterEntry{Ichor::ServiceIdType{1}})}});
+        if constexpr(!DO_INTERNAL_DEBUG && !DO_HARDENING) {
+            std::puts("a Filter in the properties isn't checked without hardening");
+            return 0;
+        }
     } else if(std::strcmp(argv[1], "late-registration") == 0) {
         registerDependencyAfterInsert();
         if constexpr(!DO_INTERNAL_DEBUG && !DO_HARDENING) {

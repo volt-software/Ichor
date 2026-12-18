@@ -23,6 +23,13 @@ Ichor::v1::EventStatisticsService::EventStatisticsService(DependencyRegister &re
 Ichor::v1::EventStatisticsService::EventStatisticsService(DependencyRegister &reg, Properties const &props) : EventStatisticsService(reg, props, configFromProperties(props)) {
 }
 
+void Ichor::v1::EventStatisticsService::onConfigChanged(Config config) {
+    _config = config;
+    if(_timer) {
+        _timer->setChronoInterval(_config.averagingInterval);
+    }
+}
+
 Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::EventStatisticsService::start() {
     _timer = _timerFactory->createTimer();
     _timer->setChronoInterval(_config.averagingInterval);
