@@ -50,12 +50,12 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringAsyncFileIO
         fmt::println("Kernel version too old to use IOUringAsyncFileIO. Requires >= 5.5.0");
         co_return tl::unexpected(StartError::FAILED);
     }
+    _shouldStop = false;
     co_return {};
 }
 
-Ichor::Task<void> Ichor::v1::IOUringAsyncFileIO::stop() {
-    _shouldStop = true; // TODO stop() currently doesn't get called if there are any open coroutines. Perhaps change the Ichor architecture for that? Hmm.
-    co_return;
+void Ichor::v1::IOUringAsyncFileIO::onStopRequested() {
+    _shouldStop = true;
 }
 
 void Ichor::v1::IOUringAsyncFileIO::addDependencyInstance(Ichor::ScopedServiceProxy<IIOUringQueue*> q, IService&) noexcept {

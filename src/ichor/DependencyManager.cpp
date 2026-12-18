@@ -92,8 +92,7 @@ bool Ichor::DependencyManager::handleInternalEvent(uint64_t evtType, ProcessEven
     // One handler per internal event type, see src/ichor/event_handlers. Anything else is a user event and gets broadcast to its handlers.
     Event &evt = *ctx.evt;
     switch (evtType) {
-        case DependencyOnlineEvent::TYPE: handleEvent(static_cast<DependencyOnlineEvent &>(evt), ctx); return true;
-        case DependencyOfflineEvent::TYPE: handleEvent(static_cast<DependencyOfflineEvent &>(evt), ctx); return true;
+        case ReconcileEvent::TYPE: handleEvent(static_cast<ReconcileEvent &>(evt), ctx); return true;
         case DependencyRequestEvent::TYPE: handleEvent(static_cast<DependencyRequestEvent &>(evt), ctx); return true;
         case QuitEvent::TYPE: handleEvent(static_cast<QuitEvent &>(evt), ctx); return true;
         case InsertServiceEvent::TYPE: handleEvent(static_cast<InsertServiceEvent &>(evt), ctx); return true;
@@ -312,6 +311,7 @@ void Ichor::DependencyManager::addSelectedLabel(uint64_t interfaceHash, Select::
 
 void Ichor::DependencyManager::indexService(ILifecycleManager const &mgr) {
     auto const svcId = mgr.serviceId();
+    _hasRanks = _hasRanks || mgr.getMeta().rank() != 0;
 
     if(!mgr.getInterfaces().empty()) {
         auto binding = _bindings.find(svcId);
@@ -411,7 +411,7 @@ void Ichor::DependencyManager::bindNewService(ServiceIdType svcId, ServiceIdType
     _bindings.emplace(svcId, Binding{.requesters = {requester}, .factory = factory, .owner = owner, .removeWithRequesters = true});
 }
 
-void Ichor::DependencyManager::bindToAnotherRequester(ServiceIdType svcId, ServiceIdType requester, uint64_t priority) {
+void Ichor::DependencyManager::bindToAnotherRequester(ServiceIdType svcId, ServiceIdType requester) {
     auto const binding = _bindings.find(svcId);
     ICHOR_ASSERT(binding != _bindings.end(), "service {} isn't bound to any service", svcId);
 
@@ -428,22 +428,18 @@ void Ichor::DependencyManager::bindToAnotherRequester(ServiceIdType svcId, Servi
     _providersForService[requester].push_back(svcId);
 
     if(providerIt->second->getServiceState() != ServiceState::ACTIVE) {
-        // Its DependencyOnlineEvent offers it to all its requesters
+        // It is offered to all its requesters once it is
         return;
     }
 
     auto const requesterIt = _services.find(requester);
     if(requesterIt == _services.end()) {
-        // Not inserted yet, its InsertServiceEvent finds svcId in _providersForService
+        // Not inserted yet, it looks for its providers when it is
         return;
     }
-    auto &requesterMgr = *requesterIt->second;
 
-    auto const startBehaviour = requesterMgr.dependencyOnline(providerIt->second.get());
-    INTERNAL_DEBUG("bindToAnotherRequester {}:{} injected into {}:{} startBehaviour {}", svcId, providerIt->second->implementationName(), requester, requesterMgr.implementationName(), startBehaviour);
-    if(startBehaviour != StartBehaviour::DONE) {
-        startAfterDependencyOnline(requesterMgr, priority);
-    }
+    requesterIt->second->_lifecycle.search = v1::Detail::ProviderSearch::ALL;
+    markDirty(*requesterIt->second);
 }
 
 void Ichor::DependencyManager::unbindRemovedRequester(ServiceIdType requester) {
@@ -484,13 +480,13 @@ void Ichor::DependencyManager::removeBoundService(Binding &binding, ServiceIdTyp
     }
 
     auto const svcIt = _services.find(svcId);
-    if(svcIt != _services.end() && svcIt->second->getServiceState() == ServiceState::INSTALLED) {
-        // Stopping an INSTALLED service doesn't remove it
-        _eventQueue.pushPrioritisedEvent<RemoveServiceEvent>(svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, svcId);
-    } else {
-        // Also when it isn't inserted yet: its InsertServiceEvent comes first
-        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, svcId, true, StopReason::AUTOMATIC);
+    if(svcIt == _services.end()) {
+        // Not inserted yet, its InsertServiceEvent comes first
+        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, svcId, true);
+        return;
     }
+    svcIt->second->_lifecycle.desired = v1::Detail::DesiredState::REMOVED;
+    markDirty(*svcIt->second);
 }
 
 void Ichor::DependencyManager::handleFactoryRequest(DependencyTrackerInfo const &tracker, ServiceIdType requester, uint64_t priority, Dependency const &dependency, tl::optional<v1::NeverNull<Properties const *>> properties) {
@@ -498,7 +494,6 @@ void Ichor::DependencyManager::handleFactoryRequest(DependencyTrackerInfo const 
     if(_quitEventReceived) {
         return;
     }
-    // From its start() (STARTING, then INJECTING until its DependencyOnlineEvent) until it stops
     if(auto const factoryIt = _services.find(tracker.svcId); factoryIt == _services.end() || factoryIt->second->getServiceState() < ServiceState::INJECTING || factoryIt->second->getServiceState() > ServiceState::ACTIVE) {
         return;
     }
@@ -515,7 +510,7 @@ void Ichor::DependencyManager::handleFactoryRequest(DependencyTrackerInfo const 
     if(child->created) {
         bindNewService(child->id, requester, tracker.factory.get(), tracker.svcId);
     } else {
-        bindToAnotherRequester(child->id, requester, priority);
+        bindToAnotherRequester(child->id, requester);
     }
 }
 
@@ -590,8 +585,7 @@ std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::a
     std::vector<ServiceEntry*> ret;
 
     auto const add = [this, &ret](ServiceIdType id) {
-        // not those that are about to go offline either
-        if(auto const svcIt = _services.find(id); svcIt != _services.end() && svcIt->second->getServiceState() == ServiceState::ACTIVE && !_pendingDependencyOfflines.contains(id)) {
+        if(auto const svcIt = _services.find(id); svcIt != _services.end() && svcIt->second->getServiceState() == ServiceState::ACTIVE && svcIt->second->_lifecycle.desired == v1::Detail::DesiredState::RUNNING) {
             ret.push_back(&*svcIt);
         }
     };
@@ -628,6 +622,9 @@ std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::a
     }
 
     inServicesOrder(ret);
+    if(_hasRanks && ret.size() > 1) {
+        std::ranges::stable_sort(ret, std::greater<>{}, [](ServiceEntry const *entry) { return entry->second->getMeta().rank(); });
+    }
     return ret;
 }
 
@@ -722,9 +719,6 @@ namespace {
                 auto const &startEvt = static_cast<Ichor::StartServiceEvent const &>(evt);
                 return ServicesOfEvent{.ids = {startEvt.originatingService, startEvt.serviceId}, .count = 2};
             }
-            case Ichor::ContinuableDependencyOfflineEvent::TYPE:
-                return ServicesOfEvent{.ids = {static_cast<Ichor::ContinuableDependencyOfflineEvent const &>(evt).originatingOfflineServiceId}, .count = 1};
-            case Ichor::DependencyOfflineEvent::TYPE:
             case Ichor::StopServiceEvent::TYPE:
                 return ServicesOfEvent{};
             default:
@@ -840,8 +834,6 @@ void Ichor::DependencyManager::removeInternalService(ServiceIdType svcId) {
     INTERNAL_DEBUG("Removed {}:{}", svcId, svcIt->second->implementationName());
     unindexService(*svcIt->second);
     _services.erase(svcIt);
-    _manuallyStoppedServices.erase(svcId);
-    _lostProvidersWhileStopping.erase(svcId);
     // No coroutine is about a removed service (see the check above), but its own stop() can still be parked: then removeScopedGenerator()
     // erases its counts once that finishes
     if(auto const countsIt = _coroutineCounts.find(svcId); countsIt != _coroutineCounts.end() && countsIt->second.owned == 0 && countsIt->second.about == 0) {
@@ -945,131 +937,19 @@ Ichor::AsyncManualResetEvent &Ichor::DependencyManager::addEventWaiter(uint64_t 
     return *it->second.events.front().second;
 }
 
-Ichor::Task<void> Ichor::DependencyManager::waitForService(ServiceIdType serviceId, uint64_t eventType) noexcept {
-    if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
-        if (this != Ichor::v1::Detail::_local_dm) [[unlikely]] {
-            ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
-            std::terminate();
-        }
-    }
-
-    auto const it = _dependencyWaiters.find(serviceId);
-    if(it != _dependencyWaiters.end()) {
-        auto &waiter = it->second.events.emplace_back(eventType, std::make_unique<AsyncManualResetEvent>());
-        INTERNAL_DEBUG("waitForService {} {} {}", serviceId, eventType, it->second.events.size());
-        co_await *waiter.second;
-        co_return;
-    }
-    auto inserted = _dependencyWaiters.emplace(serviceId, EventWaiter{serviceId, eventType});
-    INTERNAL_DEBUG("waitForService {} {} 1", serviceId, eventType);
-    co_await *inserted.first->second.events.rbegin()->second;
-    co_return;
-}
-
-bool Ichor::DependencyManager::finishWaitingService(ServiceIdType serviceId, uint64_t eventType, [[maybe_unused]] std::string_view eventName) noexcept {
-    bool ret{};
-    std::vector<std::unique_ptr<AsyncManualResetEvent>> evts{};
-
-    // caution: setting events and triggering their coroutines can result in the containers used here to be modified, so look the waiter up
-    // again after every round. A resumed coroutine can wait for the same event again, which the next round finishes.
-    while(true) {
-        auto const waiter = _dependencyWaiters.find(serviceId);
-        if(waiter == _dependencyWaiters.end()) {
-            return ret;
-        }
-
-        // Move the matching events out in one pass, keeping the order of the others
-        auto &events = waiter->second.events;
-        evts.clear();
-        auto kept = events.begin();
-        for(auto &event : events) {
-            if(event.first == eventType) {
-                INTERNAL_DEBUG("waitForService set {} {} {}", serviceId, eventName, events.size());
-                evts.emplace_back(std::move(event.second));
-            } else {
-                INTERNAL_DEBUG("waitForService not set {} {} {}", serviceId, event.first, events.size());
-                if(&*kept != &event) {
-                    *kept = std::move(event);
-                }
-                ++kept;
-            }
-        }
-        events.erase(kept, events.end());
-
-        if(events.empty()) {
-            INTERNAL_DEBUG("waitForService done {} {}", serviceId, eventName);
-            _dependencyWaiters.erase(waiter);
-            ret = true;
-        }
-
-        if(evts.empty()) {
-            return ret;
-        }
-        ret = true;
-
-        for(auto &evt : evts) {
-            evt->set();
-        }
-    }
-}
-
 void Ichor::DependencyManager::checkIfCanQuit() noexcept {
-    // If a QuitEvent was received, check if this was the last service to stop and quit if so
-    if(_quitEventReceived && !_quitDone && _scopedGenerators.empty()) {
-        bool allServicesStopped{true};
-        for (auto const &svcPair : _services) {
-            if(svcPair.second->isInternalManager()) {
-                continue;
-            }
-
-            if (svcPair.second->getServiceState() != ServiceState::INSTALLED) {
-                allServicesStopped = false;
-                break;
-            }
-        }
-        if(allServicesStopped) {
-            if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
-                if (!_eventWaiters.empty()) {
-                    ICHOR_EMERGENCY_LOG1(_logger, "Bug in Ichor, please submit a bug report.");
-                    std::terminate();
-                }
-                if (!_dependencyWaiters.empty()) {
-                    ICHOR_EMERGENCY_LOG1(_logger, "Bug in Ichor, please submit a bug report.");
-                    std::terminate();
-                }
-                if (!_scopedGenerators.empty()) {
-                    ICHOR_EMERGENCY_LOG1(_logger, "Bug in Ichor, please submit a bug report.");
-                    std::terminate();
-                }
-            }
-            // Only quit once all coroutines and waiters have drained
-            if(_eventWaiters.empty() && _dependencyWaiters.empty() && _scopedGenerators.empty()) {
-                _eventQueue.quit();
-                clearServices();
-                _logger = nullptr;
-                _quitDone = true;
-            }
-        }
+    // If a QuitEvent was received, quit once the last service has stopped and all coroutines have finished
+    if(!_quitEventReceived || _quitDone || _servicesNotInstalled != 0 || !_scopedGenerators.empty()) {
+        return;
     }
-}
+    ICHOR_ASSERT(_eventWaiters.empty() && _stateWaiters.empty(), "Bug in Ichor, please submit a bug report. {} events and {} services are waited for without coroutines", _eventWaiters.size(), _stateWaiters.size());
 
-bool Ichor::DependencyManager::hasDependencyWaiter(ServiceIdType serviceId, uint64_t eventType) noexcept {
-    if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
-        if (this != Ichor::v1::Detail::_local_dm) [[unlikely]] {
-            ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
-            std::terminate();
-        }
+    if(_eventWaiters.empty() && _stateWaiters.empty()) {
+        _eventQueue.quit();
+        clearServices();
+        _logger = nullptr;
+        _quitDone = true;
     }
-
-    auto const it = _dependencyWaiters.find(serviceId);
-    if(it != _dependencyWaiters.end()) {
-        for(auto const &[evtType, evt] : it->second.events) {
-            if(evtType == eventType) {
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 void Ichor::DependencyManager::handleEventCompletion(Ichor::Event const &evt) {
@@ -1425,42 +1305,6 @@ tl::optional<std::string_view> Ichor::DependencyManager::getImplementationNameFo
 
 ICHOR_PURE_FUNC_ATTR Ichor::IEventQueue& Ichor::DependencyManager::getEventQueue() const noexcept {
     return _eventQueue;
-}
-
-Ichor::Task<tl::expected<void, Ichor::WaitError>> Ichor::DependencyManager::waitForServiceStarted(v1::NeverNull<IService*> svc) {
-    if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
-        if (this != Ichor::v1::Detail::_local_dm) [[unlikely]] {
-            ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
-            std::terminate();
-        }
-    }
-
-    if(_quitEventReceived) {
-        co_return tl::unexpected(Ichor::WaitError::QUITTING);
-    }
-    if(svc->getServiceState() == ServiceState::ACTIVE) {
-        co_return {};
-    }
-    co_await waitForService(svc->getServiceId(), StartServiceEvent::TYPE);
-    co_return {};
-}
-
-Ichor::Task<tl::expected<void, Ichor::WaitError>> Ichor::DependencyManager::waitForServiceStopped(v1::NeverNull<IService*> svc) {
-    if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
-        if (this != Ichor::v1::Detail::_local_dm) [[unlikely]] {
-            ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
-            std::terminate();
-        }
-    }
-
-    if(_quitEventReceived) {
-        co_return tl::unexpected(Ichor::WaitError::QUITTING);
-    }
-    if(svc->getServiceState() == ServiceState::ACTIVE) {
-        co_return {};
-    }
-    co_await waitForService(svc->getServiceId(), StopServiceEvent::TYPE);
-    co_return {};
 }
 
 void Ichor::DependencyManager::setCommunicationChannel(v1::NeverNull<Ichor::CommunicationChannel*> channel) {

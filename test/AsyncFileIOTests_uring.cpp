@@ -162,6 +162,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Reading non
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         dbgSvcId = dm.createServiceManager<DebugService, IDebugService>()->getServiceId();
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
@@ -249,6 +250,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Reading fil
         }
 
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         queue->start(CaptureSigInt);
@@ -312,6 +314,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Read whole 
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         fmt::print("section 3a\n");
@@ -379,6 +382,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Read whole 
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         queue->start(CaptureSigInt);
@@ -440,6 +444,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Copying non
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         queue->start(CaptureSigInt);
@@ -497,6 +502,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Copying fil
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         queue->start(CaptureSigInt);
@@ -565,6 +571,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Copying lar
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         queue->start(CaptureSigInt);
@@ -630,6 +637,7 @@ TEST_CASE("AsyncFileIOTests_uring: copying and reading keep the contents in orde
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
         auto svc = dm.createServiceManager<IOIMPL, IAsyncFileIO>();
         io = svc.get();
@@ -694,6 +702,7 @@ TEST_CASE("AsyncFileIOTests_uring: failing copies and writes say so, and leave t
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         queue->start(CaptureSigInt);
@@ -736,6 +745,55 @@ TEST_CASE("AsyncFileIOTests_uring: failing copies and writes say so, and leave t
     t.join();
 }
 
+TEST_CASE("AsyncFileIOTests_uring: a service that was stopped works again after starting it") {
+    auto version = Ichor::v1::kernelVersion();
+
+    REQUIRE(version);
+    if(version < v1::Version{.major=5, .minor=18, .patch=0}) {
+        SKIP("Kernel version too old to run test.");
+        return;
+    }
+
+    auto queue = std::make_unique<QIMPL>(500, 100'000'000);
+    auto &dm = queue->getManager();
+
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+        dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
+        auto const ioSvc = dm.createServiceManager<IOIMPL, IAsyncFileIO>();
+        IOIMPL &io = *ioSvc.get();
+        queue->pushEvent<RunFunctionEventAsync>(ServiceIdType{0}, [&dm, &io]() -> AsyncGenerator<IchorBehaviour> {
+            auto &q = dm.getEventQueue();
+            tl::expected<void, WaitError> const started = co_await dm.waitForServiceStarted(io.getServiceId());
+            REQUIRE(started);
+            tl::expected<void, Ichor::v1::IOError> const written = co_await io.writeFile("Stopped.txt", "contents");
+            REQUIRE(written);
+
+            q.pushEvent<StopServiceEvent>(ServiceIdType{0}, io.getServiceId());
+            tl::expected<std::string, Ichor::v1::IOError> const whileStopping = co_await io.readWholeFile("Stopped.txt");
+            REQUIRE(!whileStopping);
+            REQUIRE(whileStopping.error() == IOError::SERVICE_STOPPED);
+            tl::expected<void, WaitError> const stopped = co_await dm.waitForServiceStopped(io.getServiceId());
+            REQUIRE(stopped);
+
+            q.pushEvent<StartServiceEvent>(ServiceIdType{0}, io.getServiceId());
+            tl::expected<void, WaitError> const restarted = co_await dm.waitForServiceStarted(io.getServiceId());
+            REQUIRE(restarted);
+            tl::expected<std::string, Ichor::v1::IOError> const read = co_await io.readWholeFile("Stopped.txt");
+            REQUIRE(read);
+            REQUIRE(*read == "contents");
+            q.pushEvent<QuitEvent>(ServiceIdType{0});
+            co_return {};
+        });
+        queue->start(CaptureSigInt);
+    });
+    Ichor::v1::Detail::_local_dm = nullptr;
+
+    t.join();
+}
+
 TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Removing non-existing file should error") {
     auto version = Ichor::v1::kernelVersion();
 
@@ -762,6 +820,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Removing no
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         queue->start(CaptureSigInt);
@@ -818,6 +877,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Removing fi
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         queue->start(CaptureSigInt);
@@ -885,6 +945,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Writing fil
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         queue->start(CaptureSigInt);
@@ -950,6 +1011,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: Writing fil
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         queue->start(CaptureSigInt);
@@ -1019,6 +1081,7 @@ TEST_CASE_METHOD(AsyncFileIOExpensiveSetup, "AsyncFileIOTests_uring: appending f
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
         REQUIRE(queue->createEventLoop());
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
         ioSvcId = dm.createServiceManager<IOIMPL, IAsyncFileIO>()->getServiceId();
         queue->start(CaptureSigInt);

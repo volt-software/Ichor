@@ -17,7 +17,5 @@ void Ichor::DependencyManager::handleEvent(RemoveServiceEvent &evt, ProcessEvent
         return;
     }
 
-    // A stopped service keeps its dependencies injected
-    forgetDependenciesOfRemovedService(evt.serviceId, *toRemoveService);
-    removeInternalService(toRemoveServiceIt->first);
+    removeService(*toRemoveService, evt.priority);
 }

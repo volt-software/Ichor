@@ -275,9 +275,4 @@ namespace Ichor {
 
         friend DependencyRegister;
     };
-
-    /// Lets a test wait for a service the way the lifecycle managers do, see ILifecycleManager::waitForService()
-    struct LifecycleWaiting : public ILifecycleManager {
-        using ILifecycleManager::waitForService;
-    };
 }

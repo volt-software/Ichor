@@ -104,6 +104,17 @@ namespace Ichor {
             co_return;
         }
 
+        /// Called once when this service has to stop, before Ichor waits for the services using it and for the coroutines of this service: make
+        /// those finish, e.g. by setting the event they wait for. stop() is called after that. Also while start() is suspended, which then has to
+        /// finish first as well.
+        virtual void onStopRequested() {
+        }
+
+        /// Whether this service has to stop, from onStopRequested() until it is started again. For coroutines that wait for more than one thing.
+        [[nodiscard]] bool isStopRequested() const noexcept {
+            return _stopRequested;
+        }
+
         /// Called on the event loop of this service after DependencyManager::updateProperties() changed properties, in any state: before it
         /// started the new values just are what start() reads. changed has the new values, getProperties() already contains them.
         virtual void onPropertiesChanged([[maybe_unused]] Properties const &changed) {
@@ -122,14 +133,12 @@ namespace Ichor {
 
         ///
         /// \return
-        [[nodiscard]] Task<StartBehaviour> internal_start(DependencyRegister const *_dependencies) {
-            if(_serviceState != ServiceState::INSTALLED || (_dependencies != nullptr && !_dependencies->allSatisfied())) {
-                INTERNAL_DEBUG("internal_start service {}:{} state {} dependencies {} {}", getServiceId(), typeName<T>(), getState(), _dependencies != nullptr ? _dependencies->size() : (size_t)-1, _dependencies != nullptr ? _dependencies->allSatisfied() : false);
-                co_return {};
-            }
+        [[nodiscard]] Task<StartBehaviour> internal_start() {
+            ICHOR_ASSERT(_serviceState == ServiceState::INSTALLED, "internal_start() service {}:{} is {} instead of INSTALLED", getServiceId(), typeName<T>(), _serviceState);
 
             INTERNAL_DEBUG("internal_start service {}:{} state {} -> {}", getServiceId(), typeName<T>(), getState(), ServiceState::STARTING);
             _serviceState = ServiceState::STARTING;
+            _stopRequested = false;
             tl::expected<void, StartError> outcome = co_await start();
 
             if(!outcome) {
@@ -169,13 +178,19 @@ namespace Ichor {
         }
 
         [[nodiscard]] bool internalSetUninjected() {
-            if(_serviceState != ServiceState::ACTIVE) {
+            // INJECTING: it has to stop before it was injected into others
+            if(_serviceState != ServiceState::ACTIVE && _serviceState != ServiceState::INJECTING) {
                 return false;
             }
 
             INTERNAL_DEBUG("internalSetUninjected service {}:{} state {} -> {}", getServiceId(), typeName<T>(), getState(), ServiceState::UNINJECTING);
             _serviceState = ServiceState::UNINJECTING;
             return true;
+        }
+
+        void internalRequestStop() {
+            _stopRequested = true;
+            onStopRequested();
         }
 
         [[nodiscard]] ServiceState getState() const noexcept {
@@ -194,6 +209,7 @@ namespace Ichor {
         uint64_t _servicePriority;
         Uuid const _serviceGid;
         ServiceState _serviceState;
+        bool _stopRequested{};
 
         template<class ServiceType, typename... IFaces>
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)

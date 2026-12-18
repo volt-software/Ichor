@@ -47,19 +47,15 @@ namespace Ichor::v1::Detail {
             return std::make_unique<LifecycleManager<ServiceType, Interfaces...>>(std::forward<Properties>(properties), std::forward<Extra>(extra)...);
         }
 
-        std::vector<Dependency*> interestedInDependencyGoingOffline(ILifecycleManager *dependentService) noexcept final {
-            return {};
+        bool takeProvider(v1::NeverNull<ILifecycleManager*>) final {
+            return false;
         }
 
-        StartBehaviour dependencyOnline(v1::NeverNull<ILifecycleManager*> dependentService) final {
-            return StartBehaviour::DONE;
+        [[nodiscard]] bool needsProvider(ILifecycleManager &) noexcept final {
+            return false;
         }
 
-        AsyncGenerator<StartBehaviour> dependencyOffline(v1::NeverNull<ILifecycleManager*> dependentService, std::vector<Dependency*> const &deps) final {
-            ICHOR_ASSERT_ALWAYS(false, "{}::{}() should never be called", "LifecycleManager", __func__);
-        }
-
-        void finishDependencyOffline(v1::NeverNull<ILifecycleManager*> dependentService, std::vector<Dependency*> const &deps) final {
+        void releaseProvider(v1::NeverNull<ILifecycleManager*>) final {
             ICHOR_ASSERT_ALWAYS(false, "{}::{}() should never be called", "LifecycleManager", __func__);
         }
 
@@ -74,19 +70,8 @@ namespace Ichor::v1::Detail {
         }
 
         [[nodiscard]]
-        AsyncGenerator<StartBehaviour> startAfterDependencyOnline() final {
-            auto startBehaviour = co_await _service.internal_start(nullptr);
-
-            if(startBehaviour == StartBehaviour::DONE) {
-                co_return StartBehaviour::STARTED;
-            }
-
-            co_return startBehaviour;
-        }
-
-        [[nodiscard]]
         AsyncGenerator<StartBehaviour> start() final {
-            co_return co_await _service.internal_start(nullptr);
+            co_return co_await _service.internal_start();
         }
 
         [[nodiscard]]
@@ -102,6 +87,10 @@ namespace Ichor::v1::Detail {
         [[nodiscard]]
         bool setUninjected() final {
             return _service.internalSetUninjected();
+        }
+
+        void requestStop() final {
+            _service.internalRequestStop();
         }
 
         [[nodiscard]] ICHOR_PURE_FUNC_ATTR std::string_view implementationName() const noexcept final {

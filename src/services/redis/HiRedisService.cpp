@@ -177,12 +177,14 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HiredisService::st
         _debug = Ichor::v1::any_cast<bool>(propIt->second);
     }
 
+    _startEvt.reset();
     _timeWhenDisconnected = _clock->steadyNow();
     _timeoutTimer = _timerFactory->createTimer();
     _timeoutTimer->setCallbackAsync([this]() -> AsyncGenerator<IchorBehaviour> {
         ICHOR_LOG_INFO(_logger, "Trying to (re)connect");
 
-        if(_timeoutTimerRunning) {
+        // The timer can have pushed this before it was stopped
+        if(_timeoutTimerRunning || isStopRequested()) {
             co_return {};
         }
 
@@ -194,7 +196,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HiredisService::st
                 ICHOR_LOG_INFO(_logger, "Connected");
                 _timeoutTimer->stopTimer({});
                 _startEvt.set();
-            } else if(error || timeoutPassed(_timeWhenDisconnected, now, _timeoutMs)) {
+            } else if(!isStopRequested() && (error || timeoutPassed(_timeWhenDisconnected, now, _timeoutMs))) {
                 ICHOR_LOG_INFO(_logger, "Could not connect within {:L} ms", _timeoutMs);
                 _timeoutTimer->stopTimer({});
                 _startEvt.set();
@@ -267,8 +269,24 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HiredisService::st
     co_return {};
 }
 
+void Ichor::v1::HiredisService::onStopRequested() {
+    // Connected, then the services that use this one can still do so until they have stopped
+    if(!_timeoutTimer || (getServiceState() != ServiceState::STARTING && !_timeoutTimerRunning && _redisContext != nullptr)) {
+        return;
+    }
+
+    // Give up (re)connecting. Freeing the context gives the commands waiting for a reply an empty one: the one of the timer callback has to
+    // finish before this service can stop. _redisContext is cleared first, for them it is disconnected.
+    _timeoutTimer->stopTimer({});
+    redisAsyncFree(std::exchange(_redisContext, nullptr));
+    _startEvt.set();
+    _disconnectEvt.set();
+}
+
 Ichor::Task<void> Ichor::v1::HiredisService::stop() {
-    redisAsyncDisconnect(_redisContext);
+    if(_redisContext != nullptr) {
+        redisAsyncDisconnect(_redisContext);
+    }
     _timeoutTimer.reset();
     _pollTimer.reset();
 
@@ -815,7 +833,10 @@ Ichor::Task<tl::expected<Ichor::v1::Version, Ichor::v1::RedisError>> Ichor::v1::
 
 void Ichor::v1::HiredisService::onRedisConnect(int status) {
     if(status != REDIS_OK) {
-        if(_timeoutTimer->getState() == TimerState::STOPPED) {
+        if(isStopRequested()) {
+            _redisContext = nullptr;
+            _disconnectEvt.set();
+        } else if(_timeoutTimer->getState() == TimerState::STOPPED) {
             if(_redisContext != nullptr) {
                 ICHOR_LOG_ERROR(_logger, "Couldn't connect because {} \"{}\"", _redisContext->err, _redisContext->errstr);
             } else {
@@ -844,7 +865,10 @@ void Ichor::v1::HiredisService::onRedisDisconnect(int status) {
         } else {
             ICHOR_LOG_ERROR(_logger, "Disconnected");
         }
-        if(_timeoutTimer->getState() == TimerState::STOPPED) {
+        if(isStopRequested()) {
+            _redisContext = nullptr;
+            _disconnectEvt.set();
+        } else if(_timeoutTimer->getState() == TimerState::STOPPED) {
             _disconnectEvt.reset();
             _redisContext = nullptr;
             _timeWhenDisconnected = _clock->steadyNow();

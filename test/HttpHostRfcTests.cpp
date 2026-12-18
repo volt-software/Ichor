@@ -84,14 +84,15 @@ namespace {
             svc = std::make_unique<Ichor::v1::Detail::DependencyLifecycleManager<HttpHostService, IHttpHostService>>(std::move(props));
             conn->getService().receivedBeforeHandler = receivedBeforeHandler;
 
-            REQUIRE(svc->dependencyOnline(&q) == StartBehaviour::DONE);
-            REQUIRE(svc->dependencyOnline(&logger) == StartBehaviour::DONE);
-            REQUIRE(svc->dependencyOnline(&clockManager) == StartBehaviour::DONE);
-            REQUIRE(svc->dependencyOnline(host.get()) == StartBehaviour::STARTED);
-            REQUIRE(svc->dependencyOnline(conn.get()) == StartBehaviour::STARTED);
+            svc->takeProvider(&q);
+            svc->takeProvider(&logger);
+            svc->takeProvider(&clockManager);
+            svc->takeProvider(host.get());
+            svc->takeProvider(conn.get());
+            REQUIRE(svc->getDependencyRegistry()->allSatisfied());
             if(withTimerFactory) {
                 timerFactory = std::make_unique<Ichor::v1::Detail::DependencyLifecycleManager<TimerFactoryMock, ITimerFactory>>(Properties{});
-                (void)svc->dependencyOnline(timerFactory.get());
+                svc->takeProvider(timerFactory.get());
             }
             auto gen = svc->start();
             auto it = gen.begin();
@@ -186,11 +187,7 @@ namespace {
 
         /// Takes an optional dependency away, like the DependencyManager does when it stops
         void removeDependency(ILifecycleManager &dependency) {
-            auto deps = svc->interestedInDependencyGoingOffline(&dependency);
-            REQUIRE(!deps.empty());
-            auto gen = svc->dependencyOffline(&dependency, deps);
-            REQUIRE(gen.begin().get_finished());
-            svc->finishDependencyOffline(&dependency, deps);
+            svc->releaseProvider(&dependency);
         }
 
         /// Whether HttpHostService closed the connection, right away or gracefully (sending side first)

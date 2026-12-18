@@ -13,7 +13,7 @@
 #include "../../examples/common/lyra.hpp"
 
 // Measures how long quitting takes with many services that each have suspended coroutines, and how many StopServiceEvents and
-// DependencyOfflineEvents that takes. Ideally that's about one of each per service. Also measures coalesced async pushes with many in flight,
+// ReconcileEvents that takes. Ideally no StopServiceEvents, and a ReconcileEvent for every 64 services. Also measures coalesced async pushes with many in flight,
 // and starting and quitting many services that each get a logger from a LoggerFactory, or that each select a provider by a label.
 // With --check, checks that stopping services and coalesced pushes don't get slower with many unrelated coroutines or events waiting, which
 // they would if finding the coroutines of a service or the event to coalesce with were a linear search again. And that starting and quitting
@@ -22,7 +22,7 @@
 namespace {
     struct EventCounts {
         uint64_t stops{};
-        uint64_t dependencyOfflines{};
+        uint64_t reconciles{};
     };
 
     Properties stateProperties(QuitBenchmarkState &state) {
@@ -40,10 +40,10 @@ namespace {
                 counts.stops++;
                 return AllowOthersHandling;
             }, [](StopServiceEvent const &, bool) {});
-            auto offlineInterceptor = dm.registerGlobalEventInterceptor<DependencyOfflineEvent>([&](DependencyOfflineEvent const &) -> bool {
-                counts.dependencyOfflines++;
+            auto reconcileInterceptor = dm.registerGlobalEventInterceptor<ReconcileEvent>([&](ReconcileEvent const &) -> bool {
+                counts.reconciles++;
                 return AllowOthersHandling;
-            }, [](DependencyOfflineEvent const &, bool) {});
+            }, [](ReconcileEvent const &, bool) {});
             dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
             dm.createServiceManager<QuitBaseService, IQuitBase>();
             for(uint64_t i = 0; i < services; i++) {
@@ -53,9 +53,9 @@ namespace {
         }
         auto end = std::chrono::steady_clock::now();
         fmt::println("{} quit {:L} services with {:L} coroutines each: quit took {:L} µs ({:L} µs in total) with {:L} peak memory usage, "
-                     "{:L} StopServiceEvents and {:L} DependencyOfflineEvents handled", name, services, coroutinesPerService,
+                     "{:L} StopServiceEvents and {:L} ReconcileEvents handled", name, services, coroutinesPerService,
                      std::chrono::duration_cast<std::chrono::microseconds>(end - state.measureStart).count(),
-                     std::chrono::duration_cast<std::chrono::microseconds>(end - start).count(), getPeakRSS(), counts.stops, counts.dependencyOfflines);
+                     std::chrono::duration_cast<std::chrono::microseconds>(end - start).count(), getPeakRSS(), counts.stops, counts.reconciles);
     }
 
     void runCoalesce(char const *name, uint64_t services, uint64_t coroutinesPerService) {

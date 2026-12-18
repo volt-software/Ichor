@@ -37,7 +37,7 @@ namespace Ichor::v1 {
                 return;
             }
 
-            GetThreadLocalEventQueue().template pushEvent<StopServiceEvent>(AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getServiceId(), connection->second.service, true, StopReason::AUTOMATIC);
+            GetThreadLocalEventQueue().template pushEvent<StopServiceEvent>(AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getServiceId(), connection->second.service, true);
             _connections.erase(connection);
         }
 

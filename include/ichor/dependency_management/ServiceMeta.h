@@ -2,6 +2,7 @@
 
 #include <ichor/Common.h>
 #include <ichor/dependency_management/TemplatedFilter.h>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -61,6 +62,17 @@ namespace Ichor {
             return std::move(*this);
         }
 
+        /// Dependencies that take one provider prefer one with a higher rank (0 by default, can be negative) when they choose from several active
+        /// ones. A service that already has one keeps it when a higher one becomes active: changing it would mean restarting the service.
+        [[nodiscard]] ServiceMeta rank(int64_t value) && {
+            data()._rank = value;
+            return std::move(*this);
+        }
+
+        [[nodiscard]] int64_t rank() const noexcept {
+            return _data == nullptr ? 0 : _data->_rank;
+        }
+
         [[nodiscard]] Properties const &labels() const {
             static Properties const noLabels{};
             return _data == nullptr ? noLabels : _data->_labels;
@@ -75,6 +87,7 @@ namespace Ichor {
         struct Data final {
             Properties _labels{};
             tl::optional<Filter> _filter{};
+            int64_t _rank{};
         };
 
         Data &data() {
@@ -84,7 +97,7 @@ namespace Ichor {
             return *_data;
         }
 
-        // Most services have neither: they only pay for a pointer
+        // Most services have none of them: they only pay for a pointer
         std::unique_ptr<Data> _data{};
     };
 }

@@ -53,10 +53,9 @@ TEST_CASE("OpenSSL Handshake Tests - supported server certificate only") {
     key = std::vector<uint8_t>(test_private_key, test_private_key + test_private_key_size);
 
     {
-        auto ret = sslService.dependencyOnline(&q);
-        REQUIRE(ret == StartBehaviour::DONE);
-        ret = sslService.dependencyOnline(&logger);
-        REQUIRE(ret == StartBehaviour::STARTED);
+        sslService.takeProvider(&q);
+        sslService.takeProvider(&logger);
+        REQUIRE(sslService.getDependencyRegistry()->allSatisfied());
     }
 
     auto gen = sslService.start();
@@ -206,10 +205,9 @@ TEST_CASE("OpenSSL Handshake Tests - rejects weaker certificates") {
     key = std::vector<uint8_t>(test_private_key, test_private_key + test_private_key_size);
 
     {
-        auto ret = sslService.dependencyOnline(&q);
-        REQUIRE(ret == StartBehaviour::DONE);
-        ret = sslService.dependencyOnline(&logger);
-        REQUIRE(ret == StartBehaviour::STARTED);
+        sslService.takeProvider(&q);
+        sslService.takeProvider(&logger);
+        REQUIRE(sslService.getDependencyRegistry()->allSatisfied());
     }
 
     auto gen = sslService.start();

@@ -32,7 +32,8 @@ namespace Ichor::v1 {
 
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
-        Task<void> stop() final;
+        /// Ends what is in progress with SERVICE_STOPPED
+        void onStopRequested() final;
 
         struct Transfer;
         /// openFlag: O_TRUNC or O_APPEND
@@ -54,6 +55,6 @@ namespace Ichor::v1 {
         Ichor::ScopedServiceProxy<ILogger*> _logger {};
         uint32_t _bufferSize{64*1024};
         uint32_t _bufferBatchSize{64};
-        bool _shouldStop{};
+        bool _shouldStop{true}; // until started
     };
 }

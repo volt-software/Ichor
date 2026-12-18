@@ -1081,7 +1081,7 @@ void Ichor::v1::HttpHostService::stopConnection(ServiceIdType id) {
     state->second.stopRequested = true;
     state->second.clearBuffer();
     // Stopping the connection service closes the connection
-    _queue->pushPrioritisedEvent<StopServiceEvent>(getServiceId(), _priority, id, true, StopReason::AUTOMATIC);
+    _queue->pushPrioritisedEvent<StopServiceEvent>(getServiceId(), _priority, id, true);
 }
 
 void Ichor::v1::HttpHostService::setIdleOrRequestPhase(ConnectionState &state) {

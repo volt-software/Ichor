@@ -58,6 +58,8 @@ namespace Ichor::v1 {
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
         Task<void> stop() final;
+        /// Gives up connecting
+        void onStopRequested() final;
 
         void addDependencyInstance(Ichor::ScopedServiceProxy<ILogger*> logger, IService&);
         void removeDependencyInstance(Ichor::ScopedServiceProxy<ILogger*> logger, IService&);

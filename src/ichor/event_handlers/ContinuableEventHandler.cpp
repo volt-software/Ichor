@@ -34,14 +34,12 @@ void Ichor::DependencyManager::handleEvent(ContinuableEvent &evt, ProcessEventCo
         INTERNAL_DEBUG("removed {} checking pending stop for {}", evt.promiseId, id);
         // by promise id, the coroutines resumed above can change _scopedGenerators
         if(removeScopedGenerator(evt.promiseId, id)) {
-            // A stop waits for all coroutines of the service, push it again only once the last one is done
-            auto const pendingStopIt = _pendingStopsDueToCoroutine.find(id);
-            if(pendingStopIt != _pendingStopsDueToCoroutine.end()) {
-                INTERNAL_DEBUG("removed {} re-triggering StopServiceEvent for {}", evt.promiseId, id);
-
-                // The original StopServiceEvent already marked a manual stop
-                _eventQueue.pushPrioritisedEvent<StopServiceEvent>(pendingStopIt->second.originatingServiceId, std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, pendingStopIt->second.priority), id, pendingStopIt->second.removeAfter, StopReason::AUTOMATIC);
-                _pendingStopsDueToCoroutine.erase(pendingStopIt);
+            // Stopping and removing a service waits for all its coroutines
+            if(auto const svcIt = _services.find(id); svcIt != _services.end()) {
+                auto &svc = *svcIt->second;
+                if(svc.getServiceState() == ServiceState::UNINJECTING || (svc.getServiceState() == ServiceState::INSTALLED && svc._lifecycle.desired == v1::Detail::DesiredState::REMOVED)) {
+                    markDirty(svc);
+                }
             }
         }
     }

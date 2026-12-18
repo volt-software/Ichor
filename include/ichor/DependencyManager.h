@@ -81,17 +81,6 @@ namespace Ichor {
         }
     };
 
-    struct WaitingStopService final {
-        WaitingStopService() = default;
-        WaitingStopService(ServiceIdType _originatingServiceId, uint64_t _priority, bool _removeAfter, std::vector<Dependency*> _deps) : originatingServiceId(_originatingServiceId), priority(_priority), removeAfter(_removeAfter), deps(std::move(_deps)) {}
-
-        ServiceIdType originatingServiceId{};
-        uint64_t priority{};
-        bool removeAfter{};
-        std::vector<Dependency*> deps;
-
-    };
-
     class [[nodiscard]] DependencyManager final {
     private:
         explicit DependencyManager(IEventQueue &eventQueue);
@@ -521,8 +510,7 @@ namespace Ichor {
             static_assert(!std::is_same_v<EventT, ContinuableStartEvent>, "ContinuableStartEvent cannot be used in an async manner");
             static_assert(!std::is_same_v<EventT, DependencyRequestEvent>, "DependencyRequestEvent cannot be used in an async manner");
             static_assert(!std::is_same_v<EventT, DependencyUndoRequestEvent>, "DependencyUndoRequestEvent cannot be used in an async manner");
-            static_assert(!std::is_same_v<EventT, DependencyOnlineEvent>, "DependencyOnlineEvent cannot be used in an async manner");
-            static_assert(!std::is_same_v<EventT, DependencyOfflineEvent>, "DependencyOfflineEvent cannot be used in an async manner");
+            static_assert(!std::is_same_v<EventT, ReconcileEvent>, "ReconcileEvent cannot be used in an async manner");
 
             if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
                 if (originatingServiceId != ServiceIdType{0} && _services.find(originatingServiceId) == _services.end()) [[unlikely]] {
@@ -925,14 +913,15 @@ namespace Ichor {
         /// Gets the associated event queue
         [[nodiscard]] ICHOR_PURE_FUNC_ATTR IEventQueue& getEventQueue() const noexcept;
 
-        /// Async method to wait until a service is started
-        /// \param svc
-        /// \return immediately return void if service is already started, await if not, WaitError if quitting
+        /// Waits until a service has started (is ACTIVE), returns immediately if it already has. Also for a service that was just created.
+        /// \return an error if that won't happen: its start() failed, it is removed, or everything is quitting
+        [[nodiscard]] Task<tl::expected<void, WaitError>> waitForServiceStarted(ServiceIdType svcId);
         [[nodiscard]] Task<tl::expected<void, WaitError>> waitForServiceStarted(v1::NeverNull<IService*> svc);
 
-        /// Async method to wait until a service is stopped
-        /// \param svc
-        /// \return immediately return void if service is already stopped, await if not, WaitError if quitting
+        /// Waits until a service has stopped, returns immediately if it already has (or if it hasn't started yet). It may be removed right after.
+        /// A service can't wait for itself like this: its stop() waits for its coroutines.
+        /// \return an error if everything is quitting
+        [[nodiscard]] Task<tl::expected<void, WaitError>> waitForServiceStopped(ServiceIdType svcId);
         [[nodiscard]] Task<tl::expected<void, WaitError>> waitForServiceStopped(v1::NeverNull<IService*> svc);
 
     private:
@@ -981,17 +970,9 @@ namespace Ichor {
                 // Can't directly emplace mgr into _services as that would result into modifying the container while iterating.
                 _eventQueue.pushPrioritisedEvent<InsertServiceEvent>(serviceId, std::min(INTERNAL_INSERT_SERVICE_EVENT_PRIORITY, priority), std::move(cmpMgr));
 
-                bool startImmediately = true;
                 for (auto const &[key, registration] : reg->_registrations) {
                     auto const &props = std::get<tl::optional<Properties>>(registration);
-                    if((std::get<Dependency>(registration).flags & DependencyFlags::REQUIRED) == DependencyFlags::REQUIRED) {
-                        startImmediately = false;
-                    }
                     _eventQueue.pushPrioritisedEvent<DependencyRequestEvent>(serviceId, event_priority, std::get<Dependency>(registration), props.has_value() ? &props.value() : tl::optional<Properties const *>{});
-                }
-
-                if(startImmediately) {
-                    _eventQueue.pushPrioritisedEvent<StartServiceEvent>(serviceId, event_priority, serviceId);
                 }
 
                 if constexpr(IsConstructorInjector<Impl>) {
@@ -1025,9 +1006,6 @@ namespace Ichor {
 
                 Impl* impl = &cmpMgr->getService();
                 _eventQueue.pushPrioritisedEvent<InsertServiceEvent>(serviceId, std::min(INTERNAL_INSERT_SERVICE_EVENT_PRIORITY, priority), std::move(cmpMgr));
-
-                auto event_priority = std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, priority);
-                _eventQueue.pushPrioritisedEvent<StartServiceEvent>(serviceId, event_priority, serviceId);
 
                 if constexpr(IsConstructorInjector<Impl>) {
                     return v1::ServiceProtectedPointer{static_cast<IService*>(impl)};
@@ -1104,8 +1082,7 @@ namespace Ichor {
             Event *evt;
         };
         // processEvent() dispatches every internal event type to one of these, each is implemented in its own file in src/ichor/event_handlers
-        void handleEvent(DependencyOnlineEvent &evt, ProcessEventContext &ctx);
-        void handleEvent(DependencyOfflineEvent &evt, ProcessEventContext &ctx);
+        void handleEvent(ReconcileEvent &evt, ProcessEventContext &ctx);
         void handleEvent(DependencyRequestEvent &evt, ProcessEventContext &ctx);
         void handleEvent(QuitEvent &evt, ProcessEventContext &ctx);
         void handleEvent(InsertServiceEvent &evt, ProcessEventContext &ctx);
@@ -1122,24 +1099,45 @@ namespace Ichor {
         void handleEvent(ContinuableStartEvent &evt, ProcessEventContext &ctx);
         void handleEvent(RunFunctionEvent &evt, ProcessEventContext &ctx);
         void handleEvent(RunFunctionEventAsync &evt, ProcessEventContext &ctx);
-        // The ContinuableStartEvent handler calls these when the coroutine started while handling origEvt finishes, implemented next to the handler of origEvt
-        void finishAsyncEvent(StartServiceEvent &origEvt, ContinuableStartEvent const &evt, StartBehaviour result, ProcessEventContext &ctx);
-        void finishAsyncEvent(StopServiceEvent &origEvt, ContinuableStartEvent const &evt, StartBehaviour result, ProcessEventContext &ctx);
-        void finishAsyncEvent(DependencyOnlineEvent &origEvt, ContinuableStartEvent const &evt, StartBehaviour result, ProcessEventContext &ctx);
-        void finishAsyncEvent(ContinuableDependencyOfflineEvent &origEvt, ContinuableStartEvent const &evt, StartBehaviour result, ProcessEventContext &ctx);
-        /// Cleanup once svc has stopped, whether stop() finished immediately or asynchronously (stoppedAsynchronously, only used in diagnostics). Removes svc if evt.removeAfter is set.
-        void finishStoppingService(StopServiceEvent const &evt, ILifecycleManager &svc, bool stoppedAsynchronously, ProcessEventContext &ctx);
+
+        // Reconciling, see Lifecycle.h and src/ichor/dependency_management/Reconciler.cpp
+
+        /// Something changed for svc: reconcile it in a ReconcileEvent of this priority, by default its own (if more urgent than
+        /// INTERNAL_DEPENDENCY_EVENT_PRIORITY). Doesn't do anything else, so this can be called from anywhere.
+        void markDirty(ILifecycleManager &svc);
+        void markDirty(ILifecycleManager &svc, uint64_t priority);
+        /// Reconciles the services marked with this priority, or the first of them
+        void reconcileDirtyServices(uint64_t priority);
+        /// Takes the steps svc can take now towards what it should be. Can remove svc. priority: of the event being handled.
+        void reconcile(ILifecycleManager &svc, uint64_t priority);
+        /// Gives back the providers of svc that want to stop, as far as svc can do without them in its state
+        void releaseLeavingProviders(ILifecycleManager &svc, uint64_t priority);
+        /// Injects the active services svc can be interested in and that it doesn't have yet. onlyMissing: see activeProvidersFor()
+        void injectActiveProviders(ILifecycleManager &svc, bool onlyMissing);
+        /// Injects provider into svc if its filter accepts svc and svc takes it. Returns whether a dependency without a provider got one.
+        bool injectProvider(ILifecycleManager &provider, ILifecycleManager &svc);
+        /// Run the start() or stop() of svc. Return false if it suspended: its ContinuableStartEvent calls finishTransition() then.
+        [[nodiscard]] bool startService(ILifecycleManager &svc);
+        [[nodiscard]] bool stopService(ILifecycleManager &svc);
+        void finishTransition(ServiceIdType svcId);
+        void finishStartingService(ILifecycleManager &svc);
+        void finishStoppingService(ILifecycleManager &svc);
+        /// INJECTING -> ACTIVE, and injects svc into the services requesting it
+        void activateService(ILifecycleManager &svc);
+        /// ACTIVE -> UNINJECTING, and asks the services using svc to give it back
+        void uninjectService(ILifecycleManager &svc, uint64_t priority);
+        /// Removes svc, which has to be INSTALLED and not used by others
+        void removeService(ILifecycleManager &svc, uint64_t priority);
         /// Before removing svc: it is no longer a dependee of the services injected into it. Only for a service that is going to be removed, a
-        /// stopped service keeps its injected dependencies and has to hear about them going offline.
-        void forgetDependenciesOfRemovedService(ServiceIdType svcId, ILifecycleManager &svc);
-        /// Runs svc's start coroutine now that its dependencies are online. Pushes a DependencyOnlineEvent for it once started, parks the coroutine in _scopedGenerators if it suspends.
-        void startAfterDependencyOnline(ILifecycleManager &svc, uint64_t priority);
-        /// Injects the active services svc can be interested in and that it doesn't have yet, and starts it if that satisfies its dependencies.
-        /// onlyMissing: see activeProvidersFor()
-        void injectActiveProviders(ILifecycleManager &svc, uint64_t priority, bool onlyMissing);
-        /// After svc lost a provider: a dependency that takes one provider ignored the others when they came online, so offer those now, or
-        /// once svc has stopped if it is stopping
-        void replaceLostProviders(ILifecycleManager &svc, uint64_t priority);
+        /// stopped service keeps its injected dependencies.
+        void forgetDependenciesOfRemovedService(ILifecycleManager &svc, uint64_t priority);
+        /// Every service should be removed from now on
+        void quitServices();
+        /// See waitForServiceStarted() and waitForServiceStopped()
+        [[nodiscard]] Task<tl::expected<void, WaitError>> waitForState(ServiceIdType svcId, bool started);
+        /// Resumes the coroutines waiting for svcId to start (or stop), with an error if that isn't going to happen
+        void finishStateWaiters(ServiceIdType svcId, bool started, tl::optional<WaitError> error);
+
         /// Called from the queue implementation
         void stop();
         /// Called from the queue implementation
@@ -1156,19 +1154,7 @@ namespace Ichor {
         /// \param serviceId
         /// \return
         [[nodiscard]] bool existingCoroutineFor(ServiceIdType serviceId) const noexcept;
-        /// Coroutine based method to wait for a service to have finished with either DependencyOfflineEvent or StopServiceEvent
-        /// \param serviceId
-        /// \param eventType
-        /// \return
-        Task<void> waitForService(ServiceIdType serviceId, uint64_t eventType) noexcept;
-        /// Counterpart for waitForService, runs all waiting coroutines for specified event
-        /// \param serviceId
-        /// \param eventType
-        /// \param eventName
-        /// \return
-        bool finishWaitingService(ServiceIdType serviceId, uint64_t eventType, [[maybe_unused]] std::string_view eventName) noexcept;
         void checkIfCanQuit() noexcept;
-        bool hasDependencyWaiter(ServiceIdType serviceId, uint64_t eventType) noexcept;
 
         struct [[nodiscard]] ScopedGenerator final {
             std::unique_ptr<IGenerator> generator;
@@ -1194,7 +1180,8 @@ namespace Ichor {
         void unindexService(ILifecycleManager const &mgr);
         /// Clears _services and their indexes
         void clearServices() noexcept;
-        /// The active services that can be injected into mgr: they offer an interface it requests, in the order of _services. onlyMissing: only for the
+        /// The active services that can be injected into mgr: they offer an interface it requests, in the order of their
+        /// ranks and then of _services. onlyMissing: only for the
         /// dependencies that take one provider and have none, instead of for all of them.
         [[nodiscard]] std::vector<ServiceEntry*> activeProvidersFor(ILifecycleManager const &mgr, bool onlyMissing);
         /// Whether dep takes one provider and has none. With ALLOW_MULTIPLE a dependency already has all active providers.
@@ -1209,8 +1196,8 @@ namespace Ichor {
         /// Binds svcId, created but not inserted yet, to requester (see Binding). factory/owner: the factory registration and its service that
         /// created it, if any.
         void bindNewService(ServiceIdType svcId, ServiceIdType requester, v1::Detail::IFactoryState *factory, ServiceIdType owner);
-        /// Offers bound service svcId to requester as well. Injects it right away if both are inserted and svcId is active.
-        void bindToAnotherRequester(ServiceIdType svcId, ServiceIdType requester, uint64_t priority);
+        /// Offers bound service svcId to requester as well
+        void bindToAnotherRequester(ServiceIdType svcId, ServiceIdType requester);
         /// requester is being removed: the bound services offered to it aren't anymore. Stops and removes those of them without requesters left.
         void unbindRemovedRequester(ServiceIdType requester);
         /// Stops and removes bound service svcId once, unless quitting (which stops and removes everything anyway)
@@ -1280,12 +1267,23 @@ namespace Ichor {
             uint64_t count;
         };
         unordered_map<EventWaiterKey, EventWaitersOfService, EventWaiterKeyHash> _eventWaitersByService{};
-        unordered_map<ServiceIdType, EventWaiter, ServiceIdHash> _dependencyWaiters{}; // key = service id
-        unordered_map<ServiceIdType, WaitingStopService, ServiceIdHash> _pendingStopsDueToCoroutine{}; // key = service which has to be stopped but has existing coroutines
-        unordered_set<ServiceIdType, ServiceIdHash> _pendingDependencyOfflines{}; // key = service which has a DependencyOfflineEvent queued due to a StopServiceEvent
-        unordered_map<ServiceIdType, std::vector<WaitingStopService>, ServiceIdHash> _pendingStopsDueToDependencies{}; // key = service which others are waiting on to be stopped
-        unordered_set<ServiceIdType, ServiceIdHash> _lostProvidersWhileStopping{}; // services to call replaceLostProviders() for once they have stopped
-        unordered_set<ServiceIdType, ServiceIdHash> _manuallyStoppedServices{}; // services a StopReason::MANUAL StopServiceEvent stopped, which aren't started again until a StartServiceEvent. Only starting reads it: a required dependency going away always stops a service.
+        /// Lives in the coroutine that waits, see waitForState()
+        struct StateWaiter final {
+            bool forStart; // or for stopping
+            AsyncManualResetEvent evt{};
+            tl::optional<WaitError> error{};
+        };
+        unordered_map<ServiceIdType, std::vector<StateWaiter*>, ServiceIdHash> _stateWaiters{}; // key = service id
+        /// Services to reconcile with one priority
+        struct DirtyServices final {
+            uint64_t priority{};
+            std::vector<ServiceIdType> ids{};
+            size_t next{}; // index in ids of the first one not handled yet
+            bool eventQueued{}; // whether there is a ReconcileEvent for it, false if it is empty
+        };
+        bool _hasRanks{}; // whether any service has had a rank, see ServiceMeta::rank()
+        std::vector<DirtyServices> _dirtyServices{};
+        uint64_t _servicesNotInstalled{}; // starting, running or stopping, without the internal ones
         IEventQueue &_eventQueue;
         IFrameworkLogger *_logger{};
         std::atomic<bool> _started{false};

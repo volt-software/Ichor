@@ -331,10 +331,10 @@ TEST_CASE("DependencyManager: Global Interceptor") {
     auto &dm = queue->getManager();
     uint64_t preIntercepted{};
     uint64_t postIntercepted{};
-    auto evtInterceptor = dm.registerGlobalEventInterceptor<StartServiceEvent>([&](StartServiceEvent const &evt) -> bool {
+    auto evtInterceptor = dm.registerGlobalEventInterceptor<InsertServiceEvent>([&](InsertServiceEvent const &evt) -> bool {
         preIntercepted++;
         return true;
-    }, [&](StartServiceEvent const &evt, bool processed) {
+    }, [&](InsertServiceEvent const &evt, bool processed) {
         postIntercepted++;
     });
     std::thread t([&]() {

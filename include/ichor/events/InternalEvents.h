@@ -11,11 +11,12 @@
 #include <utility>
 
 namespace Ichor {
-    /// When a service has successfully started, this event gets added to inject it into other services
-    struct DependencyOnlineEvent final : public Event {
-        constexpr explicit DependencyOnlineEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept :
+    /// Reconciles services that something changed for: starts, stops, injects or removes them, whatever they need. One for all services marked
+    /// with its priority, see DependencyManager::markDirty(). Also what makes a service start after its InsertServiceEvent.
+    struct ReconcileEvent final : public Event {
+        constexpr explicit ReconcileEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept :
                 Event(_id, _originatingService, _priority) {}
-        constexpr ~DependencyOnlineEvent() final = default;
+        constexpr ~ReconcileEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
             return NAME;
@@ -24,26 +25,8 @@ namespace Ichor {
             return TYPE;
         }
 
-        static constexpr NameHashType TYPE = typeNameHash<DependencyOnlineEvent>();
-        static constexpr std::string_view NAME = typeName<DependencyOnlineEvent>();
-    };
-
-    /// When a service should stop but before it has actually stopped, this event gets added to uninject it from other services
-    struct DependencyOfflineEvent final : public Event {
-        constexpr explicit DependencyOfflineEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, bool _removeOriginatingServiceAfterStop) noexcept :
-                Event(_id, _originatingService, _priority), removeOriginatingServiceAfterStop(_removeOriginatingServiceAfterStop) {}
-        constexpr ~DependencyOfflineEvent() final = default;
-
-        [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
-            return NAME;
-        }
-        [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr NameHashType get_type() const noexcept final {
-            return TYPE;
-        }
-
-        bool const removeOriginatingServiceAfterStop;
-        static constexpr NameHashType TYPE = typeNameHash<DependencyOfflineEvent>();
-        static constexpr std::string_view NAME = typeName<DependencyOfflineEvent>();
+        static constexpr NameHashType TYPE = typeNameHash<ReconcileEvent>();
+        static constexpr std::string_view NAME = typeName<ReconcileEvent>();
     };
 
     /// When a new service gets created that requests dependencies, each dependency it requests adds this event
@@ -101,10 +84,10 @@ namespace Ichor {
         static constexpr std::string_view NAME = typeName<QuitEvent>();
     };
 
-    /// Stops serviceId, and removes it afterwards when removeAfter is true. A manual stop (the default) keeps it stopped until a
-    /// StartServiceEvent for it, see StopReason.
+    /// Stops serviceId, after the services that require it. It stays stopped until a StartServiceEvent for it, or is removed if removeAfter is
+    /// true. This has been handled before it has stopped, use DependencyManager::waitForServiceStopped() to wait for that.
     struct StopServiceEvent final : public Event {
-        constexpr StopServiceEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId, bool _removeAfter = false, StopReason _reason = StopReason::MANUAL) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId), removeAfter(_removeAfter), reason(_reason) {}
+        constexpr StopServiceEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId, bool _removeAfter = false) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId), removeAfter(_removeAfter) {}
         constexpr ~StopServiceEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -116,7 +99,6 @@ namespace Ichor {
 
         ServiceIdType const serviceId;
         bool const removeAfter;
-        StopReason const reason;
         static constexpr NameHashType TYPE = typeNameHash<StopServiceEvent>();
         static constexpr std::string_view NAME = typeName<StopServiceEvent>();
     };
@@ -157,6 +139,8 @@ namespace Ichor {
         static constexpr std::string_view NAME = typeName<UpdateConfigEvent>();
     };
 
+    /// Starts serviceId once its required dependencies are there: after a StopServiceEvent, or to try again after its start() failed. Services
+    /// that are created start without it.
     struct StartServiceEvent final : public Event {
         constexpr StartServiceEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId) {}
         constexpr ~StartServiceEvent() final = default;

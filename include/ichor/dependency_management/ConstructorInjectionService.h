@@ -362,11 +362,8 @@ namespace Ichor {
 
         ///
         /// \return
-        [[nodiscard]] Task<StartBehaviour> internal_start(DependencyRegister const *_dependencies) {
-            if(_serviceState != ServiceState::INSTALLED || (_dependencies != nullptr && !_dependencies->allSatisfied())) {
-                INTERNAL_DEBUG("internal_start service {}:{} state {} dependencies {} {}", getServiceId(), typeName<T>(), getState(), _dependencies->size(), _dependencies->allSatisfied());
-                co_return {};
-            }
+        [[nodiscard]] Task<StartBehaviour> internal_start() {
+            ICHOR_ASSERT(_serviceState == ServiceState::INSTALLED, "internal_start() service {}:{} is {} instead of INSTALLED", getServiceId(), typeName<T>(), _serviceState);
 
             INTERNAL_DEBUG("internal_start service {}:{} state {} -> {}", getServiceId(), typeName<T>(), getState(), ServiceState::STARTING);
             _serviceState = ServiceState::STARTING;
@@ -380,10 +377,6 @@ namespace Ichor {
         ///
         /// \return
         [[nodiscard]] Task<StartBehaviour> internal_stop() {
-            if(_serviceState == ServiceState::INSTALLED) [[unlikely]] {
-                co_return {};
-            }
-
             ICHOR_ASSERT(_serviceState == ServiceState::UNINJECTING, "internal_stop() service {}:{} is {} instead of UNINJECTING", getServiceId(), typeName<T>(), _serviceState);
 
             INTERNAL_DEBUG("internal_stop service {}:{} state {} -> {}", getServiceId(), typeName<T>(), getState(), ServiceState::STOPPING);
@@ -394,6 +387,10 @@ namespace Ichor {
             _serviceState = ServiceState::INSTALLED;
 
             co_return {};
+        }
+
+        /// Its implementation isn't told: it has no coroutines for Ichor to wait for
+        void internalRequestStop() {
         }
 
         [[nodiscard]] bool internalSetInjected() {
@@ -407,7 +404,8 @@ namespace Ichor {
         }
 
         [[nodiscard]] bool internalSetUninjected() {
-            if(_serviceState != ServiceState::ACTIVE) {
+            // INJECTING: it has to stop before it was injected into others
+            if(_serviceState != ServiceState::ACTIVE && _serviceState != ServiceState::INJECTING) {
                 return false;
             }
 
@@ -609,11 +607,8 @@ namespace Ichor {
     private:
         ///
         /// \return
-        [[nodiscard]] Task<StartBehaviour> internal_start(DependencyRegister const *_dependencies) {
-            if(_serviceState != ServiceState::INSTALLED || (_dependencies != nullptr && !_dependencies->allSatisfied())) {
-                INTERNAL_DEBUG("internal_start service {}:{} state {} dependencies {} {}", getServiceId(), typeName<T>(), getState(), _dependencies->size(), _dependencies->allSatisfied());
-                co_return {};
-            }
+        [[nodiscard]] Task<StartBehaviour> internal_start() {
+            ICHOR_ASSERT(_serviceState == ServiceState::INSTALLED, "internal_start() service {}:{} is {} instead of INSTALLED", getServiceId(), typeName<T>(), _serviceState);
 
             INTERNAL_DEBUG("internal_start service {}:{} state {} -> {}", getServiceId(), typeName<T>(), getState(), ServiceState::STARTING);
             _serviceState = ServiceState::STARTING;
@@ -639,6 +634,10 @@ namespace Ichor {
             co_return {};
         }
 
+        /// Its implementation isn't told: it has no coroutines for Ichor to wait for
+        void internalRequestStop() {
+        }
+
         [[nodiscard]] bool internalSetInjected() {
             if(_serviceState != ServiceState::INJECTING) {
                 return false;
@@ -650,7 +649,8 @@ namespace Ichor {
         }
 
         [[nodiscard]] bool internalSetUninjected() {
-            if(_serviceState != ServiceState::ACTIVE) {
+            // INJECTING: it has to stop before it was injected into others
+            if(_serviceState != ServiceState::ACTIVE && _serviceState != ServiceState::INJECTING) {
                 return false;
             }
 

@@ -7,6 +7,7 @@
 #include "Dependency.h"
 #include "DependencyRegister.h"
 #include "ServiceMeta.h"
+#include "Lifecycle.h"
 #include <ichor/Concepts.h>
 
 namespace Ichor {
@@ -33,18 +34,21 @@ namespace Ichor {
     class ILifecycleManager {
     public:
         virtual ~ILifecycleManager() = default;
-        virtual std::vector<Dependency*> interestedInDependencyGoingOffline(ILifecycleManager *dependentService) noexcept = 0;
-        virtual StartBehaviour dependencyOnline(v1::NeverNull<ILifecycleManager*> dependentService) = 0;
-        // iterators come from interestedInDependencyGoingOffline() and have to be moved as using coroutines might end up clearing it.
-        virtual AsyncGenerator<StartBehaviour> dependencyOffline(v1::NeverNull<ILifecycleManager*> dependentService, std::vector<Dependency*> const &deps) = 0;
-        virtual void finishDependencyOffline(v1::NeverNull<ILifecycleManager*> dependentService, std::vector<Dependency*> const &deps) = 0;
+        /// Injects provider into the dependencies of this service that take it and don't have it yet.
+        /// \return whether a dependency without a provider got one
+        virtual bool takeProvider(v1::NeverNull<ILifecycleManager*> provider) = 0;
+        /// Whether a required dependency would be without a provider if this service gave provider back
+        [[nodiscard]] virtual bool needsProvider(ILifecycleManager &provider) noexcept = 0;
+        /// Removes provider from the dependencies it was injected into by takeProvider()
+        virtual void releaseProvider(v1::NeverNull<ILifecycleManager*> provider) = 0;
         [[nodiscard]] virtual unordered_set<ServiceIdType, ServiceIdHash> &getDependencies() noexcept = 0;
         [[nodiscard]] virtual unordered_set<ServiceIdType, ServiceIdHash> &getDependees() noexcept = 0;
-        [[nodiscard]] virtual AsyncGenerator<StartBehaviour> startAfterDependencyOnline() = 0;
         [[nodiscard]] virtual AsyncGenerator<StartBehaviour> start() = 0;
         [[nodiscard]] virtual AsyncGenerator<StartBehaviour> stop() = 0;
         [[nodiscard]] virtual bool setInjected() = 0;
         [[nodiscard]] virtual bool setUninjected() = 0;
+        /// Tells the service that it has to stop, see AdvancedService::onStopRequested()
+        virtual void requestStop() = 0;
         [[nodiscard]] ICHOR_PURE_FUNC_ATTR virtual std::string_view implementationName() const noexcept = 0;
         [[nodiscard]] ICHOR_PURE_FUNC_ATTR virtual uint64_t type() const noexcept = 0;
         [[nodiscard]] ICHOR_PURE_FUNC_ATTR virtual ServiceIdType serviceId() const noexcept = 0;
@@ -76,11 +80,9 @@ namespace Ichor {
         }
 
     protected:
-        static Task<void> waitForService(ServiceIdType serviceId, uint64_t eventType) noexcept;
-        static bool hasDependencyWaiter(ServiceIdType serviceId, uint64_t eventType) noexcept;
-
         friend DependencyManager; // sets _meta when creating the service
 
         ServiceMeta _meta{};
+        v1::Detail::LifecycleRecord _lifecycle{};
     };
 }

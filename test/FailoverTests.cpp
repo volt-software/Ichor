@@ -355,3 +355,32 @@ TEST_CASE("FailoverTests: only providers the service selects, and whose Filter a
         f.quit();
     }
 }
+
+TEST_CASE("FailoverTests: the provider with the highest rank is chosen") {
+    ServiceIdType low{};
+    ServiceIdType high{};
+    Fixture f{DependentConfig{}};
+    f.run([&]() {
+        low = f.dm.createServiceManager<Provider, IProvider>(ServiceMeta{}.rank(-1))->getServiceId();
+        high = f.dm.createServiceManager<Provider, IProvider>(ServiceMeta{}.rank(1))->getServiceId();
+    });
+    // It keeps the one it has
+    f.run([&]() {
+        REQUIRE(f.record.injected == Ids{f.provider});
+        stopService(f.dm, f.provider);
+    });
+    f.run([&]() {
+        REQUIRE(f.record.injected == Ids{f.provider, high});
+        stopService(f.dm, high);
+    });
+    f.run([&]() {
+        REQUIRE(f.record.injected == Ids{f.provider, high, f.standby});
+        stopService(f.dm, f.standby);
+    });
+    f.run([&]() {
+        REQUIRE(f.record.injected == Ids{f.provider, high, f.standby, low});
+        REQUIRE(stateOf(f.dm, f.dependent) == ServiceState::ACTIVE);
+    });
+
+    f.quit();
+}

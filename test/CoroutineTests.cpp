@@ -630,7 +630,8 @@ TEST_CASE("CoroutineTests") {
         queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, svcId]() {
             auto services = dm.getStartedServices<IDependencyOnlineWhileStoppingService>();
 
-            REQUIRE(services.empty());
+            // Its dependency was asked to start again while it was stopping: that happens once it has stopped, after which this one starts too
+            REQUIRE(services.size() == 1);
 
             auto svcs = dm.getAllServices();
 
@@ -639,7 +640,7 @@ TEST_CASE("CoroutineTests") {
 #else
             REQUIRE(svcs.size() == 4);
 #endif
-            REQUIRE(svcs.find(svcId)->second->getServiceState() == Ichor::ServiceState::INSTALLED);
+            REQUIRE(svcs.find(svcId)->second->getServiceState() == Ichor::ServiceState::ACTIVE);
 
             dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
         });
@@ -657,12 +658,23 @@ TEST_CASE("CoroutineTests") {
 #endif
         auto &dm = queue->getManager();
         constexpr uint64_t WORKERS = 3;
-        unordered_map<ServiceIdType, uint64_t, ServiceIdHash> stopsPerService{};
-        // Every StopServiceEvent handled for a service, also those that only find that it still has coroutines
-        auto stopInterceptor = dm.registerGlobalEventInterceptor<StopServiceEvent>([&](StopServiceEvent const &evt) -> bool {
-            stopsPerService[evt.serviceId]++;
+        uint64_t stops{};
+        auto stopInterceptor = dm.registerGlobalEventInterceptor<StopServiceEvent>([&](StopServiceEvent const &) -> bool {
+            stops++;
             return AllowOthersHandling;
         }, [](StopServiceEvent const &, bool) {});
+        // While quitting
+        tl::optional<uint64_t> reconciles{};
+        auto quitInterceptor = dm.registerGlobalEventInterceptor<QuitEvent>([&](QuitEvent const &) -> bool {
+            reconciles = 0;
+            return AllowOthersHandling;
+        }, [](QuitEvent const &, bool) {});
+        auto reconcileInterceptor = dm.registerGlobalEventInterceptor<ReconcileEvent>([&](ReconcileEvent const &) -> bool {
+            if(reconciles) {
+                (*reconciles)++;
+            }
+            return AllowOthersHandling;
+        }, [](ReconcileEvent const &, bool) {});
 
         std::thread t([&]() {
             Ichor::v1::Detail::_local_dm = &dm;
@@ -700,14 +712,12 @@ TEST_CASE("CoroutineTests") {
         t.join();
 
         REQUIRE_FALSE(dm.isRunning());
-        // Each worker is asked to stop by the QuitEvent, by its own dependency going offline and by the dependency it is waiting on, and once more
-        // when its last coroutine is done. The stop used to be pushed again after each of its COROUTINES coroutines.
-        uint64_t workerStops{};
-        for(auto const &[svcId, stops] : stopsPerService) {
-            REQUIRE(stops <= 4);
-            workerStops += stops;
-        }
-        REQUIRE(workerStops > WORKERS);
+        // One for everything that quitting stops, at most one for each worker whose last coroutine is done, and one for the service they used.
+        // Not one for each of the COROUTINES coroutines of each worker.
+        REQUIRE(stops == 0);
+        REQUIRE(reconciles.has_value());
+        REQUIRE(*reconciles >= 1);
+        REQUIRE(*reconciles <= 1 + WORKERS + 1);
     }
 
     SECTION("Coalesced async pushes from coroutines resumed by the completion of the previous one") {
@@ -987,7 +997,7 @@ TEST_CASE("CoroutineTests") {
         REQUIRE_FALSE(dm.isRunning());
     }
 
-    SECTION("Finishing one kind of waiter for a service keeps the other kinds waiting") {
+    SECTION("Waiting for a service to start and to stop") {
 #if defined(TEST_URING)
         auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
 #else
@@ -995,8 +1005,8 @@ TEST_CASE("CoroutineTests") {
 #endif
         auto &dm = queue->getManager();
         ServiceIdType svcId{};
-        bool onlineWaiterResumed{};
-        bool offlineWaiterResumed{};
+        bool startWaiterResumed{};
+        bool stopWaiterResumed{};
 
         std::thread t([&]() {
             Ichor::v1::Detail::_local_dm = &dm;
@@ -1020,17 +1030,21 @@ TEST_CASE("CoroutineTests") {
 
         runForOrQueueEmpty(dm);
 
-        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &svcId, &onlineWaiterResumed, &offlineWaiterResumed]() {
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &svcId, &startWaiterResumed, &stopWaiterResumed]() {
             auto &q = dm.getEventQueue();
-            // Waiting for it to start first and to go offline second, so that finishing the first has to keep the second
-            q.pushPrioritisedEvent<RunFunctionEventAsync>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY, [svcId, &onlineWaiterResumed]() -> AsyncGenerator<IchorBehaviour> {
-                co_await LifecycleWaiting::waitForService(svcId, DependencyOnlineEvent::TYPE);
-                onlineWaiterResumed = true;
+            // Two wait for it to start, after which the second waits for it to stop
+            q.pushPrioritisedEvent<RunFunctionEventAsync>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY, [svcId, &startWaiterResumed]() -> AsyncGenerator<IchorBehaviour> {
+                tl::expected<void, WaitError> const started = co_await GetThreadLocalManager().waitForServiceStarted(svcId);
+                REQUIRE(started);
+                startWaiterResumed = true;
                 co_return {};
             });
-            q.pushPrioritisedEvent<RunFunctionEventAsync>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 1, [svcId, &offlineWaiterResumed]() -> AsyncGenerator<IchorBehaviour> {
-                co_await LifecycleWaiting::waitForService(svcId, DependencyOfflineEvent::TYPE);
-                offlineWaiterResumed = true;
+            q.pushPrioritisedEvent<RunFunctionEventAsync>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 1, [svcId, &stopWaiterResumed]() -> AsyncGenerator<IchorBehaviour> {
+                tl::expected<void, WaitError> const startedToo = co_await GetThreadLocalManager().waitForServiceStarted(svcId);
+                REQUIRE(startedToo);
+                tl::expected<void, WaitError> const stopped = co_await GetThreadLocalManager().waitForServiceStopped(svcId);
+                REQUIRE(stopped);
+                stopWaiterResumed = true;
                 co_return {};
             });
             q.pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 2, [&dm]() {
@@ -1040,17 +1054,17 @@ TEST_CASE("CoroutineTests") {
 
         runForOrQueueEmpty(dm);
 
-        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &svcId, &onlineWaiterResumed, &offlineWaiterResumed]() {
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &svcId, &startWaiterResumed, &stopWaiterResumed]() {
             REQUIRE(dm.getStartedServices<IRequiresUselessService>().size() == 1);
-            REQUIRE(onlineWaiterResumed);
-            REQUIRE_FALSE(offlineWaiterResumed);
-            dm.getEventQueue().pushPrioritisedEvent<DependencyOfflineEvent>(svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, false);
+            REQUIRE(startWaiterResumed);
+            REQUIRE_FALSE(stopWaiterResumed);
+            dm.getEventQueue().pushEvent<StopServiceEvent>(ServiceIdType{0}, svcId);
         });
 
         runForOrQueueEmpty(dm);
 
-        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &offlineWaiterResumed]() {
-            REQUIRE(offlineWaiterResumed);
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &stopWaiterResumed]() {
+            REQUIRE(stopWaiterResumed);
             dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
         });
 
@@ -1059,7 +1073,7 @@ TEST_CASE("CoroutineTests") {
         REQUIRE_FALSE(dm.isRunning());
     }
 
-    SECTION("A service stopped because its dependency stopped gets its StopServiceEvents only once") {
+    SECTION("A service stopped because its dependency stopped needs no StopServiceEvents of its own") {
 #if defined(TEST_URING)
         auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
 #else
@@ -1107,9 +1121,7 @@ TEST_CASE("CoroutineTests") {
 
         queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &dependentStops]() {
             REQUIRE(dm.getStartedServices<IRequiresUselessService>().empty());
-            // The DependencyOfflineEvent pushes a stop, which its coroutine for the dependency going offline holds up, and finishing that
-            // coroutine pushes one. The stop that waited for the coroutine isn't pushed again as well, that would be a third.
-            REQUIRE(dependentStops == 2);
+            REQUIRE(dependentStops == 0);
             dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
         });
 

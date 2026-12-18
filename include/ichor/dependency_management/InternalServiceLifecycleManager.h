@@ -24,19 +24,15 @@ namespace Ichor::v1::Detail {
 
         ~InternalServiceLifecycleManager() final = default;
 
-        std::vector<Dependency*> interestedInDependencyGoingOffline(ILifecycleManager *dependentService) noexcept final {
-            return {};
+        bool takeProvider(v1::NeverNull<ILifecycleManager*>) final {
+            return false;
         }
 
-        StartBehaviour dependencyOnline(v1::NeverNull<ILifecycleManager*> dependentService) final {
-            return StartBehaviour::DONE;
+        [[nodiscard]] bool needsProvider(ILifecycleManager &) noexcept final {
+            return false;
         }
 
-        AsyncGenerator<StartBehaviour> dependencyOffline(v1::NeverNull<ILifecycleManager*> dependentService, std::vector<Dependency*> const &deps) final {
-            ICHOR_ASSERT_ALWAYS(false, "{}::{}() should never be called", "InternalServiceLifecycleManager", __func__);
-        }
-
-        void finishDependencyOffline(v1::NeverNull<ILifecycleManager*> dependentService, std::vector<Dependency*> const &deps) final {
+        void releaseProvider(v1::NeverNull<ILifecycleManager*>) final {
             ICHOR_ASSERT_ALWAYS(false, "{}::{}() should never be called", "InternalServiceLifecycleManager", __func__);
         }
 
@@ -48,11 +44,6 @@ namespace Ichor::v1::Detail {
         [[nodiscard]]
         unordered_set<ServiceIdType, ServiceIdHash> &getDependees() noexcept final {
             return _serviceIdsOfDependees;
-        }
-
-        [[nodiscard]]
-        AsyncGenerator<StartBehaviour> startAfterDependencyOnline() final {
-            ICHOR_ASSERT_ALWAYS(false, "{}::{}() should never be called", "InternalServiceLifecycleManager", __func__);
         }
 
         [[nodiscard]]
@@ -83,6 +74,9 @@ namespace Ichor::v1::Detail {
             }
             _service.setState(ServiceState::UNINJECTING);
             return true;
+        }
+
+        void requestStop() final {
         }
 
         [[nodiscard]] ICHOR_PURE_FUNC_ATTR std::string_view implementationName() const noexcept final {

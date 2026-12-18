@@ -7,25 +7,19 @@ extern thread_local Ichor::unordered_set<ServiceIdType, ServiceIdHash> Ichor::v1
 class FakeLifecycleManager final : public ILifecycleManager {
 public:
     ~FakeLifecycleManager() final = default;
-    std::vector<Dependency *> interestedInDependencyGoingOffline(ILifecycleManager *dependentService) noexcept override {
-        return {};
+    bool takeProvider(v1::NeverNull<ILifecycleManager *>) override {
+        return false;
     }
-    StartBehaviour dependencyOnline(v1::NeverNull<ILifecycleManager *> dependentService) override {
-        return {};
+    [[nodiscard]] bool needsProvider(ILifecycleManager &) noexcept override {
+        return false;
     }
-    AsyncGenerator<StartBehaviour> dependencyOffline(v1::NeverNull<ILifecycleManager *> dependentService, std::vector<Dependency *> const &deps) override {
-        co_return {};
-    }
-    void finishDependencyOffline(v1::NeverNull<ILifecycleManager*> dependentService, std::vector<Dependency*> const &deps) override {
+    void releaseProvider(v1::NeverNull<ILifecycleManager *>) override {
     }
     unordered_set<ServiceIdType, ServiceIdHash> &getDependencies() noexcept override {
         return Ichor::v1::Detail::emptyDependencies;
     }
     unordered_set<ServiceIdType, ServiceIdHash> &getDependees() noexcept override {
         return _serviceIdsOfDependees;
-    }
-    AsyncGenerator<StartBehaviour> startAfterDependencyOnline() override {
-        co_return {};
     }
     AsyncGenerator<StartBehaviour> start() override {
         co_return {};
@@ -38,6 +32,8 @@ public:
     }
     bool setUninjected() override {
         return true;
+    }
+    void requestStop() override {
     }
     [[nodiscard]] std::string_view implementationName() const noexcept override {
         return "FakeLifecycleManager";

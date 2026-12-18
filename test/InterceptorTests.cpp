@@ -3,6 +3,7 @@
 #include "TestServices/EventHandlerService.h"
 #include "TestServices/AddInterceptorDuringEventHandlingService.h"
 #include "TestEvents.h"
+#include "TestServices/UselessService.h"
 #include <ichor/event_queues/PriorityQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 
@@ -154,6 +155,13 @@ TEST_CASE("InterceptorTests: Intercept all Events") {
 
     runForOrQueueEmpty(dm);
 
+    // Handled with an InsertServiceEvent and a ReconcileEvent
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        dm.createServiceManager<UselessService>();
+    });
+
+    runForOrQueueEmpty(dm);
+
     queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
         auto services = dm.getStartedServices<IInterceptorService>();
 
@@ -163,16 +171,20 @@ TEST_CASE("InterceptorTests: Intercept all Events") {
         auto &post = services[0]->getPostinterceptedCounters();
         auto &un = services[0]->getUnprocessedInterceptedCounters();
 
-        REQUIRE(pre.size() == 2);
-        REQUIRE(pre.find(DependencyOnlineEvent::TYPE) != end(pre));
-        REQUIRE(pre.find(DependencyOnlineEvent::TYPE)->second == 2);
-        REQUIRE(pre.find(RunFunctionEvent::TYPE) != end(pre));
-        REQUIRE(pre.find(RunFunctionEvent::TYPE)->second == 1);
-        REQUIRE(post.find(DependencyOnlineEvent::TYPE) != end(post));
-        REQUIRE(post.find(DependencyOnlineEvent::TYPE)->second == 2);
-        REQUIRE(post.find(RunFunctionEvent::TYPE) == end(post));
-        REQUIRE(un.find(DependencyOnlineEvent::TYPE) == end(un));
-        REQUIRE(un.find(RunFunctionEvent::TYPE) == end(un));
+        auto const count = [](auto const &counters, uint64_t type) {
+            auto const counter = counters.find(type);
+            return counter == end(counters) ? uint64_t{0} : counter->second;
+        };
+
+        REQUIRE(count(pre, InsertServiceEvent::TYPE) == 1);
+        REQUIRE(count(post, InsertServiceEvent::TYPE) == 1);
+        REQUIRE(count(pre, ReconcileEvent::TYPE) == 1);
+        REQUIRE(count(post, ReconcileEvent::TYPE) == 1);
+        // The second one is this one, still being handled
+        REQUIRE(count(pre, RunFunctionEvent::TYPE) == 2);
+        REQUIRE(count(post, RunFunctionEvent::TYPE) == 1);
+        REQUIRE(pre.size() == 3);
+        REQUIRE(un.empty());
 
         dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
     });
@@ -198,6 +210,13 @@ TEST_CASE("InterceptorTests: Multiple interceptors") {
 
     runForOrQueueEmpty(dm);
 
+    // Handled with an InsertServiceEvent and a ReconcileEvent
+    queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+        dm.createServiceManager<UselessService>();
+    });
+
+    runForOrQueueEmpty(dm);
+
     queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
         auto services = dm.getStartedServices<IInterceptorService>();
 
@@ -208,17 +227,20 @@ TEST_CASE("InterceptorTests: Multiple interceptors") {
             auto &post = services[i]->getPostinterceptedCounters();
             auto &un = services[i]->getUnprocessedInterceptedCounters();
 
-            // One of the services will see a StartServiceEvent, but we won't check it here
-            REQUIRE(pre.size() >= 2);
-            REQUIRE(pre.find(DependencyOnlineEvent::TYPE) != end(pre));
-            REQUIRE(pre.find(DependencyOnlineEvent::TYPE)->second == 3);
-            REQUIRE(pre.find(RunFunctionEvent::TYPE) != end(pre));
-            REQUIRE(pre.find(RunFunctionEvent::TYPE)->second == 1);
-            REQUIRE(post.find(DependencyOnlineEvent::TYPE) != end(post));
-            REQUIRE(post.find(DependencyOnlineEvent::TYPE)->second == 3);
-            REQUIRE(post.find(RunFunctionEvent::TYPE) == end(post));
-            REQUIRE(un.find(DependencyOnlineEvent::TYPE) == end(un));
-            REQUIRE(un.find(RunFunctionEvent::TYPE) == end(un));
+            auto const count = [](auto const &counters, uint64_t type) {
+                auto const counter = counters.find(type);
+                return counter == end(counters) ? uint64_t{0} : counter->second;
+            };
+
+            REQUIRE(count(pre, InsertServiceEvent::TYPE) == 1);
+            REQUIRE(count(post, InsertServiceEvent::TYPE) == 1);
+            REQUIRE(count(pre, ReconcileEvent::TYPE) == 1);
+            REQUIRE(count(post, ReconcileEvent::TYPE) == 1);
+            // The second one is this one, still being handled
+            REQUIRE(count(pre, RunFunctionEvent::TYPE) == 2);
+            REQUIRE(count(post, RunFunctionEvent::TYPE) == 1);
+            REQUIRE(pre.size() == 3);
+            REQUIRE(un.empty());
         }
 
         dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
@@ -352,7 +374,7 @@ TEST_CASE("InterceptorTests: interceptors can't prevent handling internal events
     flagServiceStarted = false;
     bool testEventPostIntercepted{};
     bool testEventProcessed{true};
-    bool startProcessed{};
+    bool insertProcessed{};
 
     // Prevents handling everything, except the QuitEvent so that the test always ends
     auto interceptor = dm.registerGlobalEventInterceptor<Event>([](Event const &evt) -> bool {
@@ -361,8 +383,8 @@ TEST_CASE("InterceptorTests: interceptors can't prevent handling internal events
         if(evt.get_type() == TestEvent::TYPE) {
             testEventPostIntercepted = true;
             testEventProcessed = processed;
-        } else if(evt.get_type() == StartServiceEvent::TYPE) {
-            startProcessed = processed;
+        } else if(evt.get_type() == InsertServiceEvent::TYPE) {
+            insertProcessed = processed;
         }
     });
 
@@ -382,7 +404,7 @@ TEST_CASE("InterceptorTests: interceptors can't prevent handling internal events
     t.join();
 
     REQUIRE(flagServiceStarted.load(std::memory_order_acquire));
-    REQUIRE(startProcessed);
+    REQUIRE(insertProcessed);
     REQUIRE(testEventPostIntercepted);
     REQUIRE_FALSE(testEventProcessed);
 }

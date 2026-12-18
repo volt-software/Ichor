@@ -611,8 +611,8 @@ TEST_CASE(SERVICES_TESTS_NAME ": dependencies") {
             REQUIRE(injectedIntoDep() == 0);
         });
 
-        // and gets it back when it comes back, but stays stopped. The dependency is injected, and the service would have been started,
-        // in the DependencyOnlineEvent that makes the dependency ACTIVE.
+        // and gets it back when it comes back, but stays stopped. The dependency is injected when it becomes ACTIVE, and the service would
+        // have been started right after.
         queue->pushEvent<StartServiceEvent>(ServiceIdType{0}, uselessId);
         waitOnDm(*queue, [&]() {
             return uselessState() == ServiceState::ACTIVE;

@@ -43,12 +43,10 @@ TEST_CASE("HttpConnectionTests") {
 
     conn.getService().is_client = true;
 
-    auto ret = svc.dependencyOnline(&q);
-    REQUIRE(ret == StartBehaviour::DONE);
-    ret = svc.dependencyOnline(&logger);
-    REQUIRE(ret == StartBehaviour::DONE);
-    ret = svc.dependencyOnline(&conn);
-    REQUIRE(ret == StartBehaviour::STARTED);
+    svc.takeProvider(&q);
+    svc.takeProvider(&logger);
+    svc.takeProvider(&conn);
+    REQUIRE(svc.getDependencyRegistry()->allSatisfied());
 
     auto gen = svc.start();
     auto it = gen.begin();
@@ -460,16 +458,13 @@ TEST_CASE("HttpHostTests Missing properties") {
 
     conn.getService().is_client = false;
 
-    auto ret = svc.dependencyOnline(&q);
-    REQUIRE(ret == StartBehaviour::DONE);
-    ret = svc.dependencyOnline(&logger);
-    REQUIRE(ret == StartBehaviour::DONE);
-    ret = svc.dependencyOnline(&clock);
-    REQUIRE(ret == StartBehaviour::DONE);
-    ret = svc.dependencyOnline(&host);
-    REQUIRE(ret == StartBehaviour::STARTED);
-    ret = svc.dependencyOnline(&conn);
-    REQUIRE(ret == StartBehaviour::STARTED);
+    svc.takeProvider(&q);
+    svc.takeProvider(&logger);
+    svc.takeProvider(&clock);
+    svc.takeProvider(&host);
+    REQUIRE(svc.getDependencyRegistry()->allSatisfied());
+    svc.takeProvider(&conn);
+    REQUIRE(svc.getDependencyRegistry()->allSatisfied());
 
     auto gen = svc.start();
     auto it = gen.begin();
@@ -493,16 +488,13 @@ TEST_CASE("HttpHostTests") {
 
     conn.getService().is_client = false;
 
-    auto ret = svc.dependencyOnline(&q);
-    REQUIRE(ret == StartBehaviour::DONE);
-    ret = svc.dependencyOnline(&logger);
-    REQUIRE(ret == StartBehaviour::DONE);
-    ret = svc.dependencyOnline(&clock);
-    REQUIRE(ret == StartBehaviour::DONE);
-    ret = svc.dependencyOnline(&host);
-    REQUIRE(ret == StartBehaviour::STARTED);
-    ret = svc.dependencyOnline(&conn);
-    REQUIRE(ret == StartBehaviour::STARTED);
+    svc.takeProvider(&q);
+    svc.takeProvider(&logger);
+    svc.takeProvider(&clock);
+    svc.takeProvider(&host);
+    REQUIRE(svc.getDependencyRegistry()->allSatisfied());
+    svc.takeProvider(&conn);
+    REQUIRE(svc.getDependencyRegistry()->allSatisfied());
 
     auto gen = svc.start();
     auto it = gen.begin();

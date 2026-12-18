@@ -5,15 +5,6 @@
 
 namespace Ichor
 {
-    namespace v1::Detail {
-        enum class DependencyChange : uint_fast16_t {
-            NOT_FOUND,
-            FOUND,
-            FOUND_AND_START_ME,
-            FOUND_AND_STOP_ME,
-        };
-    }
-
     enum class ServiceState : uint_fast16_t {
         UNINSTALLED,
         INSTALLED,
@@ -68,23 +59,13 @@ namespace Ichor
 
     enum class StartBehaviour : uint_fast16_t {
         DONE,
-        STARTED,
-        STOPPED,
-        STOP_ME
-    };
-
-    /// Who wants a service stopped, see StopServiceEvent
-    enum class StopReason : uint_fast16_t {
-        /// The program (a service or user code) stops it. It then stays stopped until a StartServiceEvent for it: it isn't started again
-        /// when its dependencies come (back) online. Stopping isn't affected: a required dependency going away always stops a service.
-        MANUAL,
-        /// Ichor (the DependencyManager, a factory) stops it, for example because a required dependency went away or because it's quitting.
-        /// The service is started again when it can be.
-        AUTOMATIC
+        STOPPED // start() failed
     };
 
     enum class WaitError : uint_fast16_t {
-        QUITTING
+        QUITTING,
+        START_FAILED, // the service's start() returned an error
+        SERVICE_REMOVED
     };
 
     enum class StartError : uint_fast16_t {
@@ -154,28 +135,6 @@ struct fmt::formatter<Ichor::state> {
 };
 
 template <>
-struct fmt::formatter<Ichor::v1::Detail::DependencyChange> {
-    constexpr auto parse(format_parse_context& ctx) {
-        return ctx.end();
-    }
-
-    template <typename FormatContext>
-    auto format(const Ichor::v1::Detail::DependencyChange& change, FormatContext& ctx) const {
-        switch(change) {
-            case Ichor::v1::Detail::DependencyChange::NOT_FOUND:
-                return fmt::format_to(ctx.out(), "NOT_FOUND");
-            case Ichor::v1::Detail::DependencyChange::FOUND:
-                return fmt::format_to(ctx.out(), "FOUND");
-            case Ichor::v1::Detail::DependencyChange::FOUND_AND_START_ME:
-                return fmt::format_to(ctx.out(), "FOUND_AND_START_ME");
-            case Ichor::v1::Detail::DependencyChange::FOUND_AND_STOP_ME:
-                return fmt::format_to(ctx.out(), "FOUND_AND_STOP_ME");
-        }
-        return fmt::format_to(ctx.out(), "error, please file a bug in Ichor");
-    }
-};
-
-template <>
 struct fmt::formatter<Ichor::StartBehaviour> {
     constexpr auto parse(format_parse_context& ctx) {
         return ctx.end();
@@ -186,30 +145,8 @@ struct fmt::formatter<Ichor::StartBehaviour> {
         switch(change) {
             case Ichor::StartBehaviour::DONE:
                 return fmt::format_to(ctx.out(), "DONE");
-            case Ichor::StartBehaviour::STARTED:
-                return fmt::format_to(ctx.out(), "STARTED");
             case Ichor::StartBehaviour::STOPPED:
                 return fmt::format_to(ctx.out(), "STOPPED");
-            case Ichor::StartBehaviour::STOP_ME:
-                return fmt::format_to(ctx.out(), "STOP_ME");
-        }
-        return fmt::format_to(ctx.out(), "error, please file a bug in Ichor");
-    }
-};
-
-template <>
-struct fmt::formatter<Ichor::StopReason> {
-    constexpr auto parse(format_parse_context& ctx) {
-        return ctx.end();
-    }
-
-    template <typename FormatContext>
-    auto format(const Ichor::StopReason& reason, FormatContext& ctx) const {
-        switch(reason) {
-            case Ichor::StopReason::MANUAL:
-                return fmt::format_to(ctx.out(), "MANUAL");
-            case Ichor::StopReason::AUTOMATIC:
-                return fmt::format_to(ctx.out(), "AUTOMATIC");
         }
         return fmt::format_to(ctx.out(), "error, please file a bug in Ichor");
     }
