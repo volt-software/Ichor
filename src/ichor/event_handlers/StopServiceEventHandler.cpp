@@ -141,6 +141,7 @@ void Ichor::DependencyManager::finishAsyncEvent(StopServiceEvent &origEvt, Conti
 
 void Ichor::DependencyManager::finishStoppingService(StopServiceEvent const &evt, ILifecycleManager &svc, [[maybe_unused]] bool stoppedAsynchronously, ProcessEventContext &ctx) {
     auto pendingSvcIt = _pendingStopsDueToDependencies.find(evt.serviceId);
+    bool const lostProviders = (_lostProvidersWhileStopping.erase(evt.serviceId) != 0) || pendingSvcIt != _pendingStopsDueToDependencies.end();
 
     if(pendingSvcIt != _pendingStopsDueToDependencies.end()) {
         for(auto const &pendingSvcInfo : pendingSvcIt->second) {
@@ -168,6 +169,8 @@ void Ichor::DependencyManager::finishStoppingService(StopServiceEvent const &evt
     if(evt.removeAfter) {
         forgetDependenciesOfRemovedService(evt.serviceId, svc);
         removeInternalService(evt.serviceId);
+    } else if(lostProviders) {
+        replaceLostProviders(svc, std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, evt.priority));
     }
 }
 

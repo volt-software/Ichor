@@ -1047,6 +1047,12 @@ namespace Ichor {
         void forgetDependenciesOfRemovedService(ServiceIdType svcId, ILifecycleManager &svc);
         /// Runs svc's start coroutine now that its dependencies are online. Pushes a DependencyOnlineEvent for it once started, parks the coroutine in _scopedGenerators if it suspends.
         void startAfterDependencyOnline(ILifecycleManager &svc, uint64_t priority);
+        /// Injects the active services svc can be interested in and that it doesn't have yet, and starts it if that satisfies its dependencies.
+        /// onlyMissing: see activeProvidersFor()
+        void injectActiveProviders(ILifecycleManager &svc, uint64_t priority, bool onlyMissing);
+        /// After svc lost a provider: a dependency that takes one provider ignored the others when they came online, so offer those now, or
+        /// once svc has stopped if it is stopping
+        void replaceLostProviders(ILifecycleManager &svc, uint64_t priority);
         /// Called from the queue implementation
         void stop();
         /// Called from the queue implementation
@@ -1101,8 +1107,13 @@ namespace Ichor {
         void unindexService(ILifecycleManager const &mgr);
         /// Clears _services and their indexes
         void clearServices() noexcept;
-        /// The services that can inject a newly inserted mgr: they offer an interface it requests, in the order of _services
-        [[nodiscard]] std::vector<ServiceEntry*> possibleDependenciesOf(ILifecycleManager const &mgr);
+        /// The active services that can be injected into mgr: they offer an interface it requests, in the order of _services. onlyMissing: only for the
+        /// dependencies that take one provider and have none, instead of for all of them.
+        [[nodiscard]] std::vector<ServiceEntry*> activeProvidersFor(ILifecycleManager const &mgr, bool onlyMissing);
+        /// Whether dep takes one provider and has none. With ALLOW_MULTIPLE a dependency already has all active providers.
+        [[nodiscard]] static bool missesItsProvider(Dependency const &dep) noexcept {
+            return dep.satisfied == 0 && (dep.flags & DependencyFlags::ALLOW_MULTIPLE) != DependencyFlags::ALLOW_MULTIPLE;
+        }
         /// The services mgr can be injected into: they request one of its interfaces, in the order of _services
         [[nodiscard]] std::vector<ServiceEntry*> possibleDependentsOf(ILifecycleManager const &mgr);
         /// The services that request interfaceHash, in the order of _services
@@ -1186,6 +1197,7 @@ namespace Ichor {
         unordered_map<ServiceIdType, WaitingStopService, ServiceIdHash> _pendingStopsDueToCoroutine{}; // key = service which has to be stopped but has existing coroutines
         unordered_set<ServiceIdType, ServiceIdHash> _pendingDependencyOfflines{}; // key = service which has a DependencyOfflineEvent queued due to a StopServiceEvent
         unordered_map<ServiceIdType, std::vector<WaitingStopService>, ServiceIdHash> _pendingStopsDueToDependencies{}; // key = service which others are waiting on to be stopped
+        unordered_set<ServiceIdType, ServiceIdHash> _lostProvidersWhileStopping{}; // services to call replaceLostProviders() for once they have stopped
         unordered_set<ServiceIdType, ServiceIdHash> _manuallyStoppedServices{}; // services a StopReason::MANUAL StopServiceEvent stopped, which aren't started again until a StartServiceEvent. Only starting reads it: a required dependency going away always stops a service.
         IEventQueue &_eventQueue;
         IFrameworkLogger *_logger{};

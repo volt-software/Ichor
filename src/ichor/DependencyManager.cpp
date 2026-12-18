@@ -595,26 +595,35 @@ void Ichor::DependencyManager::inServicesOrder(std::vector<ServiceEntry*> &entri
     }
 }
 
-std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::possibleDependenciesOf(ILifecycleManager const &mgr) {
+std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::activeProvidersFor(ILifecycleManager const &mgr, bool onlyMissing) {
     std::vector<ServiceEntry*> ret;
 
-    auto const addAll = [this, &ret](auto const &index, uint64_t key) {
+    auto const add = [this, &ret](ServiceIdType id) {
+        // not those that are about to go offline either
+        if(auto const svcIt = _services.find(id); svcIt != _services.end() && svcIt->second->getServiceState() == ServiceState::ACTIVE && !_pendingDependencyOfflines.contains(id)) {
+            ret.push_back(&*svcIt);
+        }
+    };
+    auto const addAll = [&add](auto const &index, uint64_t key) {
         if(auto const providers = index.find(key); providers != index.end()) {
             for(auto const id : providers->second) {
-                addServiceTo(id, ret);
+                add(id);
             }
         }
     };
 
     if(auto const *registry = mgr.getDependencyRegistry(); registry != nullptr) {
         for(auto const &[interfaceHash, registration] : registry->_registrations) {
+            if(onlyMissing && !missesItsProvider(std::get<Dependency>(registration))) {
+                continue;
+            }
             auto const &select = std::get<Select>(registration);
             if(select.empty()) {
                 addAll(_providersByInterface, interfaceHash);
             } else if(auto const id = select.selectedServiceId(); id) {
                 // Unless it is bound to others, then it is in _providersForService
                 if(!_bindings.contains(*id)) {
-                    addServiceTo(*id, ret);
+                    add(*id);
                 }
             } else {
                 addAll(_providersBySelectedProperty, selectKey(interfaceHash, select));
@@ -623,7 +632,7 @@ std::vector<Ichor::DependencyManager::ServiceEntry*> Ichor::DependencyManager::p
     }
     if(auto const providers = _providersForService.find(mgr.serviceId()); providers != _providersForService.end()) {
         for(auto const id : providers->second) {
-            addServiceTo(id, ret);
+            add(id);
         }
     }
 
@@ -841,6 +850,7 @@ void Ichor::DependencyManager::removeInternalService(ServiceIdType svcId) {
     unindexService(*svcIt->second);
     _services.erase(svcIt);
     _manuallyStoppedServices.erase(svcId);
+    _lostProvidersWhileStopping.erase(svcId);
     // No coroutine is about a removed service (see the check above), but its own stop() can still be parked: then removeScopedGenerator()
     // erases its counts once that finishes
     if(auto const countsIt = _coroutineCounts.find(svcId); countsIt != _coroutineCounts.end() && countsIt->second.owned == 0 && countsIt->second.about == 0) {

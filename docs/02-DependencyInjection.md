@@ -194,6 +194,8 @@ MyService(DependencyRegister &reg, Properties props) : AdvancedService(std::move
 
 Ichor indexes these, so a service with a `Select` isn't offered every provider of the interface. When a service registers an interface more than once, a provider goes to a registration that selects it before one without a `Select`. A provider's `Filter` (a property named `Filter`, see `ichor/Filter.h`) is the older way for providers to choose their requesters, it still has to match as well.
 
+When a provider goes away, a dependency that takes one provider gets another active one, if there is any. A service requiring it is stopped, loses the old provider, gets the new one and is started again (unless it was stopped manually). For a dependency that isn't `REQUIRED` the provider is replaced while the service keeps running. In both cases `removeDependencyInstance()` with the old provider comes before `addDependencyInstance()` with the new one.
+
 When services don't start, `DependencyManager::getMissingDependencies()` lists the required dependencies that nothing provides, and whether a factory for them exists.
 
 ## Factories: a service per requester

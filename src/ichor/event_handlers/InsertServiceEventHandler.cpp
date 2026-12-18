@@ -19,38 +19,48 @@ void Ichor::DependencyManager::handleEvent(InsertServiceEvent &evt, ProcessEvent
         return;
     }
 
-    // Inject the active services cmpMgr can be interested in. Those that aren't active yet get injected later on, when their own
-    // DependencyOnlineEvent visits cmpMgr.
-    [[maybe_unused]] uint64_t notActive{};
-    for (auto *entry : possibleDependenciesOf(*cmpMgr)) {
+    injectActiveProviders(*cmpMgr, evt.priority, false);
+}
+
+// Those that aren't active yet get injected later on, when their own DependencyOnlineEvent visits svc.
+void Ichor::DependencyManager::injectActiveProviders(ILifecycleManager &svc, uint64_t priority, bool onlyMissing) {
+    for (auto *entry : activeProvidersFor(svc, onlyMissing)) {
         auto const key = entry->first;
         auto &mgr = entry->second;
-        if (mgr->getServiceState() != ServiceState::ACTIVE) {
-            notActive++;
-            continue;
-        }
-
         auto const filterProp = mgr->getProperties().find("Filter");
         const Filter *filter = nullptr;
         if (filterProp != cend(mgr->getProperties())) {
             filter = Ichor::v1::any_cast<Filter const *>(&filterProp->second);
         }
 
-        if (filter != nullptr && !filter->compareTo(*cmpMgr.get())) {
-            INTERNAL_DEBUG("InsertServiceEvent {} {}:{} can be interested in {}:{} but rejected by its filter '{}'", evt.id, cmpMgr->serviceId(), cmpMgr->implementationName(), key, mgr->implementationName(), filter->getDescription());
+        if (filter != nullptr && !filter->compareTo(svc)) {
+            INTERNAL_DEBUG("injectActiveProviders {}:{} can be interested in {}:{} but rejected by its filter '{}'", svc.serviceId(), svc.implementationName(), key, mgr->implementationName(), filter->getDescription());
             continue;
         }
 
-        auto startBehaviour = cmpMgr->dependencyOnline(mgr.get());
+        auto startBehaviour = svc.dependencyOnline(mgr.get());
 
-        INTERNAL_DEBUG("InsertServiceEvent {} {}:{} interested service is {}:{} startBehaviour {}", evt.id, cmpMgr->serviceId(), cmpMgr->implementationName(), key, mgr->implementationName(), startBehaviour);
+        INTERNAL_DEBUG("injectActiveProviders {}:{} interested service is {}:{} startBehaviour {}", svc.serviceId(), svc.implementationName(), key, mgr->implementationName(), startBehaviour);
 
         if(startBehaviour == StartBehaviour::DONE) {
             continue;
         }
 
-        startAfterDependencyOnline(*cmpMgr, evt.priority);
+        startAfterDependencyOnline(svc, priority);
+    }
+}
+
+void Ichor::DependencyManager::replaceLostProviders(ILifecycleManager &svc, uint64_t priority) {
+    auto const *registry = svc.getDependencyRegistry();
+    if(_quitEventReceived || registry == nullptr) {
+        return;
     }
 
-    INTERNAL_DEBUG("InsertServiceEvent {} {}:{} skipped {} services it can be interested in that are not active yet", evt.id, cmpMgr->serviceId(), cmpMgr->implementationName(), notActive);
+    if(svc.getServiceState() > ServiceState::ACTIVE) {
+        if(std::ranges::any_of(registry->_registrations, [](auto const &registration) noexcept { return missesItsProvider(std::get<Dependency>(registration.second)); })) {
+            _lostProvidersWhileStopping.emplace(svc.serviceId());
+        }
+        return;
+    }
+    injectActiveProviders(svc, priority, true);
 }

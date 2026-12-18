@@ -75,6 +75,7 @@ void Ichor::DependencyManager::handleEvent(DependencyOfflineEvent &evt, ProcessE
         if(it.get_value() == StartBehaviour::DONE) {
             INTERNAL_DEBUG("DependencyOfflineEvent {} {} {}:{} state {} dependee {}:{} state {} dependee removed", evt.id, evt.priority, evt.originatingService, manager->implementationName(), manager->getServiceState(), serviceId, depIt->second->implementationName(), depIt->second->getServiceState());
             depIt->second->finishDependencyOffline(manager.get(), depIts);
+            replaceLostProviders(*depIt->second, priority);
         }
 
         if constexpr (DO_INTERNAL_DEBUG) {
@@ -129,6 +130,7 @@ void Ichor::DependencyManager::finishAsyncEvent(ContinuableDependencyOfflineEven
 
     INTERNAL_DEBUG("ContinuableDependencyOfflineEvent {} {} {}:{} state {} dependee {}:{} state {} dependee DONE", evt.id, evt.priority, originatingOfflineServiceIt->second->serviceId(), originatingOfflineServiceIt->second->implementationName(), originatingOfflineServiceIt->second->getServiceState(), serviceIt->second->serviceId(), serviceIt->second->implementationName(), serviceIt->second->getServiceState());
     serviceIt->second->finishDependencyOffline(originatingOfflineServiceIt->second.get(), origEvt.dependencyIterators);
+    replaceLostProviders(*serviceIt->second, evt.priority);
 
     if(originatingOfflineServiceIt->second->getDependees().empty()) {
         INTERNAL_DEBUG("originatingOfflineService found waiting service {} {}", origEvt.originatingOfflineServiceId, originatingOfflineServiceIt->second->getServiceState());

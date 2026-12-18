@@ -95,6 +95,12 @@ namespace Ichor::v1::Detail {
                 }
 
                 auto &dep = std::get<Dependency>(depIt->second);
+                // Its previous provider may not have been removed yet, and removing that after injecting this one could undo the injection.
+                // The DependencyManager offers the active providers again once it is removed (replaceLostProviders()).
+                if((dep.flags & DependencyFlags::ALLOW_MULTIPLE) != DependencyFlags::ALLOW_MULTIPLE && !_serviceIdsOfInjectedDependenciesButGoingAway.empty()) {
+                    INTERNAL_DEBUG("dependencyOnline() svc {}:{} other dependencies are still going away", serviceId(), implementationName());
+                    continue;
+                }
                 if(hasSelects) {
                     if(_filledRegistrations == nullptr) {
                         _filledRegistrations = std::make_unique<unordered_map<ServiceIdType, std::vector<Dependency*>, ServiceIdHash>>();
