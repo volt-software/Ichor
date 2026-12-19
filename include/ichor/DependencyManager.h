@@ -802,7 +802,8 @@ namespace Ichor {
             }
             Interface* ret{};
             IService* retIsvc{};
-            std::function<void(v1::NeverNull<void*>, IService&)> f{[&ret, &retIsvc](v1::NeverNull<void*> svc2, IService& isvc){ ret = reinterpret_cast<Interface*>(svc2.get()); retIsvc = &isvc; }};
+            auto inject = [&ret, &retIsvc](v1::NeverNull<void*> svc2, IService& isvc){ ret = reinterpret_cast<Interface*>(svc2.get()); retIsvc = &isvc; };
+            InjectFunction const f{inject};
             svc->second->insertSelfInto(typeNameHash<Interface>(), ServiceIdType{0}, f);
             svc->second->getDependees().erase(ServiceIdType{0});
 
@@ -818,7 +819,8 @@ namespace Ichor {
                 }
             }
             std::vector<v1::NeverNull<Interface*>> ret{};
-            std::function<void(v1::NeverNull<void*>, IService&)> f{[&ret](v1::NeverNull<void*> svc2, IService& /*isvc*/){ ret.push_back(reinterpret_cast<Interface*>(svc2.get())); }};
+            auto inject = [&ret](v1::NeverNull<void*> svc2, IService& /*isvc*/){ ret.push_back(reinterpret_cast<Interface*>(svc2.get())); };
+            InjectFunction const f{inject};
             for(auto &[key, svc] : _services) {
                 if(svc->getServiceState() != ServiceState::ACTIVE) {
                     continue;
@@ -844,7 +846,8 @@ namespace Ichor {
                 }
             }
             std::vector<std::pair<Interface&, IService&>> ret{};
-            std::function<void(v1::NeverNull<void*>, IService&)> f{[&ret](v1::NeverNull<void*> svc2, IService & isvc){ ret.emplace_back(*reinterpret_cast<Interface*>(svc2.get()), isvc); }};
+            auto inject = [&ret](v1::NeverNull<void*> svc2, IService & isvc){ ret.emplace_back(*reinterpret_cast<Interface*>(svc2.get()), isvc); };
+            InjectFunction const f{inject};
             for(auto &[key, svc] : _services) {
                 auto intf = std::find_if(svc->getInterfaces().begin(), svc->getInterfaces().end(), [](const Dependency &dep) {
                     return dep.interfaceNameHash == typeNameHash<Interface>();
@@ -941,9 +944,9 @@ namespace Ichor {
                     std::terminate();
                 }
             }
-            if constexpr(RequestsDependenciesWith<Impl, Extra...>) {
-                static_assert(!std::is_default_constructible_v<Impl>, "Cannot have a dependencies constructor and a default constructor simultaneously.");
-                static_assert(!RequestsProperties<Impl>, "Cannot have a dependencies constructor and a properties constructor simultaneously.");
+            if constexpr(RequestsDependenciesWith<Impl, Extra...> || DeclaresDependencies<Impl>) {
+                static_assert(DeclaresDependencies<Impl> || !std::is_default_constructible_v<Impl>, "Cannot have a dependencies constructor and a default constructor simultaneously.");
+                static_assert(DeclaresDependencies<Impl> || !RequestsProperties<Impl>, "Cannot have a dependencies constructor and a properties constructor simultaneously.");
                 auto cmpMgr = v1::Detail::DependencyLifecycleManager<Impl>::template create<>(std::forward<Properties>(properties), InterfacesList<Interfaces...>, std::forward<Extra>(extra)...);
                 cmpMgr->_meta = std::move(meta);
                 auto serviceId = cmpMgr->serviceId();

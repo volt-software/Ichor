@@ -5,6 +5,7 @@
 #include <ichor/services/logging/Logger.h>
 #include <ichor/PropertyAccess.h>
 #include <ichor/ScopedServiceProxy.h>
+#include <ichor/dependency_management/Dependencies.h>
 
 namespace Ichor::v1 {
     struct ILoggerFactory {
@@ -18,9 +19,10 @@ namespace Ichor::v1 {
     template<typename LogT>
     class LoggerFactory final : public ILoggerFactory, public AdvancedService<LoggerFactory<LogT>> {
     public:
-        LoggerFactory(DependencyRegister &reg, Properties props) : AdvancedService<LoggerFactory<LogT>>(std::move(props)) {
-            reg.registerDependency<IFrameworkLogger>(this, DependencyFlags::REQUIRED);
+        using Dependencies = Ichor::Dependencies<Required<IFrameworkLogger>>;
+        using Creates = Ichor::Creates<ILogger>;
 
+        explicit LoggerFactory(Properties props) : AdvancedService<LoggerFactory<LogT>>(std::move(props)) {
             auto logLevelProp = AdvancedService<LoggerFactory<LogT>>::getProperties().find("DefaultLogLevel");
             if(logLevelProp != end(AdvancedService<LoggerFactory<LogT>>::getProperties())) {
                 setDefaultLogLevel(Ichor::v1::any_cast<LogLevel>(logLevelProp->second));

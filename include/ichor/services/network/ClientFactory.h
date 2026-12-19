@@ -5,11 +5,15 @@
 #include <ichor/services/logging/Logger.h>
 #include <ichor/DependencyManager.h>
 #include <ichor/ScopedServiceProxy.h>
+#include <ichor/dependency_management/Dependencies.h>
 
 namespace Ichor::v1 {
     template <typename NetworkType, typename NetworkInterfaceType = IConnectionService>
     class ClientFactory final : public IClientFactory<NetworkInterfaceType>, public AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>> {
     public:
+        using RegisteredDependencies = Ichor::Dependencies<Required<ILogger>>;
+        using Creates = Ichor::Creates<NetworkInterfaceType>;
+
         ClientFactory(DependencyRegister &reg, Properties properties) : AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>(std::move(properties)) {
             reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED, AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getProperties());
         }

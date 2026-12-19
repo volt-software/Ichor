@@ -19,6 +19,9 @@ namespace Ichor::v1 {
     /// This class creates timer factories for requesting services, providing the requesting services' serviceId to the factory/timers
     class IOUringTimerFactoryFactory final :  public ITimerTimerFactory, public AdvancedService<IOUringTimerFactoryFactory> {
     public:
+        using RegisteredDependencies = Ichor::Dependencies<Required<IIOUringQueue>>;
+        using Creates = Ichor::Creates<ITimerFactory>;
+
         IOUringTimerFactoryFactory(DependencyRegister &reg, Properties props);
         ~IOUringTimerFactoryFactory() final = default;
 

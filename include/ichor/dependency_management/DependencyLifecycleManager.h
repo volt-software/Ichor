@@ -16,8 +16,15 @@ namespace Ichor::v1::Detail {
     public:
         /// extra: further constructor arguments of the service, its Config if it has one
         template <typename... Extra>
-        explicit DependencyLifecycleManager(Properties&& properties, Extra&&... extra) : _interfaces(), _registry(), _service(_registry, std::move(properties), std::forward<Extra>(extra)...) {
+        explicit DependencyLifecycleManager(Properties&& properties, Extra&&... extra) : _interfaces(), _registry(), _service(construct(_registry, properties, std::forward<Extra>(extra)...)) {
             (_interfaces.emplace_back(typeNameHash<IFaces>(), typeName<IFaces>(), DependencyFlags::NONE, false),...);
+            if constexpr (DeclaresDependencies<ServiceType>) {
+                _registry.registerDeclaredDependencies(&_service);
+                // construct() didn't give it the properties
+                if constexpr (!takesProperties<Extra...>) {
+                    _service.setProperties(std::move(properties));
+                }
+            }
         }
 
         ~DependencyLifecycleManager() final = default;
@@ -108,7 +115,7 @@ namespace Ichor::v1::Detail {
         /// \param keyOfInterfaceToInject
         /// \param serviceIdOfOther
         /// \param fn
-        void insertSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, std::function<void(v1::NeverNull<void*>, IService&)> &fn) final {
+        void insertSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, InjectFunction const &fn) final {
             INTERNAL_DEBUG("insertSelfInto() svc {} telling svc {} to add us", serviceId(), serviceIdOfOther);
             if constexpr (sizeof...(IFaces) > 0) {
                 insertSelfInto2<sizeof...(IFaces), IFaces...>(keyOfInterfaceToInject, fn);
@@ -123,7 +130,7 @@ namespace Ichor::v1::Detail {
         /// \param keyOfInterfaceToInject
         /// \param fn
         template <int i, typename Iface1, typename... otherIfaces>
-        void insertSelfInto2(uint64_t keyOfInterfaceToInject, std::function<void(v1::NeverNull<void*>, IService&)> &fn) {
+        void insertSelfInto2(uint64_t keyOfInterfaceToInject, InjectFunction const &fn) {
             if(typeNameHash<Iface1>() == keyOfInterfaceToInject) {
                 fn(static_cast<Iface1*>(_service.getImplementation()), static_cast<IService&>(_service));
             } else {
@@ -146,7 +153,7 @@ namespace Ichor::v1::Detail {
         /// \param keyOfInterfaceToInject
         /// \param serviceIdOfOther
         /// \param fn
-        void removeSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, std::function<void(v1::NeverNull<void*>, IService&)> &fn) final {
+        void removeSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, InjectFunction const &fn) final {
             INTERNAL_DEBUG("removeSelfInto() svc {} telling svc {} to remove us", serviceId(), serviceIdOfOther);
             if constexpr (sizeof...(IFaces) > 0) {
                 insertSelfInto2<sizeof...(IFaces), IFaces...>(keyOfInterfaceToInject, fn);
@@ -247,6 +254,27 @@ namespace Ichor::v1::Detail {
         }
 
     private:
+        /// A service that declares its Dependencies doesn't need to take a DependencyRegister, nor properties. Moves from properties if it does.
+        template <typename... Extra>
+        [[nodiscard]] static ServiceType construct(DependencyRegister &registry, Properties &properties, Extra&&... extra) {
+            if constexpr (RequestsDependenciesWith<ServiceType, Extra...>) {
+                return ServiceType(registry, std::move(properties), std::forward<Extra>(extra)...);
+            } else {
+                static_assert(DeclaresDependencies<ServiceType>, "the service has to take a DependencyRegister or declare its Dependencies");
+                if constexpr (takesProperties<Extra...>) {
+                    return ServiceType(std::move(properties), std::forward<Extra>(extra)...);
+                } else {
+                    static_assert(sizeof...(Extra) == 0, "a service with a Config has to take it in its constructor, after the Properties");
+                    return ServiceType();
+                }
+            }
+        }
+
+        template <typename... Extra>
+        static constexpr bool takesProperties = RequestsDependenciesWith<ServiceType, Extra...> || requires(Properties &&props, Extra&&... extra) {
+            ServiceType(std::move(props), std::forward<Extra>(extra)...);
+        };
+
         /// Calls fn(Dependency &) for the registrations takeProvider() injected provider into
         template <typename Fn>
         void forEachFilledRegistration(ILifecycleManager &provider, Fn &&fn) {

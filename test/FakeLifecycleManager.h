@@ -68,10 +68,10 @@ public:
     [[nodiscard]] bool isInternalManager() const noexcept final {
         return false;
     }
-    void insertSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, std::function<void(v1::NeverNull<void *>, IService &)> &) override {
+    void insertSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, InjectFunction const &) override {
 
     }
-    void removeSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, std::function<void(v1::NeverNull<void *>, IService &)> &) override {
+    void removeSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, InjectFunction const &) override {
 
     }
 

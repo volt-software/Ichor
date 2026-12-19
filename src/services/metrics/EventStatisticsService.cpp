@@ -14,13 +14,10 @@ namespace {
     }
 }
 
-Ichor::v1::EventStatisticsService::EventStatisticsService(DependencyRegister &reg, Properties props, Config config) : AdvancedService<EventStatisticsService>(std::move(props)), _config(config) {
-    reg.registerDependency<ITimerFactory>(this, DependencyFlags::REQUIRED);
-    reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED);
-    reg.registerDependency<IClock>(this, DependencyFlags::REQUIRED);
+Ichor::v1::EventStatisticsService::EventStatisticsService(Properties props, Config config) : AdvancedService<EventStatisticsService>(std::move(props)), _config(config) {
 }
 
-Ichor::v1::EventStatisticsService::EventStatisticsService(DependencyRegister &reg, Properties const &props) : EventStatisticsService(reg, props, configFromProperties(props)) {
+Ichor::v1::EventStatisticsService::EventStatisticsService(Properties const &props) : EventStatisticsService(props, configFromProperties(props)) {
 }
 
 void Ichor::v1::EventStatisticsService::onConfigChanged(Config config) {

@@ -23,7 +23,7 @@ namespace Ichor {
         return std::cend(_registrations);
     }
 
-    using PairType = std::pair<uint64_t, const std::tuple<Dependency, std::function<void(v1::NeverNull<void*>, IService&)>, std::function<void(v1::NeverNull<void*>, IService&)>, tl::optional<Properties>, Select>>;
+    using PairType = std::pair<uint64_t, const std::tuple<Dependency, InjectFunction, InjectFunction, tl::optional<Properties>, Select>>;
 
     namespace {
         // Registrations of the same interface are next to each other in the multimap, in the same order as when iterating over all of it

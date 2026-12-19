@@ -204,6 +204,36 @@ MyService(DependencyRegister &reg, Properties props) : AdvancedService(std::move
 }
 ```
 
+## Declaring dependencies as a type
+
+Instead of registering its dependencies in its constructor, a service can declare them as a type. Ichor registers them, and they are known at compile time:
+
+```c++
+class MyService final : public AdvancedService<MyService> {
+public:
+    using Dependencies = Ichor::Dependencies<Required<ILogger>, Optional<IClock>, Many<IPlugin>>;
+
+    explicit MyService(Properties props) : AdvancedService(std::move(props)) {}
+    // addDependencyInstance() and removeDependencyInstance() for each of them, as with registerDependency()
+};
+```
+
+`Required` and `Optional` take one provider, `Many` takes all there are and `AtLeastOne` is a required `Many`. A dependency with a `Select` or properties, or one that depends on the configuration, still has to be registered: the constructor can take a `DependencyRegister &` as well. List those that are always registered in `using RegisteredDependencies = Ichor::Dependencies<...>;`, and what a factory creates in `using Creates = Ichor::Creates<...>;`, for what follows.
+
+With the services of a program as a type, the compiler can check that each of them has what it requires:
+
+```c++
+#include <ichor/dependency_management/ServiceGraph.h>
+
+using Services = Ichor::ServiceGraph<
+    ServiceNode<CoutFrameworkLogger, IFrameworkLogger>, // as in createServiceManager<CoutFrameworkLogger, IFrameworkLogger>()
+    ServiceNode<LoggerFactory<CoutLogger>, ILoggerFactory>,
+    ServiceNode<MyService>>;
+static_assert(Services::check()); // doesn't compile if a required dependency is missing, or if services require each other
+```
+
+The error names the service and the interface. `Services::toMermaid()` returns a diagram of them. Services with constructor injection can be in there too, their dependencies are the parameters of their constructor. What only happens at run time isn't checked, such as a `Select` that nothing matches: use `getMissingDependencies()` for that.
+
 ## Choosing providers
 
 By default a dependency takes any provider of its interface (the first one, or all of them with `ALLOW_MULTIPLE`). A `Select` makes the requesting service choose, by the labels of the providers or by id:

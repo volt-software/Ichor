@@ -112,7 +112,7 @@ namespace Ichor::v1::Detail {
         /// \param keyOfInterfaceToInject
         /// \param serviceIdOfOther
         /// \param fn
-        void insertSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, std::function<void(v1::NeverNull<void*>, IService&)> &fn) final {
+        void insertSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, InjectFunction const &fn) final {
             if(keyOfInterfaceToInject != typeNameHash<IService>()) {
                 return;
             }
@@ -125,7 +125,7 @@ namespace Ichor::v1::Detail {
         /// \param keyOfInterfaceToInject
         /// \param serviceIdOfOther
         /// \param fn
-        void removeSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, std::function<void(v1::NeverNull<void*>, IService&)> &fn) final {
+        void removeSelfInto(uint64_t keyOfInterfaceToInject, ServiceIdType serviceIdOfOther, InjectFunction const &fn) final {
             if(keyOfInterfaceToInject != typeNameHash<IService>()) {
                 return;
             }

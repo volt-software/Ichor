@@ -48,11 +48,12 @@ namespace Ichor::v1 {
     class EventStatisticsService final : public IEventStatisticsService, public AdvancedService<EventStatisticsService> {
     public:
         using Config = EventStatisticsConfig;
+        using Dependencies = Ichor::Dependencies<Required<ITimerFactory>, Required<ILogger>, Required<IClock>>;
 
         /// Create with createServiceManager<EventStatisticsService, IEventStatisticsService>(EventStatisticsConfig{...})
-        EventStatisticsService(DependencyRegister &reg, Properties props, Config config);
+        EventStatisticsService(Properties props, Config config);
         /// The properties ShowStatisticsOnStop (bool, required) and AveragingIntervalMs (uint64_t) instead of a Config
-        EventStatisticsService(DependencyRegister &reg, Properties const &props);
+        explicit EventStatisticsService(Properties const &props);
         ~EventStatisticsService() final = default;
 
         /// See DependencyManager::updateConfig()

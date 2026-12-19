@@ -58,8 +58,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface1>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 tl::optional<Properties>{}, Select{})
             );
         REQUIRE(!f.matches(fm));
@@ -67,8 +67,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface1>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 Properties{}, Select{})
             );
         REQUIRE(!f.matches(fm));
@@ -77,8 +77,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface1>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 Properties{{"TestProp", Ichor::v1::make_any<int>(5)}}, Select{})
             );
         REQUIRE(!f.matches(fm));
@@ -87,8 +87,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface1>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 Properties{{"TestProp", Ichor::v1::make_any<bool>(false)}}, Select{})
             );
         REQUIRE(!f.matches(fm));
@@ -97,8 +97,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface1>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}}, Select{})
             );
         REQUIRE(f.matches(fm));
@@ -107,8 +107,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface2>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface2>(), typeName<Interface2>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}}, Select{})
             );
         REQUIRE(!f.matches(fm));
@@ -124,8 +124,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface1>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 tl::optional<Properties>{}, Select{})
             );
         REQUIRE(f.matches(fm));
@@ -133,8 +133,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface1>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 Properties{}, Select{})
             );
         REQUIRE(f.matches(fm));
@@ -143,8 +143,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface1>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 Properties{{"TestProp", Ichor::v1::make_any<int>(5)}}, Select{})
             );
         REQUIRE(f.matches(fm));
@@ -153,8 +153,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface1>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 Properties{{"TestProp", Ichor::v1::make_any<bool>(false)}}, Select{})
             );
         REQUIRE(!f.matches(fm));
@@ -163,8 +163,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface1>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface1>(), typeName<Interface1>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}}, Select{})
             );
         REQUIRE(f.matches(fm));
@@ -173,8 +173,8 @@ TEST_CASE("FilterTests: DependencyPropertiesFilterEntry") {
             typeNameHash<Interface2>(),
             std::make_tuple(
                 Dependency{typeNameHash<Interface2>(), typeName<Interface2>(), DependencyFlags::NONE, 0},
-                std::function<void(NeverNull<void*>, IService&)>{},
-                std::function<void(NeverNull<void*>, IService&)>{},
+                InjectFunction{},
+                InjectFunction{},
                 Properties{{"TestProp", Ichor::v1::make_any<bool>(true)}}, Select{})
             );
         REQUIRE(f.matches(fm));
