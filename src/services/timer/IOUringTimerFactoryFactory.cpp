@@ -18,7 +18,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTimerFactor
 }
 
 Ichor::Task<void> Ichor::v1::IOUringTimerFactoryFactory::stop() {
-    co_await _tracker.stop(getServiceId());
+    _tracker.stop();
 
     co_return;
 }

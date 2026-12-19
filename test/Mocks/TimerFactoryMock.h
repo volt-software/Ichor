@@ -104,7 +104,7 @@ struct TimerFactoryMock final : public ITimerFactory, public AdvancedService<Tim
     }
 
     void releaseTimer(uint64_t timerId) noexcept final {
-        // Like the real factory, which leaves stopping and destroying the timers to stopAllTimers while stopping
+        // Like the real factory, which leaves stopping and destroying the timers to its stop() while stopping
         if(stopping) {
             return;
         }

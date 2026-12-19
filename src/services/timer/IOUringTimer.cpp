@@ -217,7 +217,7 @@ void Ichor::v1::IOUringTimer::dispatchCallback() {
     // Through the queue like Timer does, so that it is dropped when the requesting service isn't active anymore and so that
     // the callback can freely stop, restart or reconfigure the timer.
     if(_fnAsync) {
-        _q->pushPrioritisedEvent<RunFunctionEventAsync>(_requestingServiceId, getPriority(), _fnAsync);
+        _q->pushPrioritisedEvent<RunFunctionEventAsync>(_requestingServiceId, getPriority(), _fnAsync, _suspendedRuns);
     } else {
         _q->pushPrioritisedEvent<RunFunctionEvent>(_requestingServiceId, getPriority(), _fn);
     }

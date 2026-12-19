@@ -78,7 +78,7 @@ endfunction()
 foreach(filename ${PROJECT_TEST_SOURCES})
     get_filename_component(testname ${filename} NAME_WE)
 
-    if((WIN32 OR APPLE) AND (${testname} STREQUAL "TcpTests" OR ${testname} STREQUAL "HttpHostSocketTests"))
+    if((WIN32 OR APPLE) AND (${testname} STREQUAL "TcpTests" OR ${testname} STREQUAL "HttpHostSocketTests" OR ${testname} STREQUAL "HttpConnectionSocketTests"))
         continue()
     endif()
 

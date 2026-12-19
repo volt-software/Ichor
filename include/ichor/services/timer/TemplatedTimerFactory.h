@@ -5,7 +5,6 @@
 #include <ichor/dependency_management/AdvancedService.h>
 #include <ichor/services/timer/ITimer.h>
 #include <ichor/services/timer/TimerRef.h>
-#include <ichor/services/timer/IInternalTimerFactory.h>
 #include <iterator>
 #include <algorithm>
 #include <memory>
@@ -16,7 +15,7 @@
 namespace Ichor::v1 {
     extern std::atomic<uint64_t> _timerIdCounter;
     template <typename TIMER, typename QUEUE>
-    class TimerFactory final : public ITimerFactory, public Ichor::v1::Detail::InternalTimerFactory, public AdvancedService<TimerFactory<TIMER, QUEUE>> {
+    class TimerFactory final : public ITimerFactory, public AdvancedService<TimerFactory<TIMER, QUEUE>> {
     public:
         TimerFactory(DependencyRegister &reg, Properties props) : AdvancedService<TimerFactory<TIMER, QUEUE>>(std::move(props)),
                 _requestingSvcId(Ichor::v1::getProperty<ServiceIdType>(AdvancedService<TimerFactory<TIMER, QUEUE>>::getProperties(), "requestingSvcId")) {
@@ -36,11 +35,23 @@ namespace Ichor::v1 {
         }
 
         Task<void> stop() override {
-            INTERNAL_IO_DEBUG("TimerFactory<{}, {}> {} stopping {}", typeName<TIMER>(), typeName<QUEUE>(), AdvancedService<TimerFactory<TIMER, QUEUE>>::getServiceId(), _stoppingTimers);
-            if(!_stoppingTimers) {
-                co_await stopAllTimers();
-            } else {
-                co_await _quitEvt;
+            INTERNAL_IO_DEBUG("TimerFactory<{}, {}> {} stopping {} timers for {}", typeName<TIMER>(), typeName<QUEUE>(), AdvancedService<TimerFactory<TIMER, QUEUE>>::getServiceId(), _timers.size(), _requestingSvcId);
+
+            _stoppingTimers = true;
+            _stoppedTimers = 0;
+
+            for(auto& timer : _timers) {
+                timer->stopTimer([this]() {
+                    _stoppedTimers++;
+                    INTERNAL_IO_DEBUG("TimerFactory<{}, {}> {} for {} _stoppedTimers {} {}", typeName<TIMER>(), typeName<QUEUE>(), AdvancedService<TimerFactory<TIMER, QUEUE>>::getServiceId(), _requestingSvcId, _stoppedTimers, _timers.size());
+                    if(_stoppedTimers == _timers.size()) {
+                        _allStoppedEvt.set();
+                    }
+                });
+            }
+
+            if(!_timers.empty()) {
+                co_await _allStoppedEvt;
             }
 
             INTERNAL_IO_DEBUG("TimerFactory<{}, {}> {} stopped", typeName<TIMER>(), typeName<QUEUE>(), AdvancedService<TimerFactory<TIMER, QUEUE>>::getServiceId());
@@ -49,7 +60,7 @@ namespace Ichor::v1 {
         }
 
         [[nodiscard]] TimerRef createTimer() final {
-            ICHOR_ASSERT(this->isStarted(), "createTimer() for service {} while its timer factory isn't started, timers need the queue of the factory", _requestingSvcId);
+            ICHOR_ASSERT(isUsable(), "createTimer() for service {} while its timer factory isn't started, timers need the queue of the factory", _requestingSvcId);
             ICHOR_ASSERT(!_stoppingTimers, "createTimer() for service {} while its timer factory is stopping its timers", _requestingSvcId);
             auto id = _timerIdCounter.fetch_add(1, std::memory_order_relaxed);
             auto timer = std::make_unique<TIMER>(_q, id, _requestingSvcId);
@@ -60,7 +71,7 @@ namespace Ichor::v1 {
         }
 
         [[nodiscard]] tl::optional<NeverNull<ITimer*>> getTimerById(uint64_t timerId) noexcept final {
-            ICHOR_ASSERT(this->isStarted(), "getTimerById({}) for service {} while its timer factory isn't started", timerId, _requestingSvcId);
+            ICHOR_ASSERT(isUsable(), "getTimerById({}) for service {} while its timer factory isn't started", timerId, _requestingSvcId);
             ICHOR_ASSERT(!_stoppingTimers, "getTimerById({}) for service {} while its timer factory is stopping its timers", timerId, _requestingSvcId);
 
             auto idx = findTimer(timerId);
@@ -73,12 +84,12 @@ namespace Ichor::v1 {
 
         bool destroyTimerIfStopped(uint64_t timerId) final {
             if(_stoppingTimers) {
-                // E.g. from a stop callback while the factory stops. stopAllTimers counts on the timers staying around until they all
+                // E.g. from a stop callback while the factory stops. stop() counts on the timers staying around until they all
                 // stopped, they get destroyed together with the factory.
                 return false;
             }
 
-            ICHOR_ASSERT(this->isStarted(), "destroyTimerIfStopped({}) for service {} while its timer factory isn't started, the factory might not have a queue anymore", timerId, _requestingSvcId);
+            ICHOR_ASSERT(isUsable(), "destroyTimerIfStopped({}) for service {} while its timer factory isn't started, the factory might not have a queue anymore", timerId, _requestingSvcId);
 
             auto idx = findTimer(timerId);
 
@@ -92,9 +103,8 @@ namespace Ichor::v1 {
         }
 
         void releaseTimer(uint64_t timerId) noexcept final {
-            // Not started: TimerRefs get destroyed while the requesting service stops, which is while this factory is already STOPPING
-            // but before stopAllTimers. Either way, stopAllTimers stops it and it gets destroyed together with the factory.
-            if(_stoppingTimers || !AdvancedService<TimerFactory<TIMER, QUEUE>>::isStarted()) {
+            // Then stop() stops it and it gets destroyed together with the factory.
+            if(_stoppingTimers || !isUsable()) {
                 return;
             }
 
@@ -124,38 +134,6 @@ namespace Ichor::v1 {
             return _requestingSvcId;
         }
 
-        Task<void> stopAllTimers() noexcept final {
-            INTERNAL_IO_DEBUG("TimerFactory<{}, {}> {} stopAllTimers for {} total {}", typeName<TIMER>(), typeName<QUEUE>(), AdvancedService<TimerFactory<TIMER, QUEUE>>::getServiceId(), _requestingSvcId, _timers.size());
-
-            if (_stoppingTimers) {
-                co_await _quitEvt;
-                co_return;
-            }
-
-            _stoppingTimers = true;
-            _stoppedTimers = 0;
-
-            for(auto& timer : _timers) {
-                timer->stopTimer([this]() {
-                    _stoppedTimers++;
-                    INTERNAL_IO_DEBUG("TimerFactory<{}, {}> {} for {} _stoppedTimers {} {}", typeName<TIMER>(), typeName<QUEUE>(), AdvancedService<TimerFactory<TIMER, QUEUE>>::getServiceId(), _requestingSvcId, _stoppedTimers, _timers.size());
-                    if(_stoppedTimers == _timers.size()) {
-                        _quitEvt.set();
-                    }
-                });
-            }
-
-            // while it might be slightly more performant to skip await entirely, _quitEvt is used in multiple places so we want to ensure everything works correctly.
-            if(_timers.empty()) {
-                _quitEvt.set();
-            } else {
-                co_await _quitEvt;
-            }
-            INTERNAL_IO_DEBUG("TimerFactory<{}, {}> {} stopAllTimers for {} done", typeName<TIMER>(), typeName<QUEUE>(), AdvancedService<TimerFactory<TIMER, QUEUE>>::getServiceId(), _requestingSvcId);
-
-            co_return;
-        }
-
         void addDependencyInstance(Ichor::ScopedServiceProxy<QUEUE*> q, IService&) noexcept {
             _q = std::move(q);
         }
@@ -165,6 +143,13 @@ namespace Ichor::v1 {
         }
 
     private:
+        /// Until stop(), which Ichor only calls when the requesting service doesn't use this factory anymore. When quitting, this factory is asked
+        /// to stop (UNINJECTING) while the coroutines and the stop() of that service can still need timers.
+        [[nodiscard]] bool isUsable() const noexcept {
+            auto const state = AdvancedService<TimerFactory<TIMER, QUEUE>>::getServiceState();
+            return state == ServiceState::ACTIVE || state == ServiceState::UNINJECTING;
+        }
+
         /// Index of the timer in _timers and _states, _timers.size() when not found
         [[nodiscard]] std::size_t findTimer(uint64_t timerId) const noexcept {
             auto it = std::find_if(_timers.begin(), _timers.end(), [timerId](std::unique_ptr<TIMER> const &timer) {
@@ -175,7 +160,7 @@ namespace Ichor::v1 {
 
         /// Like destroyTimerIfStopped, but for a released timer, which may be stopping while this factory isn't started anymore
         void destroyReleasedTimer(uint64_t timerId) noexcept {
-            if(_stoppingTimers || !AdvancedService<TimerFactory<TIMER, QUEUE>>::isStarted()) {
+            if(_stoppingTimers || !isUsable()) {
                 return;
             }
 
@@ -202,7 +187,7 @@ namespace Ichor::v1 {
         ServiceIdType _requestingSvcId{};
         Ichor::ScopedServiceProxy<QUEUE*> _q;
         std::size_t _stoppedTimers{};
-        AsyncManualResetEvent _quitEvt;
+        AsyncManualResetEvent _allStoppedEvt;
         bool _stoppingTimers{};
     };
 }

@@ -1,5 +1,6 @@
 // Who owns timers, and what happens to them when they, their service or their factory go away. One of the files of ServicesTests, see ServicesTests/ServicesTests.h.
 #include "SharedServices.h"
+#include <array>
 
 TEST_CASE(SERVICES_TESTS_NAME ": timer lifetimes") {
     SERVICES_TESTS_SETUP();
@@ -471,6 +472,79 @@ TEST_CASE(SERVICES_TESTS_NAME ": timer lifetimes") {
         t.join();
     }
 #endif
+
+    SECTION("Services that have to stop can wait for their timers") {
+        using Waits = TimerWaitingService::Waits;
+        enum class Stops : uint8_t { EVERYTHING, FACTORY, SERVICE };
+
+        auto const check = [&](Waits waits, Stops stops) {
+#if defined(TEST_URING)
+            auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+#else
+            auto queue = std::make_unique<QIMPL>(500);
+#endif
+            auto &dm = queue->getManager();
+            ServiceIdType svcId{};
+            ServiceIdType tffId{};
+            std::atomic<bool> waiting{};
+            std::atomic<uint64_t> finished{};
+            std::atomic<bool> svcStopped{};
+            Ichor::v1::Detail::_local_dm = nullptr;
+
+            std::thread t([&]() {
+                Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+                REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+                auto *loop = queue->createEventLoop();
+                REQUIRE(loop);
+#endif
+                dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+                svcId = dm.createServiceManager<TimerWaitingService>(TimerWaitingService::Config{.waits = waits, .waiting = &waiting, .finished = &finished, .stopped = &svcStopped})->getServiceId();
+                tffId = dm.createServiceManager<TFFIMPL>()->getServiceId();
+                queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+                int r = sd_event_loop(loop);
+                REQUIRE(r >= 0);
+#endif
+            });
+
+            waitForRunning(dm);
+            auto const waitFor = [](std::atomic<bool> const &flag) {
+                auto const start = std::chrono::steady_clock::now();
+                while(!flag) {
+                    std::this_thread::sleep_for(1ms);
+                    REQUIRE(std::chrono::steady_clock::now() - start < 10s);
+                }
+            };
+            waitFor(waiting);
+            if(waits == Waits::IN_OVERLAPPING_CALLBACKS) {
+                // until they overlap
+                std::this_thread::sleep_for(50ms);
+            }
+
+            if(stops != Stops::EVERYTHING) {
+                queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, stops == Stops::FACTORY ? tffId : svcId);
+                waitFor(svcStopped);
+            }
+            queue->pushEvent<QuitEvent>(ServiceIdType{0});
+            waitFor(svcStopped);
+            t.join();
+            REQUIRE(finished >= 1);
+        };
+
+        constexpr std::array<std::pair<Waits, std::string_view>, 4> allWaits{{
+            {Waits::IN_COROUTINE, "in a coroutine"}, {Waits::IN_START, "in start()"}, {Waits::IN_STOP, "in stop()"}, {Waits::IN_OVERLAPPING_CALLBACKS, "in overlapping callbacks"}}};
+        constexpr std::array<std::pair<Stops, std::string_view>, 3> allStops{{
+            {Stops::EVERYTHING, "quitting"}, {Stops::FACTORY, "stopping the timer factory factory"}, {Stops::SERVICE, "stopping the service"}}};
+        for(auto const &[waits, where] : allWaits) {
+            for(auto const &[stops, when] : allStops) {
+                DYNAMIC_SECTION(where << ", " << when) {
+                    check(waits, stops);
+                }
+            }
+        }
+    }
 
     SECTION("Created timers can be requested") {
 #if defined(TEST_URING)

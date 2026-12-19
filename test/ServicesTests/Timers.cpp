@@ -282,7 +282,7 @@ TEST_CASE(SERVICES_TESTS_NAME ": timers") {
         queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
             auto svc = dm.getService<ITimerEdgeCaseService>(svcId);
             REQUIRE(svc->first->getRestarts() == 3);
-            // stopAllTimers runs while this timer is (likely) still stopping. The timer's own stop callback destroying it must not make
+            // The factory stops its timers while this timer is (likely) still stopping. The timer's own stop callback destroying it must not make
             // the factory miscount its stopped timers: quitting would then hang until the quit timeout.
             svc->first->stopTimerAndDestroyItWhenStopped();
             dm.getEventQueue().pushEvent<QuitEvent>(svcId);

@@ -202,7 +202,7 @@ void Ichor::v1::Timer::insertEventLoop(bool fireImmediately) {
         INTERNAL_IO_DEBUG("timer {} for {} pushing event", _timerId, _requestingServiceId);
         // Make copy of function, in case setCallback() gets called during async stuff.
         if(_fnAsync) {
-            _queue->pushPrioritisedEvent<RunFunctionEventAsync>(_requestingServiceId, _priority, _fnAsync);
+            _queue->pushPrioritisedEvent<RunFunctionEventAsync>(_requestingServiceId, _priority, _fnAsync, _suspendedRuns);
         } else {
             _queue->pushPrioritisedEvent<RunFunctionEvent>(_requestingServiceId, _priority, _fn);
         }

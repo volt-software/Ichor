@@ -9,6 +9,7 @@
 #include <ichor/services/logging/CoutLogger.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include "TestServices/RedisUsingService.h"
+#include "Support/LateServer.h"
 
 #ifdef ICHOR_USE_SPDLOG
 #include <ichor/services/logging/SpdlogLogger.h>
@@ -82,6 +83,41 @@ namespace {
         int _fd;
         uint16_t _port{};
         mutable std::atomic<bool> _answered{};
+    };
+
+    /// Gets a key once started
+    class GettingService final : public AdvancedService<GettingService> {
+    public:
+        struct Config {
+            std::string *value{};
+        };
+
+        GettingService(DependencyRegister &reg, Properties props, Config config) : AdvancedService(std::move(props)), _config(config) {
+            reg.registerDependency<IRedis>(this, DependencyFlags::REQUIRED);
+        }
+        ~GettingService() final = default;
+
+        Task<tl::expected<void, StartError>> start() final {
+            GetThreadLocalEventQueue().pushEvent<RunFunctionEventAsync>(getServiceId(), [this]() -> AsyncGenerator<IchorBehaviour> {
+                auto const reply = co_await _redis->get("key");
+                if(reply && reply->value) {
+                    *_config.value = *reply->value;
+                }
+                co_return {};
+            });
+            co_return {};
+        }
+
+        void addDependencyInstance(Ichor::ScopedServiceProxy<IRedis*> redis, IService &) {
+            _redis = std::move(redis);
+        }
+        void removeDependencyInstance(Ichor::ScopedServiceProxy<IRedis*>, IService &) {
+            _redis = nullptr;
+        }
+
+    private:
+        Config _config;
+        Ichor::ScopedServiceProxy<IRedis*> _redis{};
     };
 }
 
@@ -160,6 +196,46 @@ TEST_CASE("RedisTests") {
         std::thread answersOnce([&]() { server.answerInfoOnce(); });
         quitsSoon(server.port(), ServiceState::ACTIVE, [&]() { return server.answered() && server.hasConnection(); });
         answersOnce.join();
+    }
+
+    SECTION("Quitting waits for the reply to a command") {
+        // HiredisService polls for replies with a timer, also when the service that waits for one has to stop
+        LateServer const server{[](std::string_view request) {
+            if(request.find("INFO") != std::string_view::npos) {
+                return LateServer::Reply{.data = "$19\r\nredis_version:7.0.0\r\n", .delay = {}};
+            }
+            return LateServer::Reply{.data = "$5\r\nvalue\r\n", .delay = std::chrono::milliseconds{200}};
+        }};
+        REQUIRE(server.port() != 0);
+        auto queue = std::make_unique<PriorityQueue>();
+        auto &dm = queue->getManager();
+        std::string value{};
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+            dm.createServiceManager<ChronoClock, IClock>();
+            dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
+            dm.createServiceManager<HiredisService, IRedis>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1")}, {"Port", Ichor::v1::make_any<uint16_t>(server.port())}});
+            dm.createServiceManager<GettingService>(GettingService::Config{&value});
+            dm.createServiceManager<TimerFactoryFactory>();
+            queue->start(CaptureSigInt);
+        });
+
+        auto start = std::chrono::steady_clock::now();
+        while(!server.isLate()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            REQUIRE(std::chrono::steady_clock::now() - start < std::chrono::seconds{10});
+        }
+        queue->pushEvent<QuitEvent>(ServiceIdType{0});
+        start = std::chrono::steady_clock::now();
+        while(queue->is_running()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            REQUIRE(std::chrono::steady_clock::now() - start < std::chrono::seconds{10});
+        }
+        t.join();
+        REQUIRE(value == "value");
     }
 }
 

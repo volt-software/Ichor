@@ -4,6 +4,7 @@
 #error "Ichor has not been compiled with io_uring support"
 #endif
 
+#include <memory>
 #include <ichor/services/timer/ITimer.h>
 #include <ichor/event_queues/IIOUringQueue.h>
 #include <ichor/ichor_liburing.h>
@@ -83,6 +84,7 @@ namespace Ichor::v1 {
         // same default as Timer
         __kernel_timespec _timespec{.tv_sec=1, .tv_nsec=0};
         std::function<AsyncGenerator<IchorBehaviour>()> _fnAsync{};
+        std::shared_ptr<uint64_t> _suspendedRuns{std::make_shared<uint64_t>(0)}; // of _fnAsync, see RunFunctionEventAsync
         std::function<void()> _fn{};
         uint64_t _priority{INTERNAL_EVENT_PRIORITY};
         ServiceIdType _requestingServiceId{};

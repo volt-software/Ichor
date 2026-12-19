@@ -76,6 +76,10 @@ They return an error if it won't happen: its `start()` failed (`START_FAILED`), 
 
 A QuitEvent makes every service one that should be removed. Services with a higher priority number are asked later, unless something they require stops earlier. Nothing is started anymore. The event loop ends when all services have stopped and all coroutines have finished.
 
+A service can use what it requires until it has stopped, its timers included: they keep expiring and it can still create new ones, also in `stop()`. Quitting therefore takes as long as the longest wait of a coroutine. End a long one in `onStopRequested()`, and give waits for something outside of the program a timeout: a server that never answers otherwise keeps it from quitting.
+
+If the callback given to `setCallbackAsync()` takes longer than the interval of its timer, its runs overlap. Once the service has to stop, a run is skipped when the previous one isn't done yet, as there would otherwise always be a coroutine left to wait for.
+
 ## Order and priorities
 
 Services that need reconciling are queued by priority, a ReconcileEvent of that priority handles them: that of the service, or INTERNAL_DEPENDENCY_EVENT_PRIORITY if that is more urgent. Services with the same priority are handled in the order in which something changed for them. Stopping what uses a service happens with the priority of what stopped it. A ReconcileEvent handles at most 64 services before it lets more urgent events go first.

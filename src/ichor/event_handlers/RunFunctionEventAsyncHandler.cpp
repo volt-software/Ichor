@@ -15,6 +15,12 @@ void Ichor::DependencyManager::handleEvent(RunFunctionEventAsync &evt, ProcessEv
             INTERNAL_DEBUG("Service {}:{} not active", evt.originatingService, requestingServiceIt->second->implementationName());
             return;
         }
+        // Stopping waits until none of its coroutines are left, which never happens when a callback that takes longer than the interval of its
+        // timer keeps being started. Not skipped otherwise: one of the other coroutines can be waiting for this.
+        if(requestingServiceIt->second->getServiceState() == ServiceState::UNINJECTING && evt.run.previousIsSuspended()) {
+            INTERNAL_DEBUG("Service {}:{} is stopping and the previous run isn't done", evt.originatingService, requestingServiceIt->second->implementationName());
+            return;
+        }
     }
 
     auto gen = evt.fun();
@@ -29,6 +35,7 @@ void Ichor::DependencyManager::handleEvent(RunFunctionEventAsync &evt, ProcessEv
         }
         INTERNAL_DEBUG("contains2 {} {} {}", it.get_promise_id(), _scopedGenerators.contains(it.get_promise_id()),
                        _scopedGenerators.size() + 1);
+        evt.run.setSuspended();
         auto &scoped = addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), std::move(ctx.uniqueEvt)});
         // auto scopedIt = _scopedEvents.emplace(it.get_promise_id(), std::move(ctx.uniqueEvt));
         ctx.evt = scoped.event.get();

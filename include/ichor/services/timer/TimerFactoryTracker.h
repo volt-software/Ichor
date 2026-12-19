@@ -1,7 +1,6 @@
 #pragma once
 
 #include <ichor/services/timer/TemplatedTimerFactory.h>
-#include <ichor/services/timer/IInternalTimerFactory.h>
 #include <ichor/DependencyManager.h>
 #include <vector>
 
@@ -22,25 +21,13 @@ namespace Ichor::v1::Detail {
 
         tl::optional<ServiceIdType> createFor(v1::AlwaysNull<ITimerFactory*>, FactoryRequest const &req) {
             INTERNAL_IO_DEBUG("TimerFactoryTracker createFor {}", req.requester);
-            return GetThreadLocalManager().createServiceManager<TimerFactory<TIMER, QUEUE>, InternalTimerFactory, ITimerFactory>(Properties{{"requestingSvcId", Ichor::v1::make_any<ServiceIdType>(req.requester)}}, req.priority)->getServiceId();
+            return GetThreadLocalManager().createServiceManager<TimerFactory<TIMER, QUEUE>, ITimerFactory>(Properties{{"requestingSvcId", Ichor::v1::make_any<ServiceIdType>(req.requester)}}, req.priority)->getServiceId();
         }
 
-        /// From the stop() of self: stops the timers of all created factories, after which Ichor stops and removes them. No new ones get
-        /// created while stopping.
-        Task<void> stop(ServiceIdType selfId) {
-            INTERNAL_IO_DEBUG("TimerFactoryTracker {} stop", selfId);
-
-            for(auto const factoryId : GetThreadLocalManager().getServicesCreatedBy(selfId)) {
-                auto svc = GetThreadLocalManager().getService<InternalTimerFactory>(factoryId);
-
-                if(svc) {
-                    co_await (*svc).first->stopAllTimers();
-                }
-            }
+        /// From the stop() of self: Ichor then removes the created factories. Each stops its own timers, once the service it was created for
+        /// doesn't use it anymore: the coroutines of that service can be waiting for them.
+        void stop() {
             _registration.reset();
-
-            INTERNAL_IO_DEBUG("TimerFactoryTracker {} stop done", selfId);
-            co_return;
         }
 
     private:

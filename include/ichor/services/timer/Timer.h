@@ -84,6 +84,7 @@ namespace Ichor::v1 {
         uint64_t _intervalNanosec{1'000'000'000};
         std::unique_ptr<std::thread> _eventInsertionThread{};
         std::function<AsyncGenerator<IchorBehaviour>()> _fnAsync{};
+        std::shared_ptr<uint64_t> _suspendedRuns{std::make_shared<uint64_t>(0)}; // of _fnAsync, see RunFunctionEventAsync
         std::function<void()> _fn{};
         uint64_t _priority{INTERNAL_EVENT_PRIORITY};
         ServiceIdType _requestingServiceId{};
