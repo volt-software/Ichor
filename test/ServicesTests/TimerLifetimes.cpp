@@ -126,6 +126,47 @@ TEST_CASE(SERVICES_TESTS_NAME ": timer lifetimes") {
         });
         waitForCreatedTimers(0);
 
+        // which is what happens to code written for v0.5.0, where a TimerRef didn't own its timer: it never fires, unless it is detached
+        for(bool const detach : {false, true}) {
+            std::atomic<uint64_t> localFired{};
+            uint64_t timerId{};
+            onDm([&](ITimerFactory &factory) {
+                auto local = factory.createTimer();
+                timerId = local.getTimerId();
+                local.setChronoInterval(100ms);
+                local.setFireOnce(true);
+                local.setCallback([&localFired]() {
+                    localFired.fetch_add(1, std::memory_order_acq_rel);
+                });
+                REQUIRE(local.startTimer());
+                if(detach) {
+                    local.detach();
+                }
+            });
+            std::this_thread::sleep_for(300ms);
+            auto const waitStart = std::chrono::steady_clock::now();
+            while(detach && localFired.load(std::memory_order_acquire) == 0) {
+                std::this_thread::sleep_for(500us);
+                REQUIRE(std::chrono::steady_clock::now() - waitStart < 5s);
+            }
+            REQUIRE(localFired.load(std::memory_order_acquire) == (detach ? 1 : 0));
+            if(detach) {
+                // the factory still owns it, until it is destroyed through the factory or the factory stops
+                auto destroyed = [&]() {
+                    bool ret{};
+                    onDm([&](ITimerFactory &factory) {
+                        ret = factory.destroyTimerIfStopped(timerId);
+                    });
+                    return ret;
+                };
+                while(!destroyed()) {
+                    std::this_thread::sleep_for(500us);
+                    REQUIRE(std::chrono::steady_clock::now() - waitStart < 5s);
+                }
+            }
+            waitForCreatedTimers(0);
+        }
+
         // a stopped one is destroyed right away
         onDm([&](ITimerFactory &factory) {
             static_cast<void>(createCountingTimer(factory, 1ms));

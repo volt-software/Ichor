@@ -311,6 +311,20 @@ int main() {
 The newly added `TimerFactoryFactory` listens for any services requesting a `ITimerFactory` and creates one on-the-fly. Timers impersonate the requesting service when inserting events into the queue and therefore need the underlying service id of the requesting service. The FactoryFactory seemlessly solves this without the requesting service ever knowing.
 The flipside is that if the `TimerFactoryFactory` is not instantiated, the `MyTimerService` never starts, as its dependency never gets created.
 
+#### Upgrading timers from v0.5.0
+
+Up to v0.5.0, a timer lived until its factory stopped, whatever happened to its `TimerRef`. Now the `TimerRef` owns the timer. Code like this still compiles, but its timer is stopped at the end of the constructor and most likely never fires:
+
+```c++
+MyTimerService(ScopedServiceProxy<ITimerFactory> factory) {
+    auto timer = factory->createTimer();
+    timer.setCallback([]() { fmt::print("Timer callback\n"); });
+    timer.startTimer();
+} // the last TimerRef is destroyed here, and the timer with it
+```
+
+Check every `createTimer()` whose `TimerRef` is a local variable. Either keep the `TimerRef` as a member, or call `timer.detach()` after `timer.startTimer()` to get the behaviour of v0.5.0.
+
 ### The time
 
 Services that need the time, such as `HttpHostService`, the Boost.BEAST `HttpConnectionService`, `HiredisService`, `EventStatisticsService` and `SpdlogSharedService`, ask for an `IClock` instead of calling `std::chrono::steady_clock::now()` or `std::chrono::system_clock::now()` themselves. `IClock` has a `steadyNow()` and a `systemNow()` that return `std::chrono`'s own time points, so everything else from `<chrono>` works as usual. The program decides what time is by registering one implementation:
