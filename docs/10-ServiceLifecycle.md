@@ -70,7 +70,7 @@ tl::expected<void, WaitError> started = co_await dm.waitForServiceStarted(svcId)
 tl::expected<void, WaitError> stopped = co_await dm.waitForServiceStopped(svcId);
 ```
 
-They return an error if it won't happen: its `start()` failed (`START_FAILED`), it was removed (`SERVICE_REMOVED`) or the program is quitting (`QUITTING`). `co_await pushEventAsync<StopServiceEvent>(...)` only waits until the event was handled, the service can still be stopping then.
+They return an error if it won't happen: its `start()` failed, or that of a service it requires and that a factory created for it (`START_FAILED`), it was removed (`SERVICE_REMOVED`) or the program is quitting (`QUITTING`). `co_await pushEventAsync<StopServiceEvent>(...)` only waits until the event was handled, the service can still be stopping then.
 
 ## Quitting
 

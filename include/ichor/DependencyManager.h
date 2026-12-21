@@ -1205,6 +1205,8 @@ namespace Ichor {
         void unbindRemovedRequester(ServiceIdType requester);
         /// Stops and removes bound service svcId once, unless quitting (which stops and removes everything anyway)
         void removeBoundService(Binding &binding, ServiceIdType svcId);
+        /// The start() of bound service svc failed: the services it was created for can't start either, if they require it
+        void failWaitersOfRequesters(ILifecycleManager &svc);
         /// The factory tracker gets requester's request for its interface, see registerFactory()
         void handleFactoryRequest(DependencyTrackerInfo const &tracker, ServiceIdType requester, uint64_t priority, Dependency const &dependency, tl::optional<v1::NeverNull<Properties const *>> properties);
         void addDependencyTracker(DependencyTrackerKey key, DependencyTrackerInfo &&info);

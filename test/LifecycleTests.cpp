@@ -524,6 +524,47 @@ TEST_CASE("LifecycleTests: waiting for a service that won't start") {
     REQUIRE(results.at("missing").error() == WaitError::QUITTING);
 }
 
+TEST_CASE("LifecycleTests: waiting for a service of which a provider that was created for it doesn't start") {
+    struct FailingFirst final : public IFirst, public AdvancedService<FailingFirst> {
+        FailingFirst(DependencyRegister &, Properties props) : AdvancedService(std::move(props)) {}
+        ~FailingFirst() final = default;
+        Task<tl::expected<void, StartError>> start() final {
+            co_return tl::unexpected(StartError::FAILED);
+        }
+    };
+
+    ServiceIdType requires1{};
+    ServiceIdType optional1{};
+    Fixture f{[&](Fixture &x) {
+        requires1 = x.add<>({.name = "requires", .requests = {require<IFirst>()}});
+        // Waits for something else
+        optional1 = x.add<>({.name = "optional", .requests = {require<IFirst>(DependencyFlags::NONE), require<ISecond>()}});
+    }};
+
+    std::unordered_map<std::string, tl::expected<void, WaitError>> results{};
+    auto const wait = [&](std::string name, ServiceIdType svcId) {
+        f.runAsync([&, name = std::move(name), svcId]() -> AsyncGenerator<IchorBehaviour> {
+            tl::expected<void, WaitError> const result = co_await f.dm.waitForServiceStarted(svcId);
+            results.emplace(name, result);
+            co_return {};
+        });
+    };
+    wait("requires", requires1);
+    wait("optional", optional1);
+
+    f.run([&]() {
+        f.dm.createServiceManagerFor<FailingFirst, IFirst>(requires1, Properties{});
+        f.dm.createServiceManagerFor<FailingFirst, IFirst>(optional1, Properties{});
+    });
+    f.run([&]() {
+        REQUIRE(results.size() == 1);
+        REQUIRE(results.at("requires").error() == WaitError::START_FAILED);
+    });
+
+    f.quit();
+    REQUIRE(results.at("optional").error() == WaitError::QUITTING);
+}
+
 TEST_CASE("LifecycleTests: starting many services lets more urgent events in between") {
     uint64_t started{};
     uint64_t startedBefore{};

@@ -64,7 +64,7 @@ namespace Ichor
 
     enum class WaitError : uint_fast16_t {
         QUITTING,
-        START_FAILED, // the service's start() returned an error
+        START_FAILED, // the service's start() returned an error, or that of a service it requires and that a factory created for it
         SERVICE_REMOVED
     };
 

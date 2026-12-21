@@ -11,13 +11,52 @@ namespace Ichor::v1 {
     template <typename NetworkType, typename NetworkInterfaceType = IConnectionService>
     class ClientFactory final : public IClientFactory<NetworkInterfaceType>, public AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>> {
     public:
-        using RegisteredDependencies = Ichor::Dependencies<Required<ILogger>>;
+        using RegisteredDependencies = Ichor::Dependencies<Required<ILogger>, Many<NetworkInterfaceType>>;
         using Creates = Ichor::Creates<NetworkInterfaceType>;
 
         ClientFactory(DependencyRegister &reg, Properties properties) : AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>(std::move(properties)) {
             reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED, AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getProperties());
+            // Not required: to be told when those of connect() are there and when they go away
+            reg.registerDependency<NetworkInterfaceType>(this, DependencyFlags::ALLOW_MULTIPLE);
         }
         ~ClientFactory() final = default;
+
+        Task<tl::expected<ConnectionRef<NetworkInterfaceType>, ConnectError>> connect(NeverNull<IService*> requestingSvc, Properties properties) final {
+            std::erase_if(_owned, [](auto const &owned) { return owned.second.expired(); });
+
+            // Offered to this factory only, see addDependencyInstance()
+            auto const service = GetThreadLocalManager().template createServiceManagerFor<NetworkType, NetworkInterfaceType>(AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getServiceId(), std::move(properties), requestingSvc->getServicePriority())->getServiceId();
+            ICHOR_LOG_TRACE(_logger, "Connecting {} for {}", service, requestingSvc->getServiceId());
+            auto state = std::make_shared<Detail::ConnectionState<NetworkInterfaceType>>();
+            state->service = service;
+            state->requester = requestingSvc->getServiceId();
+            _owned.emplace(service, state);
+
+            auto const started = co_await GetThreadLocalManager().waitForServiceStarted(service);
+            // This factory may not exist anymore from here on
+
+            if(!started) {
+                switch(started.error()) {
+                    case WaitError::START_FAILED:
+                        GetThreadLocalEventQueue().template pushEvent<StopServiceEvent>(state->requester, service, true);
+                        co_return tl::unexpected(ConnectError::FAILED);
+                    case WaitError::SERVICE_REMOVED:
+                        co_return tl::unexpected(ConnectError::CLOSED);
+                    case WaitError::QUITTING:
+                        break;
+                }
+                co_return tl::unexpected(ConnectError::QUITTING);
+            }
+            co_return ConnectionRef<NetworkInterfaceType>{std::move(state)};
+        }
+
+        void closeConnections(NeverNull<IService*> requestingSvc) final {
+            for(auto const &[service, weakState] : _owned) {
+                if(auto const state = weakState.lock(); state != nullptr && state->requester == requestingSvc->getServiceId()) {
+                    GetThreadLocalEventQueue().template pushEvent<StopServiceEvent>(state->requester, service, true);
+                }
+            }
+        }
 
         ConnectionIdType createNewConnection(NeverNull<IService*> requestingSvc, Properties properties) final {
             pruneRemovedConnections();
@@ -100,6 +139,27 @@ namespace Ichor::v1 {
             _logger.reset();
         }
 
+        void addDependencyInstance(Ichor::ScopedServiceProxy<NetworkInterfaceType*> connection, IService &service) {
+            // Others are connections that are offered to every service
+            if(auto const owned = _owned.find(service.getServiceId()); owned != _owned.end()) {
+                if(auto const state = owned->second.lock(); state != nullptr) {
+                    state->connection = std::move(connection);
+                }
+            }
+        }
+        void removeDependencyInstance(Ichor::ScopedServiceProxy<NetworkInterfaceType*>, IService &service) {
+            auto const owned = _owned.find(service.getServiceId());
+            if(owned == _owned.end()) {
+                return;
+            }
+            if(auto const state = owned->second.lock(); state != nullptr) {
+                state->connection = nullptr;
+            }
+            _owned.erase(owned);
+            // If it was lost instead of closed: it would otherwise wait for a new connection
+            GetThreadLocalEventQueue().template pushEvent<StopServiceEvent>(AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getServiceId(), service.getServiceId(), true);
+        }
+
         friend DependencyRegister;
         friend DependencyManager;
 
@@ -112,6 +172,7 @@ namespace Ichor::v1 {
         ConnectionIdType _connectionCounter{};
         unordered_map<ConnectionIdType, Connection, ConnectionIdHash> _connections{}; // those of createNewConnection()
         std::size_t _pruneAt{16};
+        unordered_map<ServiceIdType, std::weak_ptr<Detail::ConnectionState<NetworkInterfaceType>>, ServiceIdHash> _owned{}; // those of connect()
         DependencyTrackerRegistration _factoryRegistration{};
     };
 }

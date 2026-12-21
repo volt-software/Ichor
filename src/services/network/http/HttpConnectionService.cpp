@@ -127,7 +127,11 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HttpConnectionServ
 }
 
 Ichor::Task<void> Ichor::v1::HttpConnectionService::stop() {
-    ICHOR_ASSERT_ALWAYS(_events.empty(), "HttpConnectionService {} stopping while {} requests are still waiting for a response", getServiceId(), _events.size());
+    // Only when the requester didn't have to finish first, see IClientFactory::connect()
+    for(auto &pending : _events) {
+        pending.evt.set(tl::unexpected(HttpParseError::QUITTING));
+    }
+    _events.clear();
     _address = nullptr;
     ICHOR_LOG_TRACE(_logger, "HttpConnection {} stopped", getServiceId());
 

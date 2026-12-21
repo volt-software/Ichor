@@ -299,6 +299,28 @@ tl::optional<std::string> factoryKey(v1::AlwaysNull<ISomething*>, FactoryRequest
 
 A service created by request of another one at another time, such as a connection the other service asks for, is created with `createServiceManagerFor<Impl, Interfaces...>(requesterId, properties, priority)`: it is only offered to that service, and removed together with it.
 
+### Connections on demand
+
+A service that can't do without its connection requests it as a dependency. One that needs connections at some point, or has to deal with one failing, asks the `IClientFactory` for them. `EtcdV2Service` does both, for its main connection and for watches:
+
+```c++
+tl::expected<ConnectionRef<IHttpConnectionService>, ConnectError> conn = co_await _clientFactory->connect(this, Properties{...});
+if(!conn) {
+    // couldn't connect, or we have to stop
+}
+auto response = co_await (*conn)->sendAsync(HttpMethod::get, "/", {}, {});
+```
+
+The `ConnectionRef` owns the connection and closes it when destroyed. When the connection is lost, requests waiting for a response get an error. Check `isOpen()` after a `co_await` of anything else: using a connection that isn't open terminates the program. Connections also close when quitting, even if the service still has requests in flight.
+
+Ichor waits for the coroutines of a service before stopping it, so make those using a connection finish:
+
+```c++
+void onStopRequested() final {
+    _clientFactory->closeConnections(this);
+}
+```
+
 `registerDependencyTracker()` still gives the raw requests (`DependencyRequestEvent` and `DependencyUndoRequestEvent`) for everything else.
 
 ## Extra Resources

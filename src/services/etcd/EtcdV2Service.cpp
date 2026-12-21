@@ -205,7 +205,7 @@ struct glz::meta<EtcdUsersReply> {
 
 EtcdService::EtcdService(DependencyRegister &reg, Properties props) : AdvancedService<EtcdService>(std::move(props)) {
     reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED, getProperties());
-    reg.registerDependency<IHttpConnectionService>(this, DependencyFlags::REQUIRED | DependencyFlags::ALLOW_MULTIPLE, getProperties());
+    reg.registerDependency<IHttpConnectionService>(this, DependencyFlags::REQUIRED, getProperties());
     reg.registerDependency<IClientFactory<IHttpConnectionService>>(this, DependencyFlags::REQUIRED);
 }
 
@@ -230,6 +230,13 @@ Ichor::Task<void> EtcdService::stop() {
     co_return;
 }
 
+void EtcdService::onStopRequested() {
+    // Watches otherwise wait until something changes
+    if(_clientFactory != nullptr) {
+        _clientFactory->closeConnections(this);
+    }
+}
+
 void EtcdService::addDependencyInstance(Ichor::ScopedServiceProxy<ILogger*> logger, IService &) {
     _logger = std::move(logger);
     ICHOR_LOG_TRACE(_logger, "Added logger");
@@ -241,36 +248,13 @@ void EtcdService::removeDependencyInstance(Ichor::ScopedServiceProxy<ILogger*>, 
 }
 
 void EtcdService::addDependencyInstance(Ichor::ScopedServiceProxy<IHttpConnectionService*> conn, IService &) {
-    if(_mainConn == nullptr) {
-        ICHOR_LOG_TRACE(_logger, "Added MainCon");
-        _mainConn = std::move(conn);
-        return;
-    }
-
-    // In a condition where we're stopping, e.g. the mainConn is already gone, the existing requests may still get 'added', but we've already cleaned up all requests
-    if(_connRequests.empty()) {
-        return;
-    }
-
-    ICHOR_LOG_TRACE(_logger, "Added conn, triggering coroutine");
-
-    _connRequests.top().conn = std::move(conn);
-    _connRequests.top().event.set();
+    ICHOR_LOG_TRACE(_logger, "Added MainCon");
+    _mainConn = std::move(conn);
 }
 
-void EtcdService::removeDependencyInstance(Ichor::ScopedServiceProxy<IHttpConnectionService*> conn, IService &) {
-    if(_mainConn == conn) {
-        ICHOR_LOG_TRACE(_logger, "Removing MainCon");
-        _mainConn = nullptr;
-    }
-
-    ICHOR_LOG_TRACE(_logger, "Removing conn {}", getServiceState());
-    if(getServiceState() == ServiceState::STOPPING || getServiceState() == ServiceState::UNINJECTING) {
-        while(!_connRequests.empty()) {
-            _connRequests.top().event.set();
-            _connRequests.pop();
-        }
-    }
+void EtcdService::removeDependencyInstance(Ichor::ScopedServiceProxy<IHttpConnectionService*>, IService &) {
+    ICHOR_LOG_TRACE(_logger, "Removing MainCon");
+    _mainConn = nullptr;
 }
 
 void EtcdService::addDependencyInstance(Ichor::ScopedServiceProxy<IClientFactory<IHttpConnectionService>*> factory, IService &) {
@@ -371,14 +355,8 @@ Ichor::Task<tl::expected<EtcdReply, EtcdError>> EtcdService::get(std::string_vie
     std::string url{fmt::format("/v2/keys/{}?", key)};
 
     // using watches blocks the connection and thus blocks every other call
-    // This implementation requests a new HttpConnection specifically for this and cleans it up afterwards
-    Ichor::ScopedServiceProxy<IHttpConnectionService*> connToUse = _mainConn;
-    tl::optional<ConnectionIdType> connIdToClean{};
-    ScopeGuard sg{[this, &connIdToClean]() {
-        if(connIdToClean && _clientFactory != nullptr) {
-            _clientFactory->removeConnection(this, *connIdToClean);
-        }
-    }};
+    // This implementation makes a new connection specifically for this, which is closed at the end of this function
+    ConnectionRef<IHttpConnectionService> watchConn{};
 
     if(recursive) {
         fmt::format_to(std::back_inserter(url), "recursive=true&");
@@ -397,13 +375,15 @@ Ichor::Task<tl::expected<EtcdReply, EtcdError>> EtcdService::get(std::string_vie
 
     // can't combine with above, as that would mean not tracing the request before a potential co_return
     if(watch) {
-        ConnRequest &request = _connRequests.emplace();
-        connIdToClean = _clientFactory->createNewConnection(this, getProperties());
-        co_await request.event;
-        if(request.conn == nullptr) {
+        if(isStopRequested()) {
             co_return tl::unexpected(EtcdError::QUITTING);
         }
-        connToUse = request.conn;
+        auto connected = co_await _clientFactory->connect(this, getProperties());
+        if(!connected) {
+            ICHOR_LOG_ERROR(_logger, "Couldn't connect to watch {}", key);
+            co_return tl::unexpected(connected.error() == ConnectError::FAILED ? EtcdError::HTTP_SEND_ERROR : EtcdError::QUITTING);
+        }
+        watchConn = std::move(*connected);
     }
 
     unordered_map<std::string, std::string> headers{};
@@ -411,7 +391,7 @@ Ichor::Task<tl::expected<EtcdReply, EtcdError>> EtcdService::get(std::string_vie
         headers.emplace("Authorization", *_auth);
     }
 
-    auto http_reply = co_await connToUse->sendAsync(HttpMethod::get, url, std::move(headers), {});
+    auto http_reply = co_await (watch ? watchConn.operator->() : *_mainConn)->sendAsync(HttpMethod::get, url, std::move(headers), {});
 
     if(!http_reply) {
         ICHOR_LOG_ERROR(_logger, "Error on route {}, http send error {}", fmt::format("/v2/keys/{}", key), http_reply.error());

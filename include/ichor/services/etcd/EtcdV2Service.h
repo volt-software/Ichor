@@ -2,19 +2,12 @@
 
 #include <ichor/services/etcd/IEtcdV2.h>
 #include <ichor/services/logging/Logger.h>
-#include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <ichor/dependency_management/AdvancedService.h>
 #include <ichor/services/network/http/IHttpConnectionService.h>
 #include <ichor/services/network/IClientFactory.h>
-#include <stack>
 #include <ichor/ScopedServiceProxy.h>
 
 namespace Ichor::Etcdv2::v1 {
-
-    struct ConnRequest final {
-        Ichor::ScopedServiceProxy<Ichor::v1::IHttpConnectionService*> conn {};
-        AsyncManualResetEvent event{};
-    };
 
     /**
      * Service for the etcd protocol using the v2 REST API. Requires an IHttpConnectionService factory and a logger. See https://etcd.io/docs/v2.3/api/ for a detailed look at the etcd v2 API.
@@ -66,6 +59,7 @@ namespace Ichor::Etcdv2::v1 {
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
         Task<void> stop() final;
+        void onStopRequested() final;
 
         void addDependencyInstance(Ichor::ScopedServiceProxy<Ichor::v1::ILogger*> logger, IService &isvc);
         void removeDependencyInstance(Ichor::ScopedServiceProxy<Ichor::v1::ILogger*> logger, IService &isvc);
@@ -81,7 +75,6 @@ namespace Ichor::Etcdv2::v1 {
         Ichor::ScopedServiceProxy<Ichor::v1::ILogger*> _logger {};
         Ichor::ScopedServiceProxy<Ichor::v1::IHttpConnectionService*> _mainConn {};
         Ichor::ScopedServiceProxy<Ichor::v1::IClientFactory<Ichor::v1::IHttpConnectionService>*> _clientFactory {};
-        std::stack<ConnRequest> _connRequests{};
         tl::optional<std::string> _auth;
     };
 }

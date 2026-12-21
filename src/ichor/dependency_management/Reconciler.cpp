@@ -235,7 +235,36 @@ void Ichor::DependencyManager::finishStartingService(ILifecycleManager &svc) {
     INTERNAL_DEBUG("start() of {}:{} failed", svc.serviceId(), svc.implementationName());
     svc._lifecycle.startFailed = true;
     _servicesNotInstalled--;
+    // Before the waiters of svc, which can remove it
+    failWaitersOfRequesters(svc);
     finishStateWaiters(svc.serviceId(), true, WaitError::START_FAILED);
+}
+
+void Ichor::DependencyManager::failWaitersOfRequesters(ILifecycleManager &svc) {
+    auto const binding = _bindings.find(svc.serviceId());
+    if(_stateWaiters.empty() || binding == _bindings.end()) {
+        return;
+    }
+
+    // Copied: a resumed coroutine can create services
+    auto const requesters = binding->second.requesters;
+    for(auto const requesterId : requesters) {
+        auto const requesterIt = _services.find(requesterId);
+        if(requesterIt == _services.end() || requesterIt->second->getServiceState() != ServiceState::INSTALLED) {
+            continue;
+        }
+        auto &requester = *requesterIt->second;
+        auto const *registry = requester.getDependencyRegistry();
+        bool const requiresSvc = registry != nullptr && std::ranges::any_of(svc.getInterfaces(), [registry](Dependency const &provided) {
+            auto const it = registry->find(provided.interfaceNameHash, false);
+            return it != registry->end() && std::get<Dependency>(it->second).satisfied == 0 && (std::get<Dependency>(it->second).flags & DependencyFlags::REQUIRED) == DependencyFlags::REQUIRED;
+        });
+        if(!requiresSvc) {
+            continue;
+        }
+        failWaitersOfRequesters(requester);
+        finishStateWaiters(requesterId, true, WaitError::START_FAILED);
+    }
 }
 
 void Ichor::DependencyManager::activateService(ILifecycleManager &svc) {
