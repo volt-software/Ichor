@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ichor/Deadline.h>
 #include <ichor/coroutines/Task.h>
 #include <tl/expected.h>
 #include "HttpCommon.h"
@@ -35,11 +36,11 @@ namespace Ichor::v1 {
         virtual Task<void> close() = 0;
 
         /**
-         * Sets priority with which to push incoming network events.
-         * @param priority
+         * Sets how soon incoming network events should be handled.
+         * @param deadline
          */
-        virtual void setPriority(uint64_t priority) = 0;
-        virtual uint64_t getPriority() = 0;
+        virtual void setDeadline(RelativeDeadline deadline) = 0;
+        virtual RelativeDeadline getDeadline() = 0;
 
     protected:
         ~IHttpConnectionService() = default;

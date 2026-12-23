@@ -42,7 +42,7 @@ namespace Ichor::v1 {
      * Properties:
      * - "Address" std::string - What address to bind to (required)
      * - "Port" uint16_t - What port to bind to (required)
-     * - "Priority" uint64_t - What priority to insert events with (e.g. when getting a response from the client)
+     * - "Deadline" RelativeDeadline - How soon inserted events should be handled (e.g. when getting a response from the client)
      * - "SendServerHeader" bool - Send "Server: Ichor" with each response. Off by default, it tells an attacker what software to target (default: false)
      * - "MaxRequestLineSize" uint64_t - Requests with a longer request line are answered with 414 (default: 8 KiB)
      * - "MaxHeaderSize" uint64_t - Requests with a larger header section are answered with 431, chunked bodies whose framing is larger than this plus
@@ -66,8 +66,8 @@ namespace Ichor::v1 {
         HttpRouteRegistration addStreamingRoute(HttpMethod method, std::unique_ptr<RouteMatcher> matcher, HttpStreamingHandler handler) final;
         void removeRoute(HttpMethod method, RouteIdType id) final;
 
-        void setPriority(uint64_t priority) final;
-        uint64_t getPriority() final;
+        void setDeadline(RelativeDeadline deadline) final;
+        RelativeDeadline getDeadline() final;
 
     private:
         enum class ConnectionPhase : uint_fast8_t {
@@ -208,7 +208,7 @@ namespace Ichor::v1 {
         friend Detail::HttpHostResponseWriter;
         friend Detail::HttpHostUpgradedConnection;
 
-        uint64_t _priority{INTERNAL_EVENT_PRIORITY};
+        RelativeDeadline _deadline{DEFAULT_DEADLINE};
         uint64_t _matchersIdCounter{};
         bool _sendServerHeader{};
         bool _enableTrace{};

@@ -1,7 +1,7 @@
 #include <ichor/DependencyManager.h>
 
 void Ichor::DependencyManager::handleEvent(StartServiceEvent &evt, ProcessEventContext &) {
-    INTERNAL_DEBUG("StartServiceEvent {} {} {}", evt.id, evt.priority, evt.serviceId);
+    INTERNAL_DEBUG("StartServiceEvent {} {} {}", evt.id, evt.deadline.relative.count(), evt.serviceId);
     auto const svcIt = _services.find(evt.serviceId);
 
     if(svcIt == _services.end()) [[unlikely]] {
@@ -16,5 +16,5 @@ void Ichor::DependencyManager::handleEvent(StartServiceEvent &evt, ProcessEventC
     }
     svc._lifecycle.desired = v1::Detail::DesiredState::RUNNING;
     svc._lifecycle.startFailed = false;
-    reconcile(svc, evt.priority);
+    reconcile(svc, evt.deadline.relative);
 }

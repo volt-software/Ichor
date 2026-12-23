@@ -76,7 +76,7 @@ namespace Ichor::v1::Detail {
             return SELF_SERVICE_ID;
         }
 
-        [[nodiscard]] uint64_t getPriority() const noexcept final {
+        [[nodiscard]] RelativeDeadline getDeadline() const noexcept final {
             ICHOR_ASSERT_ALWAYS(false, "{}::{}() should never be called", "IServiceInterestedLifecycleManager", __func__);
         }
 

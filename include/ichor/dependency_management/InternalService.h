@@ -46,12 +46,12 @@ namespace Ichor::v1::Detail {
             return _serviceState;
         }
 
-        [[nodiscard]] uint64_t getServicePriority() const noexcept final {
-            return _servicePriority;
+        [[nodiscard]] RelativeDeadline getServiceDeadline() const noexcept final {
+            return _serviceDeadline;
         }
 
-        void setServicePriority(uint64_t priority) noexcept final {
-            _servicePriority = priority;
+        void setServiceDeadline(RelativeDeadline deadline) noexcept final {
+            _serviceDeadline = deadline;
         }
 
         [[nodiscard]] bool isStarted() const noexcept final {
@@ -75,7 +75,7 @@ namespace Ichor::v1::Detail {
     private:
 
         ServiceIdType _serviceId;
-        uint64_t _servicePriority{INTERNAL_EVENT_PRIORITY};
+        RelativeDeadline _serviceDeadline{DEFAULT_DEADLINE};
         Uuid _serviceGid;
         ServiceState _serviceState{ServiceState::INSTALLED};
     };

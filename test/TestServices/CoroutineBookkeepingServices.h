@@ -11,7 +11,7 @@ namespace Ichor {
     /// Counts how often something asks for its type. Event::get_type() is declared [[gnu::const]], so the compiler may merge repeated calls
     /// on the same event in one function into one: the count is a lower bound. Looking through all parked coroutines asks every event once.
     struct TypeCountingEvent final : public Event {
-        TypeCountingEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept : Event(_id, _originatingService, _priority) {}
+        TypeCountingEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept : Event(_id, _originatingService, _deadline) {}
         ~TypeCountingEvent() final = default;
 
         [[nodiscard]] std::string_view get_name() const noexcept final {
@@ -108,9 +108,9 @@ namespace Ichor {
             for(uint64_t i = 0; i < 2; i++) {
                 GetThreadLocalEventQueue().pushEvent<RunFunctionEventAsync>(getServiceId(), [this]() -> AsyncGenerator<IchorBehaviour> {
                     for(uint64_t round = 0; round < ROUNDS; round++) {
-                        // Resumed while the event of the previous round completes, which this push must not join. A lower priority than
+                        // Resumed while the event of the previous round completes, which this push must not join. A later deadline than
                         // the RunFunctionEventAsyncs, so that both coroutines push before the first event is handled.
-                        co_await GetThreadLocalManager().pushPrioritisedEventAsync<RunFunctionEvent>(getServiceId(), INTERNAL_EVENT_PRIORITY + 5, true, [this]() {
+                        co_await GetThreadLocalManager().pushEventWithDeadlineAsync<RunFunctionEvent>(getServiceId(), DEFAULT_DEADLINE + std::chrono::milliseconds(50), true, [this]() {
                             functionsRun++;
                         });
                     }
@@ -134,7 +134,7 @@ namespace Ichor {
         ~ICoalescingAfterOtherEventService() = default;
     };
 
-    /// Pushes two RunFunctionEvents without coalescing, the second with a lower priority. Once the first is done, pushes a coalesced one, which
+    /// Pushes two RunFunctionEvents without coalescing, the second with a later deadline. Once the first is done, pushes a coalesced one, which
     /// has to join the second instead of running its own function.
     struct CoalescingAfterOtherEventService final : public ICoalescingAfterOtherEventService, public AdvancedService<CoalescingAfterOtherEventService> {
         CoalescingAfterOtherEventService(DependencyRegister &, Properties props) : AdvancedService(std::move(props)) {}
@@ -153,23 +153,23 @@ namespace Ichor {
         }
 
     private:
-        // Each step has its own priority, events with the same priority can be handled in any order: the first coroutine pushes the first
+        // Each step has its own deadline: the first coroutine pushes the first
         // event, the second coroutine the second, the first event is handled and then the coalesced push is made, the second event is handled last.
         Task<tl::expected<void, Ichor::StartError>> start() final {
             auto &queue = GetThreadLocalEventQueue();
-            queue.pushPrioritisedEvent<RunFunctionEventAsync>(getServiceId(), INTERNAL_EVENT_PRIORITY, [this]() -> AsyncGenerator<IchorBehaviour> {
-                co_await GetThreadLocalManager().pushPrioritisedEventAsync<RunFunctionEvent>(getServiceId(), INTERNAL_EVENT_PRIORITY + 2, false, [this]() {
+            queue.pushEventWithDeadline<RunFunctionEventAsync>(getServiceId(), DEFAULT_DEADLINE, [this]() -> AsyncGenerator<IchorBehaviour> {
+                co_await GetThreadLocalManager().pushEventWithDeadlineAsync<RunFunctionEvent>(getServiceId(), DEFAULT_DEADLINE + std::chrono::milliseconds(20), false, [this]() {
                     functionsRun++;
                 });
-                co_await GetThreadLocalManager().pushPrioritisedEventAsync<RunFunctionEvent>(getServiceId(), INTERNAL_EVENT_PRIORITY + 2, true, [this]() {
+                co_await GetThreadLocalManager().pushEventWithDeadlineAsync<RunFunctionEvent>(getServiceId(), DEFAULT_DEADLINE + std::chrono::milliseconds(20), true, [this]() {
                     functionsRun++;
                     coalescedFunctionRan = true;
                 });
                 finishedCoroutines++;
                 co_return {};
             });
-            queue.pushPrioritisedEvent<RunFunctionEventAsync>(getServiceId(), INTERNAL_EVENT_PRIORITY + 1, [this]() -> AsyncGenerator<IchorBehaviour> {
-                co_await GetThreadLocalManager().pushPrioritisedEventAsync<RunFunctionEvent>(getServiceId(), INTERNAL_EVENT_PRIORITY + 10, false, [this]() {
+            queue.pushEventWithDeadline<RunFunctionEventAsync>(getServiceId(), DEFAULT_DEADLINE + std::chrono::milliseconds(10), [this]() -> AsyncGenerator<IchorBehaviour> {
+                co_await GetThreadLocalManager().pushEventWithDeadlineAsync<RunFunctionEvent>(getServiceId(), DEFAULT_DEADLINE + std::chrono::milliseconds(100), false, [this]() {
                     functionsRun++;
                 });
                 finishedCoroutines++;
@@ -190,14 +190,14 @@ namespace Ichor {
 
     private:
         Task<void> stop() final {
-            co_await GetThreadLocalManager().pushPrioritisedEventAsync<RunFunctionEvent>(getServiceId(), INTERNAL_EVENT_PRIORITY, false, []() {});
+            co_await GetThreadLocalManager().pushEventWithDeadlineAsync<RunFunctionEvent>(getServiceId(), DEFAULT_DEADLINE, false, []() {});
             co_return;
         }
     };
 
     /// An event without handlers, only to be awaited
     struct OtherAwaitedEvent final : public Event {
-        OtherAwaitedEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept : Event(_id, _originatingService, _priority) {}
+        OtherAwaitedEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept : Event(_id, _originatingService, _deadline) {}
         ~OtherAwaitedEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -234,18 +234,18 @@ namespace Ichor {
         }
 
     private:
-        // The pushes have a lower priority than the RunFunctionEventAsyncs, so that every instance pushes before any of the events is handled
+        // The pushes have a later deadline than the RunFunctionEventAsyncs, so that every instance pushes before any of the events is handled
         Task<tl::expected<void, Ichor::StartError>> start() final {
             auto &queue = GetThreadLocalEventQueue();
             queue.pushEvent<RunFunctionEventAsync>(getServiceId(), [this]() -> AsyncGenerator<IchorBehaviour> {
-                co_await GetThreadLocalManager().pushPrioritisedEventAsync<RunFunctionEvent>(getServiceId(), INTERNAL_EVENT_PRIORITY + 5, true, [this]() {
+                co_await GetThreadLocalManager().pushEventWithDeadlineAsync<RunFunctionEvent>(getServiceId(), DEFAULT_DEADLINE + std::chrono::milliseconds(50), true, [this]() {
                     functionsRun++;
                 });
                 finishedCoroutines++;
                 co_return {};
             });
             queue.pushEvent<RunFunctionEventAsync>(getServiceId(), [this]() -> AsyncGenerator<IchorBehaviour> {
-                co_await GetThreadLocalManager().pushPrioritisedEventAsync<OtherAwaitedEvent>(getServiceId(), INTERNAL_EVENT_PRIORITY + 5, true);
+                co_await GetThreadLocalManager().pushEventWithDeadlineAsync<OtherAwaitedEvent>(getServiceId(), DEFAULT_DEADLINE + std::chrono::milliseconds(50), true);
                 finishedCoroutines++;
                 co_return {};
             });

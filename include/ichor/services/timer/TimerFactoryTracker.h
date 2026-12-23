@@ -21,7 +21,7 @@ namespace Ichor::v1::Detail {
 
         tl::optional<ServiceIdType> createFor(v1::AlwaysNull<ITimerFactory*>, FactoryRequest const &req) {
             INTERNAL_IO_DEBUG("TimerFactoryTracker createFor {}", req.requester);
-            return GetThreadLocalManager().createServiceManager<TimerFactory<TIMER, QUEUE>, ITimerFactory>(Properties{{"requestingSvcId", Ichor::v1::make_any<ServiceIdType>(req.requester)}}, req.priority)->getServiceId();
+            return GetThreadLocalManager().createServiceManager<TimerFactory<TIMER, QUEUE>, ITimerFactory>(Properties{{"requestingSvcId", Ichor::v1::make_any<ServiceIdType>(req.requester)}}, req.deadline)->getServiceId();
         }
 
         /// From the stop() of self: Ichor then removes the created factories. Each stops its own timers, once the service it was created for

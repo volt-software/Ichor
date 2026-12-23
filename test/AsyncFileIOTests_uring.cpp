@@ -116,7 +116,7 @@ namespace {
     private:
         bool shouldQuit() final { return false; }
         void quit() final {}
-        void pushEventInternal(uint64_t, std::unique_ptr<Event> &&) final { std::terminate(); }
+        void pushEventInternal(std::unique_ptr<Event> &&) final { std::terminate(); }
 
         struct Held final {
             UringCallback *callback;

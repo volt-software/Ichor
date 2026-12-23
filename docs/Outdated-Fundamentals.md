@@ -75,11 +75,11 @@ Ichor, at least on Linux, ensures that the highest priority thread trying to ins
 
 ### Real-time scheduling
 
-When combined with a real-time kernel, each thread can be run with a real-time guarantee. Although Ichor provides the concept of priorities, these are discouraged in real-time usage. Most real-time tasks run in a linear fashion so that doesn't create issues.
+When combined with a real-time kernel, each thread can be run with a real-time guarantee. Although Ichor provides deadlines for events, relying on their order is discouraged in real-time usage. Most real-time tasks run in a linear fashion so that doesn't create issues.
 
 ### Supported Out-Of-The-Box
 
-Ichor provides a multimap-based priority queue as well as an [sdevent](https://www.freedesktop.org/software/systemd/man/sd-event.html) implementation out of the box. Custom ones can be made to suit your needs.
+Ichor provides a mutex and condition variable based queue as well as an [sdevent](https://www.freedesktop.org/software/systemd/man/sd-event.html) implementation out of the box. Custom ones can be made to suit your needs.
 The sdevent implementation is a showcase on how to implement Ichor on top of your existing event queue.
 
 ## C++20

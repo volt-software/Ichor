@@ -4,8 +4,8 @@
 
 namespace Ichor {
     struct CustomEvent final : public Event {
-        constexpr explicit CustomEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept :
-                Event(_id, _originatingService, _priority) {}
+        constexpr explicit CustomEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept :
+                Event(_id, _originatingService, _deadline) {}
         constexpr ~CustomEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {

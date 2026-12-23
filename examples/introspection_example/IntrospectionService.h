@@ -1,5 +1,6 @@
 #pragma once
 
+#include <fmt/chrono.h>
 #include <ichor/services/logging/Logger.h>
 #include <ichor/services/timer/ITimerFactory.h>
 #include <ichor/event_queues/IEventQueue.h>
@@ -17,7 +18,7 @@ public:
         auto svcs = dm->getAllServices();
 
         for(auto &[svcId, svc] : svcs) {
-            ICHOR_LOG_INFO(_logger, "Service {}:{}, guid {} priority {} state {}", svc->getServiceId(), svc->getServiceName(), svc->getServiceGid(), svc->getServicePriority(), svc->getServiceState());
+            ICHOR_LOG_INFO(_logger, "Service {}:{}, guid {} deadline {} state {}", svc->getServiceId(), svc->getServiceName(), svc->getServiceGid(), svc->getServiceDeadline(), svc->getServiceState());
 
             ICHOR_LOG_INFO(_logger, "\tInterfaces:");
             for(auto &iface : dm->getProvidedInterfacesForService(svc->getServiceId())) {

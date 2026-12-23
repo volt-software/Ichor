@@ -261,8 +261,8 @@ namespace Ichor {
                 return this->_promise->get_id();
             }
 
-            constexpr void set_priority(uint64_t priority) noexcept {
-                this->_promise->set_priority(priority);
+            constexpr void set_deadline(Deadline deadline) noexcept {
+                this->_promise->set_deadline(deadline);
             }
 
             template <typename U = T> requires (!std::is_same_v<U, void>)
@@ -466,9 +466,9 @@ namespace Ichor {
             return promise().value();
         }
 
-        ICHOR_COROUTINE_CONSTEXPR void set_priority(uint64_t priority) noexcept {
-            INTERNAL_COROUTINE_DEBUG("AsyncGenerator<{}>::set_priority({}) {} {}", typeName<T>(), priority, debug_id(), debug_state());
-            promise().set_priority(priority);
+        ICHOR_COROUTINE_CONSTEXPR void set_deadline(Deadline deadline) noexcept {
+            INTERNAL_COROUTINE_DEBUG("AsyncGenerator<{}>::set_deadline({}) {} {}", typeName<T>(), deadline.at.time_since_epoch().count(), debug_id(), debug_state());
+            promise().set_deadline(deadline);
         }
 
         [[nodiscard]] constexpr const ServiceIdType get_service_id() const noexcept final {

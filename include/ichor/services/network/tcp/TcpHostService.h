@@ -13,7 +13,7 @@
 
 namespace Ichor::v1 {
     struct NewSocketEvent final : public Ichor::Event {
-        constexpr NewSocketEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, int _socket) noexcept : Event(_id, _originatingService, _priority), socket(_socket) {}
+        constexpr NewSocketEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, int _socket) noexcept : Event(_id, _originatingService, _deadline), socket(_socket) {}
         constexpr ~NewSocketEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -34,7 +34,7 @@ namespace Ichor::v1 {
      * Properties:
      * - "Address" std::string - What address to bind to (default INADDR_ANY)
      * - "Port" uint16_t - What port to bind to (required)
-     * - "Priority" uint64_t - Which priority to use for inserted events (default INTERNAL_EVENT_PRIORITY)
+     * - "Deadline" RelativeDeadline - How soon inserted events should be handled (default DEFAULT_DEADLINE)
      * - "TimeoutSendUs" int64_t - Timeout in microseconds for send calls (default 250'000)
      */
     class TcpHostService final : public IHostService, public AdvancedService<TcpHostService> {
@@ -42,8 +42,8 @@ namespace Ichor::v1 {
         TcpHostService(DependencyRegister &reg, Properties props);
         ~TcpHostService() final = default;
 
-        void setPriority(uint64_t priority) final;
-        uint64_t getPriority() final;
+        void setDeadline(RelativeDeadline deadline) final;
+        RelativeDeadline getDeadline() final;
 
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
@@ -63,7 +63,7 @@ namespace Ichor::v1 {
 
         int _socket{-1};
         int _bindFd{};
-        uint64_t _priority{INTERNAL_EVENT_PRIORITY};
+        RelativeDeadline _deadline{DEFAULT_DEADLINE};
         int64_t _sendTimeout{250'000};
         int64_t _recvTimeout{250'000};
         bool _quit{};

@@ -37,8 +37,8 @@ namespace Ichor::v1 {
 
         Task<tl::expected<void, IOError>> sendAsync(std::vector<uint8_t>&& msg) final;
         Task<tl::expected<void, IOError>> sendAsync(std::vector<std::vector<uint8_t>>&& msgs) final;
-        void setPriority(uint64_t priority) final;
-        uint64_t getPriority() final;
+        void setDeadline(RelativeDeadline deadline) final;
+        RelativeDeadline getDeadline() final;
 
         [[nodiscard]] bool isClient() const noexcept final;
         void shutdownSend() final;

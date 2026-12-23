@@ -214,7 +214,7 @@ TEST_CASE("LifecycleTests: what has to happen to a service") {
     // Stopping, whether it is wanted or not
     STATIC_REQUIRE(nextLifecycleAction({.state = ACTIVE, .desired = STOPPED}) == LifecycleAction::UNINJECT);
     STATIC_REQUIRE(nextLifecycleAction({.state = ACTIVE, .losesRequiredProvider = true}) == LifecycleAction::UNINJECT);
-    // Quitting makes services REMOVED in the order of their priorities, not by itself
+    // Quitting makes services REMOVED in the order of their deadlines, not by itself
     STATIC_REQUIRE(nextLifecycleAction({.state = ACTIVE, .quitting = true}) == LifecycleAction::NONE);
     // Once started, stopping can't be undone, it starts again afterwards
     STATIC_REQUIRE(nextLifecycleAction({.state = UNINJECTING}) == LifecycleAction::STOP);
@@ -455,7 +455,7 @@ TEST_CASE("LifecycleTests: a service that fails to start while quitting is only 
     queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() { waitedBefore = shared.waiting; });
     queue->pushEvent<QuitEvent>(ServiceIdType{0});
     // After everything that quitting can do without the coroutine
-    queue->pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, 100'000, [&]() {
+    queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, std::chrono::milliseconds(10000), [&]() {
         destroyedBefore = shared.destroyed;
         shared.wait.set();
     });
@@ -545,14 +545,17 @@ TEST_CASE("LifecycleTests: starting many services lets more urgent events in bet
         for(uint32_t i = 0; i < 1'000; i++) {
             x.dm.createServiceManager<Counting>(Properties{{"Started", Ichor::v1::make_unformattable_any<std::function<void()>>([&]() {
                 if(++started == 1) {
-                    GetThreadLocalEventQueue().pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_DEPENDENCY_EVENT_PRIORITY - 1, [&]() {
+                    GetThreadLocalEventQueue().pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_DEPENDENCY_DEADLINE - std::chrono::milliseconds(1), [&]() {
                         startedBefore = started;
                     });
                 }
             })}});
         }
     }};
+    // More work than settle() waits for. An event pushed before all of it is done can be due earlier than what is left.
+    f.dm.runForOrQueueEmpty(10'000ms);
     f.run([&]() { f.add<IFirst>({.name = "p"}); });
+    f.dm.runForOrQueueEmpty(10'000ms);
     f.run([&]() {
         REQUIRE(started == 1'000);
         REQUIRE(startedBefore > 0);

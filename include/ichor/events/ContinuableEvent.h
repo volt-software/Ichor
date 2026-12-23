@@ -7,7 +7,7 @@ namespace Ichor {
     struct Dependency;
 
     struct ContinuableEvent final : public Event {
-        constexpr ContinuableEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, uint64_t _promiseId) noexcept : Event(_id, _originatingService, _priority), promiseId(_promiseId) {}
+        constexpr ContinuableEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, uint64_t _promiseId) noexcept : Event(_id, _originatingService, _deadline), promiseId(_promiseId) {}
         constexpr ~ContinuableEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -23,7 +23,7 @@ namespace Ichor {
     };
 
     struct ContinuableStartEvent final : public Event {
-        constexpr ContinuableStartEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, uint64_t _promiseId) noexcept : Event(_id, _originatingService, _priority), promiseId(_promiseId) {}
+        constexpr ContinuableStartEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, uint64_t _promiseId) noexcept : Event(_id, _originatingService, _deadline), promiseId(_promiseId) {}
         constexpr ~ContinuableStartEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {

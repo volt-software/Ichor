@@ -23,8 +23,8 @@ Ichor::v1::TcpConnectionService<InterfaceT>::TcpConnectionService(DependencyRegi
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
 Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::TcpConnectionService<InterfaceT>::start() {
-    if(auto propIt = AdvancedService<TcpConnectionService>::getProperties().find("Priority"); propIt != AdvancedService<TcpConnectionService>::getProperties().end()) {
-        _priority = Ichor::v1::any_cast<uint64_t>(propIt->second);
+    if(auto propIt = AdvancedService<TcpConnectionService>::getProperties().find("Deadline"); propIt != AdvancedService<TcpConnectionService>::getProperties().end()) {
+        _deadline = Ichor::v1::any_cast<RelativeDeadline>(propIt->second);
     }
     if(auto propIt = AdvancedService<TcpConnectionService>::getProperties().find("TimeoutSendUs"); propIt != AdvancedService<TcpConnectionService>::getProperties().end()) {
         _sendTimeout = Ichor::v1::any_cast<int64_t>(propIt->second);
@@ -247,13 +247,13 @@ Ichor::Task<tl::expected<void, Ichor::v1::IOError>> Ichor::v1::TcpConnectionServ
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
-void Ichor::v1::TcpConnectionService<InterfaceT>::setPriority(uint64_t priority) {
-    _priority = priority;
+void Ichor::v1::TcpConnectionService<InterfaceT>::setDeadline(RelativeDeadline deadline) {
+    _deadline = deadline;
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
-uint64_t Ichor::v1::TcpConnectionService<InterfaceT>::getPriority() {
-    return _priority;
+Ichor::RelativeDeadline Ichor::v1::TcpConnectionService<InterfaceT>::getDeadline() {
+    return _deadline;
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>

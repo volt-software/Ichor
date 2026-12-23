@@ -18,7 +18,7 @@ namespace Ichor::v1 {
      * Properties:
      * - "Address" std::string - What address to bind to (required)
      * - "Port" uint16_t - What port to bind to (required)
-     * - "Priority" uint64_t - What priority to insert events with (e.g. when getting a response from the client)
+     * - "Deadline" RelativeDeadline - How soon inserted events should be handled (e.g. when getting a response from the client)
      * - "NoDelay" bool - whether to enable TCP nodelay, a.k.a. disabling Nagle's algorithm, for reduced latency at the expense of throughput. (default: false)
      * - "ConnectOverSsl" bool - Set to true to connect over HTTPS instead of HTTP (default: false)
      * - "RootCA" std::string - If ConnectOverSsl is true and this property is set, trust the given RootCA (default: not set)
@@ -35,8 +35,8 @@ namespace Ichor::v1 {
 
         Task<void> close() final;
 
-        void setPriority(uint64_t priority) final;
-        uint64_t getPriority() final;
+        void setDeadline(RelativeDeadline deadline) final;
+        RelativeDeadline getDeadline() final;
 
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
@@ -62,7 +62,7 @@ namespace Ichor::v1 {
 
         friend DependencyRegister;
 
-        uint64_t _priority{INTERNAL_EVENT_PRIORITY};
+        RelativeDeadline _deadline{DEFAULT_DEADLINE};
         bool _debug{};
         Ichor::ScopedServiceProxy<ILogger*> _logger {};
         Ichor::ScopedServiceProxy<IEventQueue*> _queue {};

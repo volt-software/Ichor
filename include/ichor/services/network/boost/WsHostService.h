@@ -22,8 +22,8 @@ namespace Ichor::Boost::v1 {
         WsHostService(DependencyRegister &reg, Properties props);
         ~WsHostService() final = default;
 
-        void setPriority(uint64_t priority) final;
-        uint64_t getPriority() final;
+        void setDeadline(RelativeDeadline deadline) final;
+        RelativeDeadline getDeadline() final;
 
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
@@ -44,7 +44,7 @@ namespace Ichor::Boost::v1 {
 
         std::unique_ptr<tcp::acceptor> _wsAcceptor{};
         std::unique_ptr<net::strand<net::io_context::executor_type>> _strand{};
-        uint64_t _priority{INTERNAL_EVENT_PRIORITY};
+        RelativeDeadline _deadline{DEFAULT_DEADLINE};
         bool _quit{};
         bool _tcpNoDelay{};
         std::atomic<int64_t> _finishedListenAndRead{};

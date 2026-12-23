@@ -78,17 +78,17 @@ int main(int argc, char *argv[]) {
         }
     });
 
-    uint64_t priorityToEnsureStartingFirst = 51;
+    Ichor::RelativeDeadline deadlineToEnsureStartingFirst = std::chrono::milliseconds(1);
 
-    dm.createServiceManager<ChronoClock, IClock>(Properties{}, priorityToEnsureStartingFirst);
+    dm.createServiceManager<ChronoClock, IClock>(Properties{}, deadlineToEnsureStartingFirst);
 #ifdef ICHOR_USE_SPDLOG
-    dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>(Properties{}, priorityToEnsureStartingFirst);
+    dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>(Properties{}, deadlineToEnsureStartingFirst);
 #endif
     dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
-    dm.createServiceManager<LoggerFactory<LOGGER_TYPE>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_INFO)}}, priorityToEnsureStartingFirst);
-    dm.createServiceManager<EventStatisticsService, IEventStatisticsService>(Properties{{"ShowStatisticsOnStop", make_any<bool>(true)}}, priorityToEnsureStartingFirst);
+    dm.createServiceManager<LoggerFactory<LOGGER_TYPE>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_INFO)}}, deadlineToEnsureStartingFirst);
+    dm.createServiceManager<EventStatisticsService, IEventStatisticsService>(Properties{{"ShowStatisticsOnStop", make_any<bool>(true)}}, deadlineToEnsureStartingFirst);
     dm.createServiceManager<UsingStatisticsService>();
-    dm.createServiceManager<TimerFactoryFactory>(Properties{}, priorityToEnsureStartingFirst);
+    dm.createServiceManager<TimerFactoryFactory>(Properties{}, deadlineToEnsureStartingFirst);
     queue->start(CaptureSigInt);
 
     fmt::println("Global Event Statistics:");

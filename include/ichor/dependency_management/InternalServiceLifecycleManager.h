@@ -91,8 +91,8 @@ namespace Ichor::v1::Detail {
             return _service.getServiceId();
         }
 
-        [[nodiscard]] uint64_t getPriority() const noexcept final {
-            return INTERNAL_EVENT_PRIORITY;
+        [[nodiscard]] RelativeDeadline getDeadline() const noexcept final {
+            return DEFAULT_DEADLINE;
         }
 
         [[nodiscard]] ServiceState getServiceState() const noexcept final {

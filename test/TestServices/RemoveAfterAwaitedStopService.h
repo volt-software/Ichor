@@ -20,17 +20,17 @@ namespace Ichor {
 
 		Task<tl::expected<void, Ichor::StartError>> start() final {
 			if constexpr (PUSH_STOP) {
-				GetThreadLocalEventQueue().pushPrioritisedEvent<StopServiceEvent>(AdvancedService<RemoveAfterAwaitedStopService<PUSH_STOP>>::getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, AdvancedService<RemoveAfterAwaitedStopService<PUSH_STOP>>::getServiceId(), true);
+				GetThreadLocalEventQueue().pushEventWithDeadline<StopServiceEvent>(AdvancedService<RemoveAfterAwaitedStopService<PUSH_STOP>>::getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, AdvancedService<RemoveAfterAwaitedStopService<PUSH_STOP>>::getServiceId(), true);
 			}
 			co_return {};
 		}
 
 		Task<void> stop() final {
-			GetThreadLocalEventQueue().pushPrioritisedEvent<RunFunctionEvent>(AdvancedService<RemoveAfterAwaitedStopService<PUSH_STOP>>::getServiceId(), 1, [this]() {
+			GetThreadLocalEventQueue().pushEventWithDeadline<RunFunctionEvent>(AdvancedService<RemoveAfterAwaitedStopService<PUSH_STOP>>::getServiceId(), std::chrono::microseconds(100), [this]() {
 				_evt.set();
 			});
 			co_await _evt;
-			GetThreadLocalEventQueue().pushPrioritisedEvent<QuitEvent>(AdvancedService<RemoveAfterAwaitedStopService<PUSH_STOP>>::getServiceId(), 20'000);
+			GetThreadLocalEventQueue().pushEventWithDeadline<QuitEvent>(AdvancedService<RemoveAfterAwaitedStopService<PUSH_STOP>>::getServiceId(), std::chrono::milliseconds(2000));
 
 			co_return;
 		}
@@ -51,12 +51,12 @@ namespace Ichor {
 		~DependingOnRemoveAfterAwaitedStopService() final = default;
 
 		Task<tl::expected<void, Ichor::StartError>> start() final {
-			GetThreadLocalEventQueue().pushPrioritisedEvent<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, _svcId, true);
+			GetThreadLocalEventQueue().pushEventWithDeadline<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, _svcId, true);
 			co_return {};
 		}
 
 		Task<void> stop() final {
-			GetThreadLocalEventQueue().pushPrioritisedEvent<RunFunctionEvent>(getServiceId(), 20'000, [this]() {
+			GetThreadLocalEventQueue().pushEventWithDeadline<RunFunctionEvent>(getServiceId(), std::chrono::milliseconds(2000), [this]() {
 				_evt.set();
 			});
 			co_await _evt;

@@ -20,7 +20,7 @@ namespace Ichor::v1 {
      * - "Address" std::string - What address to connect to (required if Socket is not present)
      * - "Port" uint16_t - What port to connect to (required if Socket is not present)
      * - "Socket" int - An existing socket to manage (required if Address/Port are not present)
-     * - "Priority" uint64_t - Which priority to use for inserted events (default INTERNAL_EVENT_PRIORITY)
+     * - "Deadline" RelativeDeadline - How soon inserted events should be handled (default DEFAULT_DEADLINE)
      * - "TimeoutSendUs" int64_t - Timeout in microseconds for send calls (default 250'000)
      */
     template <typename InterfaceT> requires DerivedAny<InterfaceT, IConnectionService, IHostConnectionService, IClientConnectionService>
@@ -31,8 +31,8 @@ namespace Ichor::v1 {
 
         Task<tl::expected<void, IOError>> sendAsync(std::vector<uint8_t>&& msg) final;
         Task<tl::expected<void, IOError>> sendAsync(std::vector<std::vector<uint8_t>>&& msgs) final;
-        void setPriority(uint64_t priority) final;
-        uint64_t getPriority() final;
+        void setDeadline(RelativeDeadline deadline) final;
+        RelativeDeadline getDeadline() final;
 
         [[nodiscard]] bool isClient() const noexcept final;
         void shutdownSend() final;
@@ -55,7 +55,7 @@ namespace Ichor::v1 {
 
         int _socket{-1};
         uint64_t _attempts{};
-        uint64_t _priority{INTERNAL_EVENT_PRIORITY};
+        RelativeDeadline _deadline{DEFAULT_DEADLINE};
         int64_t _sendTimeout{250'000};
         bool _quit{};
         Ichor::ScopedServiceProxy<ILogger*> _logger {};

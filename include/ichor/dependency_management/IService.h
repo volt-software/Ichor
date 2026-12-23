@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ichor/Deadline.h>
 #include <cstdint>
 #include <string_view>
 #include <ichor/Common.h>
@@ -27,9 +28,9 @@ namespace Ichor {
 
         [[nodiscard]] virtual ServiceState getServiceState() const noexcept = 0;
 
-        [[nodiscard]] virtual uint64_t getServicePriority() const noexcept = 0;
+        [[nodiscard]] virtual RelativeDeadline getServiceDeadline() const noexcept = 0;
 
-        virtual void setServicePriority(uint64_t priority) noexcept = 0;
+        virtual void setServiceDeadline(RelativeDeadline deadline) noexcept = 0;
 
         [[nodiscard]] virtual bool isStarted() const noexcept = 0;
 

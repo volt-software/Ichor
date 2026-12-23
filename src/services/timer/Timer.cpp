@@ -111,14 +111,14 @@ void Ichor::v1::Timer::setInterval(uint64_t nanoseconds) noexcept {
 }
 
 
-void Ichor::v1::Timer::setPriority(uint64_t priority) noexcept {
+void Ichor::v1::Timer::setDeadline(RelativeDeadline deadline) noexcept {
     std::unique_lock l{_m};
-    _priority = priority;
+    _deadline = deadline;
 }
 
-uint64_t Ichor::v1::Timer::getPriority() const noexcept {
+Ichor::RelativeDeadline Ichor::v1::Timer::getDeadline() const noexcept {
     std::unique_lock l{_m};
-    return _priority;
+    return _deadline;
 }
 
 void Ichor::v1::Timer::setFireOnce(bool fireOnce) noexcept {
@@ -154,7 +154,7 @@ void Ichor::v1::Timer::insertEventLoop(bool fireImmediately) {
         pending->cbs = std::move(_quitCbs);
         _quitCbs.clear();
         _pendingQuitCbs = pending;
-        _queue->pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, _priority, [pending = std::move(pending)](){
+        _queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, _deadline, [pending = std::move(pending)](){
             std::vector<std::function<void()>> quitCbs;
             {
                 std::unique_lock pl{pending->m};
@@ -202,9 +202,9 @@ void Ichor::v1::Timer::insertEventLoop(bool fireImmediately) {
         INTERNAL_IO_DEBUG("timer {} for {} pushing event", _timerId, _requestingServiceId);
         // Make copy of function, in case setCallback() gets called during async stuff.
         if(_fnAsync) {
-            _queue->pushPrioritisedEvent<RunFunctionEventAsync>(_requestingServiceId, _priority, _fnAsync, _suspendedRuns);
+            _queue->pushEventWithDeadline<RunFunctionEventAsync>(_requestingServiceId, _deadline, _fnAsync, _suspendedRuns);
         } else {
-            _queue->pushPrioritisedEvent<RunFunctionEvent>(_requestingServiceId, _priority, _fn);
+            _queue->pushEventWithDeadline<RunFunctionEvent>(_requestingServiceId, _deadline, _fn);
         }
 
         if(_fireOnce) {

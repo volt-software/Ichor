@@ -69,7 +69,7 @@ namespace Ichor::v1 {
                 requestedLevel = Ichor::v1::getPropertyOr<LogLevel>(*req.properties.value(), "LogLevel", requestedLevel);
             }
 
-            auto newLogger = GetThreadLocalManager().template createServiceManager<LogT, ILogger>(Properties{{"LogLevel", Ichor::v1::make_any<LogLevel>(requestedLevel)}}, req.priority);
+            auto newLogger = GetThreadLocalManager().template createServiceManager<LogT, ILogger>(Properties{{"LogLevel", Ichor::v1::make_any<LogLevel>(requestedLevel)}}, req.deadline);
             ICHOR_LOG_TRACE(_logger, "created logger {} for svcid {}", newLogger->getServiceId(), req.requester);
             return newLogger->getServiceId();
         }

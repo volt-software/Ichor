@@ -33,8 +33,8 @@ namespace Ichor::Boost::v1 {
 
         Task<tl::expected<void, Ichor::v1::IOError>> sendAsync(std::vector<uint8_t>&& msg) final;
         Task<tl::expected<void, Ichor::v1::IOError>> sendAsync(std::vector<std::vector<uint8_t>>&& msgs) final;
-        void setPriority(uint64_t priority) final;
-        uint64_t getPriority() final;
+        void setDeadline(RelativeDeadline deadline) final;
+        RelativeDeadline getDeadline() final;
 
 		[[nodiscard]] bool isClient() const noexcept final;
 		void shutdownSend() final;
@@ -63,7 +63,7 @@ namespace Ichor::Boost::v1 {
 
         std::shared_ptr<websocket::stream<beast::tcp_stream>> _ws{};
         bool _socketTaken{}; // the Socket property of an accepted connection has been used
-        uint64_t _priority{};
+        RelativeDeadline _deadline{DEFAULT_DEADLINE};
         bool _connected{};
         bool _quit{};
         Ichor::ScopedServiceProxy<Ichor::v1::ILogger*> _logger {};

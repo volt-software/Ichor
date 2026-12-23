@@ -478,7 +478,7 @@ struct LoggerFactory final {
         auto service = _loggers.find(evt.originatingService);
         if(service != end(_loggers)) {
             // the true at the end tells Ichor to remove the service immediately after being stopped.
-            _dm->pushPrioritisedEvent<StopServiceEvent>(AdvancedService<LoggerFactory<LogT>>::getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, service->second, true);
+            _dm->pushEventWithDeadline<StopServiceEvent>(AdvancedService<LoggerFactory<LogT>>::getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, service->second, true);
             _loggers.erase(service);
         }
         co_return {};
@@ -541,7 +541,7 @@ Your events can then be inserted, intercepted or handled as you would e.g. a `Qu
 
 ```c++
 struct MyEvent final : public Event {
-    constexpr MyEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, uint64_t _someData) noexcept : Event(_id, _originatingService, _priority), someData(_someData) {}
+    constexpr MyEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, uint64_t _someData) noexcept : Event(_id, _originatingService, _deadline), someData(_someData) {}
     constexpr ~MyEvent() final = default;
 
     [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -557,7 +557,7 @@ struct MyEvent final : public Event {
 };
 
 // inserting them is easy
-dm->pushEvent<MyEvent>(0, 5); //creates a MyEvent with a unique id, 0 as the originating service, standard priority and 5 as someData.
+GetThreadLocalEventQueue().pushEvent<MyEvent>(ServiceIdType{0}, 5); //creates a MyEvent with a unique id, 0 as the originating service, the default deadline and 5 as someData.
 
 struct MyHandleService final {
     MyHandleService(DependencyManager *dm, IService *self) {
@@ -573,18 +573,27 @@ struct MyHandleService final {
 };
 ```
 
-### Priority
+### Deadlines
 
-Ichor gives every event a default priority, but if necessary, you can push events with a higher priority so that they get processed before others. By default, the priority given to events is 1000, where lower numbers are higher priority. The lowest priority given is `std::numeric_limits<uint64_t>::max()`.
-
-Pushing an event with a priority is done with the `pushPrioritisedEvent` function:
+Every event has a deadline, and all queues handle the event with the earliest deadline first. An event is due 100 ms (`DEFAULT_DEADLINE`) after it is pushed, unless you say otherwise with `pushEventWithDeadline`:
 ```c++
-getManager().pushPrioritisedEvent<TimerEvent>(getServiceId(), 10u);
+GetThreadLocalEventQueue().pushEventWithDeadline<MyEvent>(getServiceId(), 5ms, 5); // due in 5 ms, with 5 as someData
+GetThreadLocalEventQueue().pushEventWithDeadline<MyEvent>(getServiceId(), evt.deadline, 5); // due at the same time as evt
+GetThreadLocalEventQueue().pushEventWithDeadline<MyEvent>(getServiceId(), Deadline::atTime(timePoint), 5); // due at a std::chrono::steady_clock::time_point
+GetThreadLocalEventQueue().pushEventWithDeadline<MyEvent>(getServiceId(), NO_DEADLINE, 5); // when there is nothing else to do
 ```
 
-The default priority for events is 1000. For dependency related things (like start service, dependency online events) it is 100.
+Some things to know about them:
 
-The `PriorityQueue` handles events with the same priority in the order they were pushed. The `IOUringQueue` ignores priorities and handles all events in the order they were pushed.
+* A deadline only orders events. Events don't wait for it: they are handled as soon as nothing is more urgent. When it can't be met, the event is still handled.
+* Events with the same deadline are handled in the order they were pushed.
+* Waiting makes an event more urgent compared to new ones. One pushed with 100 ms goes before one that is pushed 95 ms later with 10 ms. With the exception of `NO_DEADLINE`, no event has to wait forever because of more urgent ones, as long as there is less work than time.
+* Handling an event is never interrupted. How late an urgent event can be therefore depends on the longest time that a handler runs without `co_await` or `co_yield`.
+* A coroutine keeps the deadline of the event that started it. Suspending with `co_yield {}` lets the events go first that are due before that, not all of them. A coroutine that yields in a loop without end eventually is the most urgent thing there is and doesn't let anything else run: use a timer or push a new event instead.
+
+Timers and network connections have a deadline as well, with `setDeadline()` or the `"Deadline"` property (a `RelativeDeadline`): how soon an event should be handled after the timer expired or something was received. The deadline of a service, the last parameter of `createServiceManager()`, is used for starting and stopping it. Dependency related events are due in 10 ms (`INTERNAL_DEPENDENCY_DEADLINE`) or less.
+
+The `IOUringQueue` calls the callbacks of completed requests as soon as it sees them, before the next event. While it is busy, it submits requests together: after at most 16 events, or after the first event that ends more than 50 µs since the last time.
 
 ### Memory allocation
 

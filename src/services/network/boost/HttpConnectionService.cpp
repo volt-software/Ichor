@@ -33,8 +33,8 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::Boost::v1::HttpConnect
         if(auto propIt = getProperties().find("TryConnectIntervalMs"); propIt != getProperties().end()) {
             _tryConnectIntervalMs = Ichor::v1::any_cast<uint64_t>(propIt->second);
         }
-        if(auto propIt = getProperties().find("Priority"); propIt != getProperties().end()) {
-            _priority = Ichor::v1::any_cast<uint64_t>(propIt->second);
+        if(auto propIt = getProperties().find("Deadline"); propIt != getProperties().end()) {
+            _deadline = Ichor::v1::any_cast<RelativeDeadline>(propIt->second);
         }
         if(auto propIt = getProperties().find("Debug"); propIt != getProperties().end()) {
             _debug = Ichor::v1::any_cast<bool>(propIt->second);
@@ -109,12 +109,12 @@ void Ichor::Boost::v1::HttpConnectionService::removeDependencyInstance(Ichor::Sc
     _clock = nullptr;
 }
 
-void Ichor::Boost::v1::HttpConnectionService::setPriority(uint64_t priority) {
-    _priority = priority;
+void Ichor::Boost::v1::HttpConnectionService::setDeadline(RelativeDeadline deadline) {
+    _deadline = deadline;
 }
 
-uint64_t Ichor::Boost::v1::HttpConnectionService::getPriority() {
-    return _priority;
+Ichor::RelativeDeadline Ichor::Boost::v1::HttpConnectionService::getDeadline() {
+    return _deadline;
 }
 
 Ichor::Task<tl::expected<Ichor::v1::HttpResponse, Ichor::v1::HttpError>> Ichor::Boost::v1::HttpConnectionService::sendAsync(Ichor::v1::HttpMethod method, std::string_view route, unordered_map<std::string, std::string> &&headers, std::vector<uint8_t> &&msg) {
@@ -150,7 +150,7 @@ Ichor::Task<tl::expected<Ichor::v1::HttpResponse, Ichor::v1::HttpError>> Ichor::
 
             ScopeGuard const coroutineGuard{[this, &response, event = next.event]() {
                 // use service id 0 to ensure event gets run, even if service is stopped. Otherwise, the coroutine will never complete.
-                // Similarly, use priority 0 to ensure these events run before any dependency changes, otherwise the service might be destroyed
+                // Similarly, use a deadline of 0 to ensure these events run before any dependency changes, otherwise the service might be destroyed
                 // before we can finish all the coroutines.
                 event->set(response);
                 _outbox.pop_front();
@@ -298,7 +298,7 @@ Ichor::Task<void> Ichor::Boost::v1::HttpConnectionService::close() {
 
 void Ichor::Boost::v1::HttpConnectionService::fail(beast::error_code ec, const char *what) {
     ICHOR_LOG_ERROR(_logger, "Boost.BEAST fail: {}, {}", what, ec.message());
-    _queue->pushPrioritisedEvent<StopServiceEvent>(getServiceId(), _priority, getServiceId());
+    _queue->pushEventWithDeadline<StopServiceEvent>(getServiceId(), _deadline, getServiceId());
 }
 
 void Ichor::Boost::v1::HttpConnectionService::connect(tcp::endpoint const &endpoint, net::yield_context yield) {

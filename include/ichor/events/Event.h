@@ -3,15 +3,11 @@
 #include <string_view>
 #include <ichor/stl/CompilerSpecific.h>
 #include <ichor/CoreTypes.h>
+#include <ichor/Deadline.h>
 
 namespace Ichor {
-    constexpr uint64_t INTERNAL_EVENT_PRIORITY = 1000;
-    constexpr uint64_t INTERNAL_DEPENDENCY_EVENT_PRIORITY = 100; // only go below if you know what you're doing
-    constexpr uint64_t INTERNAL_COROUTINE_EVENT_PRIORITY = 98; // only go below if you know what you're doing
-    constexpr uint64_t INTERNAL_INSERT_SERVICE_EVENT_PRIORITY = 50; // only go below if you know what you're doing
-
     struct Event {
-        constexpr Event(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept : id{_id}, originatingService{_originatingService}, priority{_priority} {}
+        constexpr Event(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept : id{_id}, originatingService{_originatingService}, deadline{_deadline} {}
         constexpr Event(const Event &) = default;
         constexpr Event(Event &&) noexcept = default;
         constexpr Event &operator=(const Event &) = delete;
@@ -25,6 +21,6 @@ namespace Ichor {
         }
         uint64_t const id;
         ServiceIdType const originatingService;
-        uint64_t const priority;
+        Deadline const deadline;
     };
 }

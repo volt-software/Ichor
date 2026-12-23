@@ -39,8 +39,8 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::EventStatisticsSer
     _interceptorRegistration = GetThreadLocalManager().registerEventInterceptor<Event>(this, this);
     _timer->startTimer();
 
-    // Try to get stopped after all other default priority services, to catch more events. We'll probably still miss services with a lower priority, but alas...
-    this->setServicePriority(1'001);
+    // Try to get stopped after all services with the default deadline, to catch more events. We'll probably still miss services with a later deadline, but alas...
+    this->setServiceDeadline(DEFAULT_DEADLINE * 2);
 
     co_return {};
 }

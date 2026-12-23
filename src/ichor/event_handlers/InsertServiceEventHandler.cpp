@@ -2,7 +2,7 @@
 #include <ichor/dependency_management/IServiceInterestedLifecycleManager.h>
 
 void Ichor::DependencyManager::handleEvent(InsertServiceEvent &evt, ProcessEventContext &) {
-    INTERNAL_DEBUG("InsertServiceEvent {} {} {}:{}", evt.id, evt.priority, evt.originatingService, evt.mgr->implementationName());
+    INTERNAL_DEBUG("InsertServiceEvent {} {} {}:{}", evt.id, evt.deadline.relative.count(), evt.originatingService, evt.mgr->implementationName());
     auto svcIt = _services.emplace(evt.originatingService, std::move(evt.mgr));
     auto &svc = *svcIt.first->second;
     indexService(svc);

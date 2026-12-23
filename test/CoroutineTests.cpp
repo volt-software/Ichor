@@ -704,7 +704,7 @@ TEST_CASE("CoroutineTests") {
             REQUIRE(dm.getStartedServices<IUselessService>().size() == 1);
             dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
             // After the stops that the QuitEvent causes, which find the coroutines still waiting
-            dm.getEventQueue().pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 1, []() {
+            dm.getEventQueue().pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, DEFAULT_DEADLINE + std::chrono::milliseconds(10), []() {
                 testEvt->set();
             });
         });
@@ -1033,13 +1033,13 @@ TEST_CASE("CoroutineTests") {
         queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&dm = dm, &svcId, &startWaiterResumed, &stopWaiterResumed]() {
             auto &q = dm.getEventQueue();
             // Two wait for it to start, after which the second waits for it to stop
-            q.pushPrioritisedEvent<RunFunctionEventAsync>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY, [svcId, &startWaiterResumed]() -> AsyncGenerator<IchorBehaviour> {
+            q.pushEventWithDeadline<RunFunctionEventAsync>(ServiceIdType{0}, DEFAULT_DEADLINE, [svcId, &startWaiterResumed]() -> AsyncGenerator<IchorBehaviour> {
                 tl::expected<void, WaitError> const started = co_await GetThreadLocalManager().waitForServiceStarted(svcId);
                 REQUIRE(started);
                 startWaiterResumed = true;
                 co_return {};
             });
-            q.pushPrioritisedEvent<RunFunctionEventAsync>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 1, [svcId, &stopWaiterResumed]() -> AsyncGenerator<IchorBehaviour> {
+            q.pushEventWithDeadline<RunFunctionEventAsync>(ServiceIdType{0}, DEFAULT_DEADLINE + std::chrono::milliseconds(10), [svcId, &stopWaiterResumed]() -> AsyncGenerator<IchorBehaviour> {
                 tl::expected<void, WaitError> const startedToo = co_await GetThreadLocalManager().waitForServiceStarted(svcId);
                 REQUIRE(startedToo);
                 tl::expected<void, WaitError> const stopped = co_await GetThreadLocalManager().waitForServiceStopped(svcId);
@@ -1047,7 +1047,7 @@ TEST_CASE("CoroutineTests") {
                 stopWaiterResumed = true;
                 co_return {};
             });
-            q.pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 2, [&dm]() {
+            q.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, DEFAULT_DEADLINE + std::chrono::milliseconds(20), [&dm]() {
                 dm.createServiceManager<UselessService, IUselessService>();
             });
         });

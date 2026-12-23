@@ -7,5 +7,5 @@ void Ichor::DependencyManager::handleEvent(UpdatePropertiesEvent &evt, ProcessEv
         ICHOR_LOG_ERROR(_logger, "Couldn't update the properties of service {}, {}", evt.serviceId, svcIt == _services.end() ? "missing from known services" : "it has none");
         return;
     }
-    INTERNAL_DEBUG("UpdatePropertiesEvent {} {} {}:{}", evt.id, evt.priority, evt.serviceId, svcIt->second->implementationName());
+    INTERNAL_DEBUG("UpdatePropertiesEvent {} {} {}:{}", evt.id, evt.deadline.relative.count(), evt.serviceId, svcIt->second->implementationName());
 }

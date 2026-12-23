@@ -34,7 +34,7 @@ namespace Ichor {
     // Moved here from InternalEvents.h to prevent circular includes
     /// Used to prevent modifying the _services container while iterating over it through f.e. DependencyOnline()
     struct InsertServiceEvent final : public Event {
-        ICHOR_UNIQUE_PTR_CONSTEXPR InsertServiceEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, std::unique_ptr<ILifecycleManager> _mgr) noexcept : Event(_id, _originatingService, _priority), mgr(std::move(_mgr)) {}
+        ICHOR_UNIQUE_PTR_CONSTEXPR InsertServiceEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, std::unique_ptr<ILifecycleManager> _mgr) noexcept : Event(_id, _originatingService, _deadline), mgr(std::move(_mgr)) {}
         ICHOR_UNIQUE_PTR_CONSTEXPR ~InsertServiceEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -344,8 +344,8 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...>
 #endif
-        v1::ServiceProtectedPointer<Impl> createServiceManager(Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), ServiceMeta{}, priority);
+        v1::ServiceProtectedPointer<Impl> createServiceManager(Properties&& properties, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), ServiceMeta{}, deadline);
         }
 
         /// Creates a service with metadata: labels other services select it by, and/or a filter for which services it is offered to. The properties
@@ -355,8 +355,8 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...>
 #endif
-        v1::ServiceProtectedPointer<Impl> createServiceManager(Properties&& properties, ServiceMeta&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), std::move(meta), priority);
+        v1::ServiceProtectedPointer<Impl> createServiceManager(Properties&& properties, ServiceMeta&& meta, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), std::move(meta), deadline);
         }
 
         template<DerivedTemplated<AdvancedService> Impl, typename... Interfaces>
@@ -364,8 +364,8 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...>
 #endif
-        v1::ServiceProtectedPointer<Impl> createServiceManager(std::same_as<ServiceMeta> auto&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return internalCreateServiceManager<Impl, Impl, Interfaces...>(Properties{}, std::forward<decltype(meta)>(meta), priority);
+        v1::ServiceProtectedPointer<Impl> createServiceManager(std::same_as<ServiceMeta> auto&& meta, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(Properties{}, std::forward<decltype(meta)>(meta), deadline);
         }
 
         /// Creates a service with typed configuration: it declares `using Config = ...;` and is constructed with
@@ -375,8 +375,8 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...> && HasConfig<Impl>
 #endif
-        v1::ServiceProtectedPointer<Impl> createServiceManager(typename Impl::Config config, Properties&& properties = {}, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), ServiceMeta{}, priority, std::move(config));
+        v1::ServiceProtectedPointer<Impl> createServiceManager(typename Impl::Config config, Properties&& properties = {}, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), ServiceMeta{}, deadline, std::move(config));
         }
 
         template<DerivedTemplated<AdvancedService> Impl, typename... Interfaces>
@@ -384,8 +384,8 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...> && HasConfig<Impl>
 #endif
-        v1::ServiceProtectedPointer<Impl> createServiceManager(typename Impl::Config config, std::same_as<ServiceMeta> auto&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return internalCreateServiceManager<Impl, Impl, Interfaces...>(Properties{}, std::forward<decltype(meta)>(meta), priority, std::move(config));
+        v1::ServiceProtectedPointer<Impl> createServiceManager(typename Impl::Config config, std::same_as<ServiceMeta> auto&& meta, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(Properties{}, std::forward<decltype(meta)>(meta), deadline, std::move(config));
         }
 
         template<DerivedTemplated<AdvancedService> Impl, typename... Interfaces>
@@ -393,8 +393,8 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...> && HasConfig<Impl>
 #endif
-        v1::ServiceProtectedPointer<Impl> createServiceManager(typename Impl::Config config, Properties&& properties, ServiceMeta&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), std::move(meta), priority, std::move(config));
+        v1::ServiceProtectedPointer<Impl> createServiceManager(typename Impl::Config config, Properties&& properties, ServiceMeta&& meta, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            return internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), std::move(meta), deadline, std::move(config));
         }
 
         /// Creates a service that is only offered to requester, and that is stopped and removed when requester is removed.
@@ -405,8 +405,8 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...>
 #endif
-        v1::ServiceProtectedPointer<Impl> createServiceManagerFor(ServiceIdType requester, Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            Impl *svc = serviceOf(internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), ServiceMeta{}, priority));
+        v1::ServiceProtectedPointer<Impl> createServiceManagerFor(ServiceIdType requester, Properties&& properties, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            Impl *svc = serviceOf(internalCreateServiceManager<Impl, Impl, Interfaces...>(std::forward<Properties>(properties), ServiceMeta{}, deadline));
             bindNewService(svc->getServiceId(), requester, nullptr, ServiceIdType{0});
             return v1::ServiceProtectedPointer<Impl>{svc};
         }
@@ -416,8 +416,8 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...>
 #endif
-        v1::ServiceProtectedPointer<IService> createServiceManagerFor(ServiceIdType requester, Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            IService *svc = serviceOf(createConstructorInjectorServiceManager<Impl, Interfaces...>(std::move(properties), priority));
+        v1::ServiceProtectedPointer<IService> createServiceManagerFor(ServiceIdType requester, Properties&& properties, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            IService *svc = serviceOf(createConstructorInjectorServiceManager<Impl, Interfaces...>(std::move(properties), deadline));
             bindNewService(svc->getServiceId(), requester, nullptr, ServiceIdType{0});
             return v1::ServiceProtectedPointer<IService>{svc};
         }
@@ -428,7 +428,7 @@ namespace Ichor {
         requires ImplementsAll<Impl, Interfaces...>
 #endif
         v1::ServiceProtectedPointer<IService> createServiceManager() {
-            return createConstructorInjectorServiceManager<Impl, Interfaces...>(Properties{}, INTERNAL_EVENT_PRIORITY);
+            return createConstructorInjectorServiceManager<Impl, Interfaces...>(Properties{}, DEFAULT_DEADLINE);
         }
 
         template<typename Impl, typename... Interfaces>
@@ -436,8 +436,8 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...>
 #endif
-        v1::ServiceProtectedPointer<IService> createServiceManager(Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return createConstructorInjectorServiceManager<Impl, Interfaces...>(std::move(properties), priority);
+        v1::ServiceProtectedPointer<IService> createServiceManager(Properties&& properties, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            return createConstructorInjectorServiceManager<Impl, Interfaces...>(std::move(properties), deadline);
         }
 
         template<typename Impl, typename... Interfaces>
@@ -445,8 +445,8 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...>
 #endif
-        v1::ServiceProtectedPointer<IService> createServiceManager(Properties&& properties, ServiceMeta&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return createConstructorInjectorServiceManager<Impl, Interfaces...>(std::move(properties), priority, std::move(meta));
+        v1::ServiceProtectedPointer<IService> createServiceManager(Properties&& properties, ServiceMeta&& meta, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            return createConstructorInjectorServiceManager<Impl, Interfaces...>(std::move(properties), deadline, std::move(meta));
         }
 
         template<typename Impl, typename... Interfaces>
@@ -454,8 +454,8 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...>
 #endif
-        v1::ServiceProtectedPointer<IService> createServiceManager(std::same_as<ServiceMeta> auto&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            return createConstructorInjectorServiceManager<Impl, Interfaces...>(Properties{}, priority, std::forward<decltype(meta)>(meta));
+        v1::ServiceProtectedPointer<IService> createServiceManager(std::same_as<ServiceMeta> auto&& meta, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            return createConstructorInjectorServiceManager<Impl, Interfaces...>(Properties{}, deadline, std::forward<decltype(meta)>(meta));
         }
 
         template<typename Impl, typename... Interfaces>
@@ -463,28 +463,28 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires ImplementsAll<Impl, Interfaces...>
 #endif
-        v1::ServiceProtectedPointer<IService> createConstructorInjectorServiceManager(Properties&& properties, uint64_t priority = INTERNAL_EVENT_PRIORITY, ServiceMeta&& meta = {}) {
-            return internalCreateServiceManager<ConstructorInjectionService<Impl>, IService, Interfaces...>(std::move(properties), std::move(meta), priority);
+        v1::ServiceProtectedPointer<IService> createConstructorInjectorServiceManager(Properties&& properties, RelativeDeadline deadline = DEFAULT_DEADLINE, ServiceMeta&& meta = {}) {
+            return internalCreateServiceManager<ConstructorInjectionService<Impl>, IService, Interfaces...>(std::move(properties), std::move(meta), deadline);
         }
 
         /// Adds changes to the properties (settings) of service id, replacing those with the same keys, and calls its onPropertiesChanged(). It happens
         /// in an UpdatePropertiesEvent on the event loop of this DependencyManager, so this can be called from any thread.
-        void updateProperties(ServiceIdType id, Properties changes, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            _eventQueue.pushPrioritisedEvent<UpdatePropertiesEvent>(id, priority, id, std::move(changes));
+        void updateProperties(ServiceIdType id, Properties changes, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            _eventQueue.pushEventWithDeadline<UpdatePropertiesEvent>(id, deadline, id, std::move(changes));
         }
 
         /// Gives service id, an Impl, a new Config: calls its `void onConfigChanged(Config)`, which has to be public. It happens in an
         /// UpdateConfigEvent on the event loop of this DependencyManager, so this can be called from any thread.
         template <TakesConfigAtRunTime Impl>
-        void updateConfig(ServiceIdType id, typename Impl::Config config, uint64_t priority = INTERNAL_EVENT_PRIORITY) {
-            _eventQueue.pushPrioritisedEvent<UpdateConfigEvent>(id, priority, id, Ichor::v1::make_unformattable_any<typename Impl::Config>(std::move(config)));
+        void updateConfig(ServiceIdType id, typename Impl::Config config, RelativeDeadline deadline = DEFAULT_DEADLINE) {
+            _eventQueue.pushEventWithDeadline<UpdateConfigEvent>(id, deadline, id, Ichor::v1::make_unformattable_any<typename Impl::Config>(std::move(config)));
         }
 
-        /// Push event into event loop with the default priority asynchronously
+        /// Push event into event loop, to be handled within the specified time, and wait until it has been handled
         /// \tparam EventT Type of event to push, has to derive from Event
         /// \tparam Args auto-deducible arguments for EventT constructor
         /// \param originatingServiceId service that is pushing the event
-        /// \param priority priority of event
+        /// \param deadline how long from when it is pushed the event should be handled
         /// \param coalesce on true: if event of given type and originatingServiceId is already being awaited on somewhere, await on that one instead of creating a new event
         /// \param args arguments for EventT constructor
         /// \return event id (can be used in completion/error handlers)
@@ -492,7 +492,7 @@ namespace Ichor {
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires Derived<EventT, Event>
 #endif
-        Task<void> pushPrioritisedEventAsync(ServiceIdType originatingServiceId, uint64_t priority, bool coalesce, Args&&... args) {
+        Task<void> pushEventWithDeadlineAsync(ServiceIdType originatingServiceId, RelativeDeadline deadline, bool coalesce, Args&&... args) {
             if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
                 if (this != v1::Detail::_local_dm) [[unlikely]] {
                     ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
@@ -527,8 +527,8 @@ namespace Ichor {
             }
 
             uint64_t eventId = _eventQueue.getNextEventId();
-            _eventQueue.pushEventInternal(priority, std::unique_ptr<Event>{new EventT(eventId, originatingServiceId, priority, std::forward<Args>(args)...)});
-            INTERNAL_DEBUG("pushPrioritisedEventAsync {}:{} {}", eventId, typeName<EventT>(), originatingServiceId);
+            _eventQueue.pushEventInternal(std::unique_ptr<Event>{new EventT(eventId, originatingServiceId, Deadline::fromNow(deadline), std::forward<Args>(args)...)});
+            INTERNAL_DEBUG("pushEventWithDeadlineAsync {}:{} {}", eventId, typeName<EventT>(), originatingServiceId);
             co_await addEventWaiter(eventId, originatingServiceId, EventT::TYPE);
             co_return;
         }
@@ -568,9 +568,9 @@ namespace Ichor {
 
             addDependencyTracker(DependencyTrackerKey{typeName<Interface>(), typeNameHash<Interface>()}, std::move(requestInfo));
 
-            _eventQueue.pushPrioritisedEvent<AddTrackerEvent>(self->getServiceId(), std::min(INTERNAL_INSERT_SERVICE_EVENT_PRIORITY, self->getServicePriority()), typeNameHash<Interface>());
+            _eventQueue.pushEventWithDeadline<AddTrackerEvent>(self->getServiceId(), std::min(INTERNAL_INSERT_SERVICE_DEADLINE, self->getServiceDeadline()), typeNameHash<Interface>());
 
-            return DependencyTrackerRegistration(self->getServiceId(), typeNameHash<Interface>(), self->getServicePriority());
+            return DependencyTrackerRegistration(self->getServiceId(), typeNameHash<Interface>(), self->getServiceDeadline());
         }
 
         template <typename Interface, typename Impl>
@@ -624,9 +624,9 @@ namespace Ichor {
 
             addDependencyTracker(DependencyTrackerKey{typeName<Interface>(), typeNameHash<Interface>()}, DependencyTrackerInfo{self->getServiceId(), std::move(state)});
 
-            _eventQueue.pushPrioritisedEvent<AddTrackerEvent>(self->getServiceId(), std::min(INTERNAL_INSERT_SERVICE_EVENT_PRIORITY, self->getServicePriority()), typeNameHash<Interface>());
+            _eventQueue.pushEventWithDeadline<AddTrackerEvent>(self->getServiceId(), std::min(INTERNAL_INSERT_SERVICE_DEADLINE, self->getServiceDeadline()), typeNameHash<Interface>());
 
-            return DependencyTrackerRegistration(self->getServiceId(), typeNameHash<Interface>(), self->getServicePriority());
+            return DependencyTrackerRegistration(self->getServiceId(), typeNameHash<Interface>(), self->getServiceDeadline());
         }
 
         template <typename EventT, typename Impl>
@@ -658,7 +658,7 @@ namespace Ichor {
                     [impl](Event const &evt) { return impl->handleEvent(static_cast<EventT const &>(evt)); }
                 }
             }));
-            return EventHandlerRegistration(CallbackKey{self->getServiceId(), EventT::TYPE}, self->getServicePriority());
+            return EventHandlerRegistration(CallbackKey{self->getServiceId(), EventT::TYPE}, self->getServiceDeadline());
         }
 
         template <typename EventT, typename Impl>
@@ -691,7 +691,7 @@ namespace Ichor {
             _eventInterceptors[targetEventId].emplace_back(std::make_unique<EventInterceptInfo>(EventInterceptInfo{.interceptorId=interceptorId, .listeningServiceId=self->getServiceId(),
                 .preIntercept=std::function<bool(Event const &)>{[impl](Event const &evt){ return impl->preInterceptEvent(static_cast<EventT const &>(evt)); }},
                 .postIntercept=std::function<void(Event const &, bool)>{[impl](Event const &evt, bool processed){ impl->postInterceptEvent(static_cast<EventT const &>(evt), processed); }}}));
-            return {self->getServiceId(), interceptorId, targetEventId, self->getServicePriority()};
+            return {self->getServiceId(), interceptorId, targetEventId, self->getServiceDeadline()};
         }
 
         template <typename EventT>
@@ -721,7 +721,7 @@ namespace Ichor {
             _eventInterceptors[targetEventId].emplace_back(std::make_unique<EventInterceptInfo>(EventInterceptInfo{interceptorId, {},
                 [fn = std::move(preInterceptFn)](const Event &evt) -> bool { return fn(static_cast<EventT const &>(evt)); },
                 [fn = std::move(postInterceptFn)](const Event &evt, bool processed) -> void { fn(static_cast<EventT const &>(evt), processed); }}));
-            return {ServiceIdType{0}, interceptorId, targetEventId, INTERNAL_EVENT_PRIORITY};
+            return {ServiceIdType{0}, interceptorId, targetEventId, DEFAULT_DEADLINE};
         }
 
         /// Get manager id. Thread-safe.
@@ -930,7 +930,7 @@ namespace Ichor {
     private:
         /// extra: further constructor arguments of Impl, its Config if it has one
         template<typename Impl, typename ReturnImpl, typename... Interfaces, typename... Extra>
-        v1::ServiceProtectedPointer<ReturnImpl> internalCreateServiceManager(Properties&& properties, ServiceMeta&& meta, uint64_t priority = INTERNAL_EVENT_PRIORITY, Extra&&... extra) {
+        v1::ServiceProtectedPointer<ReturnImpl> internalCreateServiceManager(Properties&& properties, ServiceMeta&& meta, RelativeDeadline deadline = DEFAULT_DEADLINE, Extra&&... extra) {
             if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
                 if (_started.load(std::memory_order_acquire) && this != v1::Detail::_local_dm) [[unlikely]] {
                     ICHOR_EMERGENCY_LOG1(_logger, "Function called from wrong thread.");
@@ -957,9 +957,9 @@ namespace Ichor {
 
                 logAddService<Impl, Interfaces...>(serviceId);
 
-                auto event_priority = std::min(INTERNAL_DEPENDENCY_EVENT_PRIORITY, priority);
+                auto event_deadline = std::min(INTERNAL_DEPENDENCY_DEADLINE, deadline);
 
-                cmpMgr->getService().setServicePriority(priority);
+                cmpMgr->getService().setServiceDeadline(deadline);
 
                 if constexpr (DO_INTERNAL_DEBUG || DO_HARDENING) {
                     if (_services.contains(serviceId)) [[unlikely]] {
@@ -971,11 +971,11 @@ namespace Ichor {
                 Impl* impl = &cmpMgr->getService();
                 DependencyRegister const *reg = cmpMgr->getDependencyRegistry();
                 // Can't directly emplace mgr into _services as that would result into modifying the container while iterating.
-                _eventQueue.pushPrioritisedEvent<InsertServiceEvent>(serviceId, std::min(INTERNAL_INSERT_SERVICE_EVENT_PRIORITY, priority), std::move(cmpMgr));
+                _eventQueue.pushEventWithDeadline<InsertServiceEvent>(serviceId, std::min(INTERNAL_INSERT_SERVICE_DEADLINE, deadline), std::move(cmpMgr));
 
                 for (auto const &[key, registration] : reg->_registrations) {
                     auto const &props = std::get<tl::optional<Properties>>(registration);
-                    _eventQueue.pushPrioritisedEvent<DependencyRequestEvent>(serviceId, event_priority, std::get<Dependency>(registration), props.has_value() ? &props.value() : tl::optional<Properties const *>{});
+                    _eventQueue.pushEventWithDeadline<DependencyRequestEvent>(serviceId, event_deadline, std::get<Dependency>(registration), props.has_value() ? &props.value() : tl::optional<Properties const *>{});
                 }
 
                 if constexpr(IsConstructorInjector<Impl>) {
@@ -996,7 +996,7 @@ namespace Ichor {
                     }
                 }
 
-                cmpMgr->getService().setServicePriority(priority);
+                cmpMgr->getService().setServiceDeadline(deadline);
 
                 logAddService<Impl, Interfaces...>(serviceId);
 
@@ -1008,7 +1008,7 @@ namespace Ichor {
                 }
 
                 Impl* impl = &cmpMgr->getService();
-                _eventQueue.pushPrioritisedEvent<InsertServiceEvent>(serviceId, std::min(INTERNAL_INSERT_SERVICE_EVENT_PRIORITY, priority), std::move(cmpMgr));
+                _eventQueue.pushEventWithDeadline<InsertServiceEvent>(serviceId, std::min(INTERNAL_INSERT_SERVICE_DEADLINE, deadline), std::move(cmpMgr));
 
                 if constexpr(IsConstructorInjector<Impl>) {
                     return v1::ServiceProtectedPointer{static_cast<IService*>(impl)};
@@ -1105,16 +1105,16 @@ namespace Ichor {
 
         // Reconciling, see Lifecycle.h and src/ichor/dependency_management/Reconciler.cpp
 
-        /// Something changed for svc: reconcile it in a ReconcileEvent of this priority, by default its own (if more urgent than
-        /// INTERNAL_DEPENDENCY_EVENT_PRIORITY). Doesn't do anything else, so this can be called from anywhere.
+        /// Something changed for svc: reconcile it in a ReconcileEvent with this deadline, by default its own (if earlier than
+        /// INTERNAL_DEPENDENCY_DEADLINE), counting from since or else now. Doesn't do anything else, so this can be called from anywhere.
         void markDirty(ILifecycleManager &svc);
-        void markDirty(ILifecycleManager &svc, uint64_t priority);
-        /// Reconciles the services marked with this priority, or the first of them
-        void reconcileDirtyServices(uint64_t priority);
-        /// Takes the steps svc can take now towards what it should be. Can remove svc. priority: of the event being handled.
-        void reconcile(ILifecycleManager &svc, uint64_t priority);
+        void markDirty(ILifecycleManager &svc, RelativeDeadline deadline, tl::optional<std::chrono::steady_clock::time_point> since = {});
+        /// Reconciles the services marked with the relative deadline of the current ReconcileEvent, or the first of them
+        void reconcileDirtyServices(Deadline current);
+        /// Takes the steps svc can take now towards what it should be. Can remove svc. deadline: of the event being handled.
+        void reconcile(ILifecycleManager &svc, RelativeDeadline deadline);
         /// Gives back the providers of svc that want to stop, as far as svc can do without them in its state
-        void releaseLeavingProviders(ILifecycleManager &svc, uint64_t priority);
+        void releaseLeavingProviders(ILifecycleManager &svc, RelativeDeadline deadline);
         /// Injects the active services svc can be interested in and that it doesn't have yet. onlyMissing: see activeProvidersFor()
         void injectActiveProviders(ILifecycleManager &svc, bool onlyMissing);
         /// Injects provider into svc if its filter accepts svc and svc takes it. Returns whether a dependency without a provider got one.
@@ -1128,12 +1128,12 @@ namespace Ichor {
         /// INJECTING -> ACTIVE, and injects svc into the services requesting it
         void activateService(ILifecycleManager &svc);
         /// ACTIVE -> UNINJECTING, and asks the services using svc to give it back
-        void uninjectService(ILifecycleManager &svc, uint64_t priority);
+        void uninjectService(ILifecycleManager &svc, RelativeDeadline deadline);
         /// Removes svc, which has to be INSTALLED and not used by others
-        void removeService(ILifecycleManager &svc, uint64_t priority);
+        void removeService(ILifecycleManager &svc, RelativeDeadline deadline);
         /// Before removing svc: it is no longer a dependee of the services injected into it. Only for a service that is going to be removed, a
         /// stopped service keeps its injected dependencies.
-        void forgetDependenciesOfRemovedService(ILifecycleManager &svc, uint64_t priority);
+        void forgetDependenciesOfRemovedService(ILifecycleManager &svc, RelativeDeadline deadline);
         /// Every service should be removed from now on
         void quitServices();
         /// See waitForServiceStarted() and waitForServiceStopped()
@@ -1206,7 +1206,7 @@ namespace Ichor {
         /// Stops and removes bound service svcId once, unless quitting (which stops and removes everything anyway)
         void removeBoundService(Binding &binding, ServiceIdType svcId);
         /// The factory tracker gets requester's request for its interface, see registerFactory()
-        void handleFactoryRequest(DependencyTrackerInfo const &tracker, ServiceIdType requester, uint64_t priority, Dependency const &dependency, tl::optional<v1::NeverNull<Properties const *>> properties);
+        void handleFactoryRequest(DependencyTrackerInfo const &tracker, ServiceIdType requester, RelativeDeadline deadline, Dependency const &dependency, tl::optional<v1::NeverNull<Properties const *>> properties);
         void addDependencyTracker(DependencyTrackerKey key, DependencyTrackerInfo &&info);
         /// Erases the trackers of svcId, those of interfaceHash only if given. The services its factories created are stopped and removed.
         void eraseDependencyTrackers(ServiceIdType svcId, tl::optional<uint64_t> interfaceHash);
@@ -1277,9 +1277,9 @@ namespace Ichor {
             tl::optional<WaitError> error{};
         };
         unordered_map<ServiceIdType, std::vector<StateWaiter*>, ServiceIdHash> _stateWaiters{}; // key = service id
-        /// Services to reconcile with one priority
+        /// Services to reconcile with one deadline
         struct DirtyServices final {
-            uint64_t priority{};
+            RelativeDeadline deadline{};
             std::vector<ServiceIdType> ids{};
             size_t next{}; // index in ids of the first one not handled yet
             bool eventQueued{}; // whether there is a ReconcileEvent for it, false if it is empty

@@ -99,12 +99,12 @@ void Ichor::v1::IOUringTimer::setInterval(uint64_t nanoseconds) noexcept {
 }
 
 
-void Ichor::v1::IOUringTimer::setPriority(uint64_t priority) noexcept {
-    _priority = priority;
+void Ichor::v1::IOUringTimer::setDeadline(RelativeDeadline deadline) noexcept {
+    _deadline = deadline;
 }
 
-uint64_t Ichor::v1::IOUringTimer::getPriority() const noexcept {
-    return _priority;
+Ichor::RelativeDeadline Ichor::v1::IOUringTimer::getDeadline() const noexcept {
+    return _deadline;
 }
 
 void Ichor::v1::IOUringTimer::setFireOnce(bool fireOnce) noexcept {
@@ -217,9 +217,9 @@ void Ichor::v1::IOUringTimer::dispatchCallback() {
     // Through the queue like Timer does, so that it is dropped when the requesting service isn't active anymore and so that
     // the callback can freely stop, restart or reconfigure the timer.
     if(_fnAsync) {
-        _q->pushPrioritisedEvent<RunFunctionEventAsync>(_requestingServiceId, getPriority(), _fnAsync, _suspendedRuns);
+        _q->pushEventWithDeadline<RunFunctionEventAsync>(_requestingServiceId, getDeadline(), _fnAsync, _suspendedRuns);
     } else {
-        _q->pushPrioritisedEvent<RunFunctionEvent>(_requestingServiceId, getPriority(), _fn);
+        _q->pushEventWithDeadline<RunFunctionEvent>(_requestingServiceId, getDeadline(), _fn);
     }
 }
 

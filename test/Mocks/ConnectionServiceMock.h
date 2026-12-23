@@ -16,12 +16,12 @@ struct ConnectionServiceMock : public T, public AdvancedService<ConnectionServic
         co_return {};
     }
 
-    void setPriority(uint64_t priority) override {
+    void setDeadline(RelativeDeadline deadline) override {
 
     }
 
-    uint64_t getPriority() override {
-        return 0;
+    RelativeDeadline getDeadline() override {
+        return DEFAULT_DEADLINE;
     }
 
     [[nodiscard]] bool isClient() const noexcept override {

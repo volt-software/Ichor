@@ -44,7 +44,7 @@ namespace Ichor::v1::Detail {
 
 namespace Ichor {
     struct RunFunctionEventAsync final : public Event {
-        RunFunctionEventAsync(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, std::function<AsyncGenerator<IchorBehaviour>()> _fun, std::shared_ptr<uint64_t> _suspendedRuns = {}) noexcept : Event(_id, _originatingService, _priority), fun(std::move(_fun)), run(std::move(_suspendedRuns)) {}
+        RunFunctionEventAsync(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, std::function<AsyncGenerator<IchorBehaviour>()> _fun, std::shared_ptr<uint64_t> _suspendedRuns = {}) noexcept : Event(_id, _originatingService, _deadline), fun(std::move(_fun)), run(std::move(_suspendedRuns)) {}
         ~RunFunctionEventAsync() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -61,7 +61,7 @@ namespace Ichor {
     };
 
     struct RunFunctionEvent final : public Event {
-        RunFunctionEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, std::function<void()> _fun) noexcept : Event(_id, _originatingService, _priority), fun(std::move(_fun)) {}
+        RunFunctionEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, std::function<void()> _fun) noexcept : Event(_id, _originatingService, _deadline), fun(std::move(_fun)) {}
         ~RunFunctionEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {

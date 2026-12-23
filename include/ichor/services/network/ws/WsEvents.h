@@ -15,8 +15,8 @@ namespace net = boost::asio;            // from <boost/asio/executor.hpp>
 
 namespace Ichor::v1 {
     struct NewWsConnectionEvent final : public Event {
-        explicit NewWsConnectionEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, std::shared_ptr<boost::beast::websocket::stream<boost::beast::tcp_stream>> &&socket) noexcept :
-                Event(_id, _originatingService, _priority), _socket(std::move(socket)) {}
+        explicit NewWsConnectionEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, std::shared_ptr<boost::beast::websocket::stream<boost::beast::tcp_stream>> &&socket) noexcept :
+                Event(_id, _originatingService, _deadline), _socket(std::move(socket)) {}
         ~NewWsConnectionEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {

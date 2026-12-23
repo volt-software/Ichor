@@ -9,7 +9,7 @@ void Ichor::DependencyManager::handleEvent(RemoveServiceEvent &evt, ProcessEvent
     }
 
     auto *toRemoveService = toRemoveServiceIt->second.get();
-    INTERNAL_DEBUG("RemoveServiceEvent {} {} {}:{} {}", evt.id, evt.priority, toRemoveService->serviceId(), toRemoveService->implementationName(), toRemoveService->getServiceState());
+    INTERNAL_DEBUG("RemoveServiceEvent {} {} {}:{} {}", evt.id, evt.deadline.relative.count(), toRemoveService->serviceId(), toRemoveService->implementationName(), toRemoveService->getServiceState());
 
     if(toRemoveService->getServiceState() != ServiceState::INSTALLED || !toRemoveService->getDependees().empty()) {
         INTERNAL_DEBUG("Couldn't remove service {}, not stopped first {} {}", evt.serviceId, toRemoveService->getDependees().size(), toRemoveService->getDependencies().size());
@@ -17,5 +17,5 @@ void Ichor::DependencyManager::handleEvent(RemoveServiceEvent &evt, ProcessEvent
         return;
     }
 
-    removeService(*toRemoveService, evt.priority);
+    removeService(*toRemoveService, evt.deadline.relative);
 }

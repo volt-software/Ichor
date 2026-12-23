@@ -31,7 +31,7 @@ struct DependencyTrackerService final : public IDependencyTrackerService, public
         }
 
         Properties props{};
-        auto newService = GetThreadLocalManager().template createServiceManager<CreateServiceType, CreateServiceInterfaceType>(std::move(props), evt.priority);
+        auto newService = GetThreadLocalManager().template createServiceManager<CreateServiceType, CreateServiceInterfaceType>(std::move(props), evt.deadline.relative);
         _services.emplace(evt.originatingService, newService->getServiceId());
 
         co_return {};
@@ -41,7 +41,7 @@ struct DependencyTrackerService final : public IDependencyTrackerService, public
         auto service = _services.find(evt.originatingService);
 
         if(service != end(_services)) {
-            GetThreadLocalEventQueue().template pushPrioritisedEvent<StopServiceEvent>(AdvancedService<DependencyTrackerService<TrackingServiceType, CreateServiceType, CreateServiceInterfaceType>>::getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, service->second, true);
+            GetThreadLocalEventQueue().template pushEventWithDeadline<StopServiceEvent>(AdvancedService<DependencyTrackerService<TrackingServiceType, CreateServiceType, CreateServiceInterfaceType>>::getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, service->second, true);
             _services.erase(service);
         }
 

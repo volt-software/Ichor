@@ -34,9 +34,9 @@ private:
     Task<tl::expected<void, Ichor::StartError>> start() final {
         if(startCount == 0) {
             _start = std::chrono::steady_clock::now();
-            _dm->getEventQueue().pushPrioritisedEvent<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, _testServiceId);
+            _dm->getEventQueue().pushEventWithDeadline<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, _testServiceId);
         } else if(startCount < START_STOP_COUNT) {
-            _dm->getEventQueue().pushPrioritisedEvent<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, _testServiceId);
+            _dm->getEventQueue().pushEventWithDeadline<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, _testServiceId);
         } else {
             auto end = std::chrono::steady_clock::now();
             _dm->getEventQueue().pushEvent<QuitEvent>(getServiceId());

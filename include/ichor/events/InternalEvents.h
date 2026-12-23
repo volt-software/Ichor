@@ -12,10 +12,10 @@
 
 namespace Ichor {
     /// Reconciles services that something changed for: starts, stops, injects or removes them, whatever they need. One for all services marked
-    /// with its priority, see DependencyManager::markDirty(). Also what makes a service start after its InsertServiceEvent.
+    /// with its deadline, see DependencyManager::markDirty(). Also what makes a service start after its InsertServiceEvent.
     struct ReconcileEvent final : public Event {
-        constexpr explicit ReconcileEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept :
-                Event(_id, _originatingService, _priority) {}
+        constexpr explicit ReconcileEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept :
+                Event(_id, _originatingService, _deadline) {}
         constexpr ~ReconcileEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -31,8 +31,8 @@ namespace Ichor {
 
     /// When a new service gets created that requests dependencies, each dependency it requests adds this event
     struct DependencyRequestEvent final : public Event {
-        constexpr explicit DependencyRequestEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, Dependency _dependency, tl::optional<v1::NeverNull<Properties const *>> _properties) noexcept :
-                Event(_id, _originatingService, _priority), dependency(_dependency), properties{std::move(_properties)} {}
+        constexpr explicit DependencyRequestEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, Dependency _dependency, tl::optional<v1::NeverNull<Properties const *>> _properties) noexcept :
+                Event(_id, _originatingService, _deadline), dependency(_dependency), properties{std::move(_properties)} {}
         constexpr ~DependencyRequestEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -51,8 +51,8 @@ namespace Ichor {
     /// Similar to DependencyRequestEvent, but when a service gets destroyed/removed entirely
     /// Properties needs to be a copy as this event will be picked up after the service has been deleted from memory
     struct DependencyUndoRequestEvent final : public Event {
-        constexpr explicit DependencyUndoRequestEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, Dependency const &_dependency, tl::optional<Properties> const &_properties, v1::ReferenceCountedPointer<DependencyUndoRequestEvent> _originalRequest = {}) noexcept :
-                Event(_id, _originatingService, _priority), dependency(_dependency), properties{_properties}, originalRequest(std::move(_originalRequest)) {}
+        constexpr explicit DependencyUndoRequestEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, Dependency const &_dependency, tl::optional<Properties> const &_properties, v1::ReferenceCountedPointer<DependencyUndoRequestEvent> _originalRequest = {}) noexcept :
+                Event(_id, _originatingService, _deadline), dependency(_dependency), properties{_properties}, originalRequest(std::move(_originalRequest)) {}
         constexpr ~DependencyUndoRequestEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -70,7 +70,7 @@ namespace Ichor {
     };
 
     struct QuitEvent final : public Event {
-        constexpr QuitEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept : Event(_id, _originatingService, _priority) {}
+        constexpr QuitEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept : Event(_id, _originatingService, _deadline) {}
         constexpr ~QuitEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -87,7 +87,7 @@ namespace Ichor {
     /// Stops serviceId, after the services that require it. It stays stopped until a StartServiceEvent for it, or is removed if removeAfter is
     /// true. This has been handled before it has stopped, use DependencyManager::waitForServiceStopped() to wait for that.
     struct StopServiceEvent final : public Event {
-        constexpr StopServiceEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId, bool _removeAfter = false) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId), removeAfter(_removeAfter) {}
+        constexpr StopServiceEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, ServiceIdType _serviceId, bool _removeAfter = false) noexcept : Event(_id, _originatingService, _deadline), serviceId(_serviceId), removeAfter(_removeAfter) {}
         constexpr ~StopServiceEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -105,7 +105,7 @@ namespace Ichor {
 
     /// Adds changes to the properties of serviceId, see DependencyManager::updateProperties()
     struct UpdatePropertiesEvent final : public Event {
-        UpdatePropertiesEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId, Properties _changes) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId), changes(std::move(_changes)) {}
+        UpdatePropertiesEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, ServiceIdType _serviceId, Properties _changes) noexcept : Event(_id, _originatingService, _deadline), serviceId(_serviceId), changes(std::move(_changes)) {}
         ~UpdatePropertiesEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -123,7 +123,7 @@ namespace Ichor {
 
     /// Gives serviceId a new Config, see DependencyManager::updateConfig()
     struct UpdateConfigEvent final : public Event {
-        UpdateConfigEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId, Ichor::v1::any _config) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId), config(std::move(_config)) {}
+        UpdateConfigEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, ServiceIdType _serviceId, Ichor::v1::any _config) noexcept : Event(_id, _originatingService, _deadline), serviceId(_serviceId), config(std::move(_config)) {}
         ~UpdateConfigEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -142,7 +142,7 @@ namespace Ichor {
     /// Starts serviceId once its required dependencies are there: after a StopServiceEvent, or to try again after its start() failed. Services
     /// that are created start without it.
     struct StartServiceEvent final : public Event {
-        constexpr StartServiceEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId) {}
+        constexpr StartServiceEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, ServiceIdType _serviceId) noexcept : Event(_id, _originatingService, _deadline), serviceId(_serviceId) {}
         constexpr ~StartServiceEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -158,7 +158,7 @@ namespace Ichor {
     };
 
     struct RemoveServiceEvent final : public Event {
-        constexpr RemoveServiceEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, ServiceIdType _serviceId) noexcept : Event(_id, _originatingService, _priority), serviceId(_serviceId) {}
+        constexpr RemoveServiceEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, ServiceIdType _serviceId) noexcept : Event(_id, _originatingService, _deadline), serviceId(_serviceId) {}
         constexpr ~RemoveServiceEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -174,7 +174,7 @@ namespace Ichor {
     };
 
     struct DoWorkEvent final : public Event {
-        constexpr DoWorkEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept : Event(_id, _originatingService, _priority) {}
+        constexpr DoWorkEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept : Event(_id, _originatingService, _deadline) {}
         constexpr ~DoWorkEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -189,7 +189,7 @@ namespace Ichor {
     };
 
     struct RemoveEventHandlerEvent final : public Event {
-        RemoveEventHandlerEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, CallbackKey _key) noexcept : Event(_id, _originatingService, _priority), key(_key) {}
+        RemoveEventHandlerEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, CallbackKey _key) noexcept : Event(_id, _originatingService, _deadline), key(_key) {}
         ~RemoveEventHandlerEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -205,7 +205,7 @@ namespace Ichor {
     };
 
     struct RemoveEventInterceptorEvent final : public Event {
-        constexpr RemoveEventInterceptorEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, uint64_t _interceptorId, uint64_t _eventType) noexcept : Event(_id, _originatingService, _priority), interceptorId(_interceptorId), eventType(_eventType) {}
+        constexpr RemoveEventInterceptorEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, uint64_t _interceptorId, uint64_t _eventType) noexcept : Event(_id, _originatingService, _deadline), interceptorId(_interceptorId), eventType(_eventType) {}
         constexpr ~RemoveEventInterceptorEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -222,7 +222,7 @@ namespace Ichor {
     };
 
     struct AddTrackerEvent final : public Event {
-        constexpr AddTrackerEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, NameHashType _interfaceNameHash) noexcept : Event(_id, _originatingService, _priority), interfaceNameHash(_interfaceNameHash) {}
+        constexpr AddTrackerEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, NameHashType _interfaceNameHash) noexcept : Event(_id, _originatingService, _deadline), interfaceNameHash(_interfaceNameHash) {}
         constexpr ~AddTrackerEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -238,7 +238,7 @@ namespace Ichor {
     };
 
     struct RemoveTrackerEvent final : public Event {
-        constexpr RemoveTrackerEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, NameHashType _interfaceNameHash) noexcept : Event(_id, _originatingService, _priority), interfaceNameHash(_interfaceNameHash) {}
+        constexpr RemoveTrackerEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, NameHashType _interfaceNameHash) noexcept : Event(_id, _originatingService, _deadline), interfaceNameHash(_interfaceNameHash) {}
         constexpr ~RemoveTrackerEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {

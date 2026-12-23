@@ -36,12 +36,12 @@ namespace Ichor {
         friend T;
 
         template <typename U = T> requires (!RequestsProperties<U> && !RequestsDependencies<U>)
-        AdvancedService() noexcept : IService(), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _servicePriority(INTERNAL_EVENT_PRIORITY), _serviceGid(v1::Detail::generateRandomUuid()), _serviceState(ServiceState::INSTALLED) {
+        AdvancedService() noexcept : IService(), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _serviceDeadline(DEFAULT_DEADLINE), _serviceGid(v1::Detail::generateRandomUuid()), _serviceState(ServiceState::INSTALLED) {
 
         }
 
         template <typename U = T> requires (RequestsProperties<U> || RequestsDependencies<U> || HasConfig<U>)
-        explicit AdvancedService(Properties&& props) noexcept : IService(), _properties(std::move(props)), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _servicePriority(INTERNAL_EVENT_PRIORITY), _serviceGid(v1::Detail::generateRandomUuid()), _serviceState(ServiceState::INSTALLED) {
+        explicit AdvancedService(Properties&& props) noexcept : IService(), _properties(std::move(props)), _serviceId(ServiceIdType{v1::Detail::_serviceIdCounter.fetch_add(1, std::memory_order_relaxed)}), _serviceDeadline(DEFAULT_DEADLINE), _serviceGid(v1::Detail::generateRandomUuid()), _serviceState(ServiceState::INSTALLED) {
 
         }
 
@@ -79,12 +79,12 @@ namespace Ichor {
             return _serviceState;
         }
 
-        [[nodiscard]] uint64_t getServicePriority() const noexcept final {
-            return _servicePriority;
+        [[nodiscard]] RelativeDeadline getServiceDeadline() const noexcept final {
+            return _serviceDeadline;
         }
 
-        void setServicePriority(uint64_t priority) noexcept final {
-            _servicePriority = priority;
+        void setServiceDeadline(RelativeDeadline deadline) noexcept final {
+            _serviceDeadline = deadline;
         }
 
         [[nodiscard]] bool isStarted() const noexcept final {
@@ -206,7 +206,7 @@ namespace Ichor {
         }
 
         ServiceIdType const _serviceId;
-        uint64_t _servicePriority;
+        RelativeDeadline _serviceDeadline;
         Uuid const _serviceGid;
         ServiceState _serviceState;
         bool _stopRequested{};

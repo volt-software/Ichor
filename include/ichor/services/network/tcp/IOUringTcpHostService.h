@@ -19,7 +19,7 @@ namespace Ichor::v1 {
      * Properties:
      * - "Address" std::string - What address to bind to (default INADDR_ANY)
      * - "Port" uint16_t - What port to bind to (required)
-     * - "Priority" uint64_t - Which priority to use for inserted events (default INTERNAL_EVENT_PRIORITY)
+     * - "Deadline" RelativeDeadline - How soon inserted events should be handled (default DEFAULT_DEADLINE)
      * - "ListenBacklogSize" uint16_t - Maximum length of the queue of pending connections (default 100)
      * - "TimeoutSendUs" int64_t - Timeout in microseconds for send calls (default 250'000)
      * - "TimeoutRecvUs" int64_t - Timeout in microseconds for recv calls (default 250'000)
@@ -31,8 +31,8 @@ namespace Ichor::v1 {
         IOUringTcpHostService(DependencyRegister &reg, Properties props);
         ~IOUringTcpHostService() final = default;
 
-        void setPriority(uint64_t priority) final;
-        uint64_t getPriority() final;
+        void setDeadline(RelativeDeadline deadline) final;
+        RelativeDeadline getDeadline() final;
 
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
@@ -51,7 +51,7 @@ namespace Ichor::v1 {
 
         int _socket{-1};
         int _bindFd{};
-        uint64_t _priority{INTERNAL_EVENT_PRIORITY};
+        RelativeDeadline _deadline{DEFAULT_DEADLINE};
         uint16_t _listenBacklogSize{100};
         int64_t _sendTimeout{250'000};
         int64_t _recvTimeout{250'000};

@@ -42,8 +42,8 @@ namespace {
     }
 
     struct CountedEvent final : public Event {
-        explicit CountedEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept :
-                Event(_id, _originatingService, _priority) {
+        explicit CountedEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept :
+                Event(_id, _originatingService, _deadline) {
             created++;
         }
         // Every instance is counted, so a queue that copies or moves an event doesn't look like it leaks or destroys one twice
@@ -91,7 +91,7 @@ TEST_CASE("QueueTests") {
         auto &dm = queue->getManager();
 
 #if ICHOR_EXCEPTIONS_ENABLED
-        REQUIRE_THROWS(queue->pushEventInternal(0, nullptr));
+        REQUIRE_THROWS(queue->pushEventInternal(nullptr));
 #endif
 
         REQUIRE(queue->empty());
@@ -99,37 +99,9 @@ TEST_CASE("QueueTests") {
         REQUIRE(!queue->shouldQuit());
 
 #if ICHOR_EXCEPTIONS_ENABLED
-        REQUIRE_NOTHROW(queue->pushEventInternal(10, std::make_unique<TestEvent>(0, ServiceIdType{0}, 10)));
+        REQUIRE_NOTHROW(queue->pushEventInternal(std::make_unique<TestEvent>(0, ServiceIdType{0}, Deadline::fromNow(1ms))));
 #else
-        queue->pushEventInternal(10, std::make_unique<TestEvent>(0, ServiceIdType{0}, 10));
-#endif
-
-        REQUIRE(!queue->empty());
-        REQUIRE(queue->size() == 1);
-
-        queue->quit();
-
-        REQUIRE(!queue->empty());
-        REQUIRE(queue->size() == 1);
-        REQUIRE(queue->shouldQuit());
-    }
-
-    SECTION("OrderedPriorityQueue") {
-        auto queue = std::make_unique<OrderedPriorityQueue>();
-        auto &dm = queue->getManager();
-
-#if ICHOR_EXCEPTIONS_ENABLED
-        REQUIRE_THROWS(queue->pushEventInternal(0, nullptr));
-#endif
-
-        REQUIRE(queue->empty());
-        REQUIRE(queue->size() == 0);
-        REQUIRE(!queue->shouldQuit());
-
-#if ICHOR_EXCEPTIONS_ENABLED
-        REQUIRE_NOTHROW(queue->pushEventInternal(10, std::make_unique<TestEvent>(0, ServiceIdType{0}, 10)));
-#else
-        queue->pushEventInternal(10, std::make_unique<TestEvent>(0, ServiceIdType{0}, 10));
+        queue->pushEventInternal(std::make_unique<TestEvent>(0, ServiceIdType{0}, Deadline::fromNow(1ms)));
 #endif
 
         REQUIRE(!queue->empty());
@@ -161,7 +133,7 @@ TEST_CASE("QueueTests") {
         Ichor::v1::Detail::_local_dm = &dm;
 
 #if ICHOR_EXCEPTIONS_ENABLED
-        REQUIRE_THROWS(queue->pushEventInternal(0, nullptr));
+        REQUIRE_THROWS(queue->pushEventInternal(nullptr));
         REQUIRE_THROWS(queue->empty());
         REQUIRE_THROWS(queue->size());
 #endif
@@ -224,7 +196,7 @@ TEST_CASE("QueueTests") {
 
         Ichor::v1::Detail::_local_dm = &dm;
 
-        // REQUIRE_THROWS(queue->pushEventInternal(0, nullptr));
+        // REQUIRE_THROWS(queue->pushEventInternal(nullptr));
         // REQUIRE_THROWS(queue->empty());
         // REQUIRE_THROWS(queue->size());
 
@@ -281,7 +253,7 @@ TEST_CASE("QueueTests") {
 
         Ichor::v1::Detail::_local_dm = &dm;
 
-//        REQUIRE_THROWS(queue->pushEventInternal(0, nullptr));
+//        REQUIRE_THROWS(queue->pushEventInternal(nullptr));
 //        REQUIRE_THROWS(queue->empty());
 //        REQUIRE_THROWS(queue->size());
 
@@ -726,31 +698,209 @@ TEST_CASE("QueueTests") {
 #endif
 }
 
-TEST_CASE("QueueTests: the PriorityQueue handles events with the same priority in the order they were pushed") {
-    auto queue = std::make_unique<PriorityQueue>();
-    auto &dm = queue->getManager();
-    std::vector<uint64_t> handled{};
-    constexpr uint64_t EVENTS = 64;
+namespace {
+    /// Runs test on a thread for every queue there is. A test pushes its events before it starts the queue, and one that quits.
+    void forEveryQueue(std::function<void(IEventQueue &)> const &test) {
+        auto const run = [&test](std::string_view name, std::function<void(std::function<void(IEventQueue &)> const &)> const &withQueue) {
+            INFO(name);
+            std::thread t([&]() {
+                withQueue([&test](IEventQueue &queue) {
+                    Ichor::v1::Detail::_local_dm = &queue.getManager();
+                    test(queue);
+                });
+                Ichor::v1::Detail::_local_dm = nullptr;
+            });
+            t.join();
+        };
 
-    std::thread t([&]() {
-        Ichor::v1::Detail::_local_dm = &dm;
-        // Mixed with other priorities, which move events with the same priority around in the heap
+        run("PriorityQueue", [](auto const &fn) {
+            PriorityQueue queue{};
+            fn(queue);
+        });
+#ifdef ICHOR_USE_LIBURING
+        run("IOUringQueue", [](auto const &fn) {
+            auto queue = std::make_unique<IOUringQueue>(10, 10'000);
+            REQUIRE(queue->createEventLoop());
+            fn(*queue);
+        });
+#endif
+#ifdef ICHOR_USE_SDEVENT
+        run("SdeventQueue", [](auto const &fn) {
+            auto queue = std::make_unique<SdeventQueue>();
+            auto *loop = queue->createEventLoop();
+            fn(*queue);
+            REQUIRE(sd_event_get_state(loop) == SD_EVENT_FINISHED);
+        });
+#endif
+#ifdef ICHOR_USE_BOOST_BEAST
+        run("BoostAsioQueue", [](auto const &fn) {
+            BoostAsioQueue queue{};
+            fn(queue);
+        });
+#endif
+    }
+
+    /// start() of an SdeventQueue only prepares it, its event loop is run by the user
+    void runQueue(IEventQueue &queue) {
+        queue.start(DoNotCaptureSigInt);
+#ifdef ICHOR_USE_SDEVENT
+        if(queue.get_queue_name_hash() == typeNameHash<SdeventQueue>()) {
+            sd_event_loop(static_cast<SdeventQueue &>(queue).getLoop());
+        }
+#endif
+    }
+
+}
+
+TEST_CASE("QueueTests: queues handle the event with the earliest deadline first") {
+    forEveryQueue([](IEventQueue &queue) {
+        std::vector<std::string_view> handled{};
+        auto const push = [&](RelativeDeadline deadline, std::string_view name) {
+            queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, deadline, [&handled, name]() {
+                handled.push_back(name);
+            });
+        };
+
+        push(NO_DEADLINE, "none");
+        push(1s, "1s");
+        queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+            handled.push_back("default");
+        });
+        push(50ms, "50ms");
+        // What it pushes is ordered with what is already there
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10ms, [&]() {
+            handled.push_back("10ms");
+            push(1ms, "1ms, pushed while handling 10ms");
+            push(500ms, "500ms, pushed while handling 10ms");
+        });
+        // Already late. No difference with the others, other than that it goes first.
+        push(-1s, "late");
+        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
+        // After the QuitEvent, not before everything because of an overflow
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, Deadline::fromNow(NO_DEADLINE), [&]() {
+            handled.push_back("none 2");
+        });
+        runQueue(queue);
+
+        std::vector<std::string_view> const expected{"late", "10ms", "1ms, pushed while handling 10ms", "50ms", "default", "500ms, pushed while handling 10ms", "1s"};
+        REQUIRE(handled == expected);
+    });
+}
+
+TEST_CASE("QueueTests: queues handle events with the same deadline in the order they were pushed") {
+    forEveryQueue([](IEventQueue &queue) {
+        std::vector<uint64_t> handled{};
+        std::vector<uint64_t> expected{};
+        constexpr uint64_t EVENTS = 64;
+        auto const now = std::chrono::steady_clock::now();
+        auto const deadline = Deadline::after(now, 10ms);
+
+        // Mixed with other deadlines, which move events with the same deadline around in the heap
         for(uint64_t i = 0; i < EVENTS; i++) {
-            queue->pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 1, [&handled, i]() {
+            expected.push_back(i);
+            queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, deadline, [&handled, i]() {
                 handled.push_back(i);
             });
-            queue->pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 2 + (i % 3), []() {});
+            queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, Deadline::after(now, std::chrono::milliseconds(20 + i % 3)), []() {});
         }
-        queue->pushPrioritisedEvent<QuitEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 10);
-        queue->start(CaptureSigInt);
-    });
+        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
+        runQueue(queue);
 
+        REQUIRE(handled == expected);
+    });
+}
+
+TEST_CASE("QueueTests: queues order events of other threads by deadline too") {
+    forEveryQueue([](IEventQueue &queue) {
+#ifdef ICHOR_USE_LIBURING
+        if(queue.get_queue_name_hash() == typeNameHash<IOUringQueue>()) {
+            auto version = Ichor::v1::kernelVersion();
+            if(!version || *version < Version{.major=5, .minor=18, .patch=0}) {
+                return; // pushing events from other threads requires kernel 5.18
+            }
+        }
+#endif
+        std::vector<int> handled{};
+        std::thread other{};
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1s, [&]() { handled.push_back(3); });
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1ms, [&]() {
+            other = std::thread([&]() {
+                queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 2s, [&]() { handled.push_back(4); });
+                queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 500ms, [&]() { handled.push_back(2); });
+                queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 100ms, [&]() { handled.push_back(1); });
+                queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
+            });
+            other.join();
+        });
+        runQueue(queue);
+
+        REQUIRE(handled == std::vector<int>{1, 2, 3, 4});
+    });
+}
+
+TEST_CASE("QueueTests: coroutines keep the deadline of the event they handle") {
+    forEveryQueue([](IEventQueue &queue) {
+        std::vector<int> handled{};
+        queue.pushEventWithDeadline<RunFunctionEventAsync>(ServiceIdType{0}, 1s, [&]() -> AsyncGenerator<IchorBehaviour> {
+            handled.push_back(2);
+            // Continues in a new event. That is behind what is due before the event of this coroutine, before what is due after it.
+            queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10ms, [&]() { handled.push_back(3); });
+            co_yield {};
+            handled.push_back(4);
+            co_return {};
+        });
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 500ms, [&]() { handled.push_back(1); });
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10s, [&]() { handled.push_back(5); });
+        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
+        runQueue(queue);
+
+        REQUIRE(handled == std::vector<int>{1, 2, 3, 4, 5});
+    });
+}
+
+#ifdef ICHOR_USE_LIBURING
+TEST_CASE("QueueTests: the IOUringQueue handles completions while there are always events to handle") {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point submitted{};
+    Clock::time_point completed{};
+    std::thread t([&]() {
+        auto queue = std::make_unique<IOUringQueue>(10, 10'000);
+        REQUIRE(queue->createEventLoop());
+        Ichor::v1::Detail::_local_dm = &queue->getManager();
+        __kernel_timespec ts{.tv_sec = 0, .tv_nsec = 20'000'000};
+
+        std::function<void()> const busy = [&]() {
+            if(completed == Clock::time_point{} && Clock::now() - submitted < 5s) {
+                queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 0ms, [&]() { busy(); });
+                return;
+            }
+            queue->pushEvent<QuitEvent>(ServiceIdType{0});
+        };
+        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+            auto *sqe = queue->getSqeWithData(ServiceIdType{0}, [&](io_uring_cqe *) {
+                completed = Clock::now();
+            });
+            io_uring_prep_timeout(sqe, &ts, 0, 0);
+            submitted = Clock::now();
+            busy();
+        });
+        queue->start(DoNotCaptureSigInt);
+    });
     t.join();
 
-    std::vector<uint64_t> expected{};
-    expected.reserve(EVENTS);
-    for(uint64_t i = 0; i < EVENTS; i++) {
-        expected.push_back(i);
-    }
-    REQUIRE(handled == expected);
+    REQUIRE(completed != Clock::time_point{});
+    REQUIRE(completed - submitted >= 20ms);
+    // Normally well within a millisecond of it, but the machine can be busy
+    REQUIRE(completed - submitted < 1s);
+}
+#endif
+
+TEST_CASE("QueueTests: deadlines don't overflow") {
+    auto const now = std::chrono::steady_clock::now();
+    using TimePoint = std::chrono::steady_clock::time_point;
+
+    REQUIRE(Deadline::after(now, 5ms).at == now + 5ms);
+    REQUIRE(Deadline::after(now, 5ms).relative == 5ms);
+    REQUIRE(Deadline::after(now, NO_DEADLINE).at == TimePoint::max());
+    REQUIRE(Deadline::after(now, RelativeDeadline::min()).at < now);
 }

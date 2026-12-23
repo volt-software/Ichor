@@ -85,8 +85,8 @@ namespace {
 
         tl::optional<ServiceIdType> createFor(v1::AlwaysNull<IThing*>, FactoryRequest const &req) {
             ServiceIdType id = _stuck ?
-                GetThreadLocalManager().createServiceManager<StuckThing, IThing>(Properties{}, req.priority)->getServiceId() :
-                GetThreadLocalManager().createServiceManager<Thing, IThing>(Properties{}, req.priority)->getServiceId();
+                GetThreadLocalManager().createServiceManager<StuckThing, IThing>(Properties{}, req.deadline)->getServiceId() :
+                GetThreadLocalManager().createServiceManager<Thing, IThing>(Properties{}, req.deadline)->getServiceId();
             _created->push_back(id);
             return id;
         }

@@ -7,7 +7,7 @@ extern std::unique_ptr<Ichor::AsyncManualResetEvent> testEvt;
 extern std::atomic<uint64_t> evtGate;
 
 struct CustomDoWorkEvent final : public Event {
-    constexpr CustomDoWorkEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept : Event(_id, _originatingService, _priority) {}
+    constexpr CustomDoWorkEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept : Event(_id, _originatingService, _deadline) {}
     constexpr ~CustomDoWorkEvent() final = default;
 
     [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -53,7 +53,7 @@ struct AsyncBroadcastService final : public IAsyncBroadcastService, public Advan
     }
 
     [[nodiscard]] Task<void> postEvent() noexcept final {
-        co_await GetThreadLocalManager().pushPrioritisedEventAsync<CustomDoWorkEvent>(getServiceId(), 100, false);
+        co_await GetThreadLocalManager().pushEventWithDeadlineAsync<CustomDoWorkEvent>(getServiceId(), std::chrono::milliseconds(10), false);
         _finishedPosts++;
         co_return;
     }

@@ -1,7 +1,7 @@
 #include <ichor/DependencyManager.h>
 
 void Ichor::DependencyManager::handleEvent(DependencyRequestEvent &evt, ProcessEventContext &ctx) {
-    INTERNAL_DEBUG("DependencyRequestEvent {} {} {} {}", evt.id, evt.priority, evt.originatingService, evt.dependency.getInterfaceName());
+    INTERNAL_DEBUG("DependencyRequestEvent {} {} {} {}", evt.id, evt.deadline.relative.count(), evt.originatingService, evt.dependency.getInterfaceName());
 
     v1::ReferenceCountedPointer<Event> refEvt;
     // By index, looking the trackers up again after each one: a tracker or a service a factory starts can register trackers
@@ -13,13 +13,13 @@ void Ichor::DependencyManager::handleEvent(DependencyRequestEvent &evt, ProcessE
         DependencyTrackerInfo const &info = trackers->second[i];
 
         if(info.factory != nullptr) {
-            handleFactoryRequest(info, evt.originatingService, evt.priority, evt.dependency, evt.properties);
+            handleFactoryRequest(info, evt.originatingService, evt.deadline.relative, evt.dependency, evt.properties);
             continue;
         }
 
         auto gen = info.trackFunc(evt);
         gen.set_service_id(info.svcId);
-        gen.set_priority(evt.priority);
+        gen.set_deadline(evt.deadline);
         auto it = gen.begin();
 
         if(!it.get_finished()) {

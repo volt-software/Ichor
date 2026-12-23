@@ -9,6 +9,7 @@
 
 #include <ichor/Assert.h>
 #include <ichor/CoreTypes.h>
+#include <ichor/Deadline.h>
 #include <coroutine>
 #include <cassert>
 #include <functional>
@@ -114,12 +115,13 @@ namespace Ichor::v1::Detail {
             return _id;
         }
 
-        [[nodiscard]] constexpr uint64_t get_priority() const noexcept {
-            return _priority;
+        [[nodiscard]] constexpr Deadline get_deadline() const noexcept {
+            return _deadline;
         }
 
-        constexpr void set_priority(uint64_t priority) noexcept {
-            _priority = priority;
+        /// Also what continuing the coroutine has as deadline: waiting for something doesn't make what it does less urgent
+        constexpr void set_deadline(Deadline deadline) noexcept {
+            _deadline = deadline;
         }
 
         [[nodiscard]] ICHOR_CONSTEXPR_VECTOR const ServiceIdType &get_service_id() const noexcept {
@@ -141,6 +143,11 @@ namespace Ichor::v1::Detail {
 #endif
 
     protected:
+        /// Deadline of the event that continues this coroutine. Generators that something other than an event runs don't have one of their own.
+        [[nodiscard]] Deadline continuation_deadline() const noexcept {
+            return _deadline == Deadline{} ? Deadline::fromNow(INTERNAL_DEPENDENCY_DEADLINE) : _deadline;
+        }
+
         constexpr AsyncGeneratorYieldOperation internal_yield_value() noexcept;
         void terminate_if_on_wrong_thread() const noexcept;
 
@@ -154,7 +161,7 @@ namespace Ichor::v1::Detail {
         state _state{state::value_ready_producer_suspended};
         std::coroutine_handle<> _consumerCoroutine;
         uint64_t _id{_idCounter++};
-        uint64_t _priority{100}; // TODO: use INTERNAL_DEPENDENCY_EVENT_PRIORITY by refactoring headers
+        Deadline _deadline{}; // of what it is run for, see continuation_deadline()
 #ifdef ICHOR_HAVE_STD_STACKTRACE
         std::stacktrace _trace;
 #endif

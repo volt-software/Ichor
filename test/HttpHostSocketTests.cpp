@@ -193,12 +193,12 @@ TEST_CASE("HttpHostSocketTests") {
         loopState.notify_one();
         auto &dm = queue->getManager();
         Ichor::v1::Detail::_local_dm = &dm;
-        uint64_t priorityToEnsureHostStartingFirst = 51;
-        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, priorityToEnsureHostStartingFirst);
-        dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>({}, priorityToEnsureHostStartingFirst);
-        dm.createServiceManager<TFFIMPL>(Properties{}, priorityToEnsureHostStartingFirst);
-        dm.createServiceManager<ChronoClock, IClock>(Properties{}, priorityToEnsureHostStartingFirst);
-        dm.createServiceManager<HOSTIMPL, IHostService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(port)}}, priorityToEnsureHostStartingFirst);
+        Ichor::RelativeDeadline deadlineToEnsureHostStartingFirst = std::chrono::milliseconds(1);
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, deadlineToEnsureHostStartingFirst);
+        dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>({}, deadlineToEnsureHostStartingFirst);
+        dm.createServiceManager<TFFIMPL>(Properties{}, deadlineToEnsureHostStartingFirst);
+        dm.createServiceManager<ChronoClock, IClock>(Properties{}, deadlineToEnsureHostStartingFirst);
+        dm.createServiceManager<HOSTIMPL, IHostService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(port)}}, deadlineToEnsureHostStartingFirst);
         dm.createServiceManager<HttpHostService, IHttpHostService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(port)},
                                                                               {"IdleTimeoutMs", Ichor::v1::make_any<uint64_t>(300ULL)}, {"RequestTimeoutMs", Ichor::v1::make_any<uint64_t>(300ULL)},
                                                                               {"LingerTimeoutMs", Ichor::v1::make_any<uint64_t>(2'000ULL)}});

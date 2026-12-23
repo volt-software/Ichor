@@ -25,8 +25,8 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::Boost::v1::WsHostServi
         co_return tl::unexpected(StartError::FAILED);
     }
 
-    if(auto propIt = getProperties().find("Priority"); propIt != getProperties().end()) {
-        _priority = Ichor::v1::any_cast<uint64_t>(propIt->second);
+    if(auto propIt = getProperties().find("Deadline"); propIt != getProperties().end()) {
+        _deadline = Ichor::v1::any_cast<RelativeDeadline>(propIt->second);
     }
     if(auto propIt = getProperties().find("NoDelay"); propIt != getProperties().end()) {
         _tcpNoDelay = Ichor::v1::any_cast<bool>(propIt->second);
@@ -116,17 +116,17 @@ Ichor::AsyncGenerator<Ichor::IchorBehaviour> Ichor::Boost::v1::WsHostService::ha
     co_return {};
 }
 
-void Ichor::Boost::v1::WsHostService::setPriority(uint64_t priority) {
-    _priority = priority;
+void Ichor::Boost::v1::WsHostService::setDeadline(RelativeDeadline deadline) {
+    _deadline = deadline;
 }
 
-uint64_t Ichor::Boost::v1::WsHostService::getPriority() {
-    return _priority;
+Ichor::RelativeDeadline Ichor::Boost::v1::WsHostService::getDeadline() {
+    return _deadline;
 }
 
 void Ichor::Boost::v1::WsHostService::fail(beast::error_code ec, const char *what) {
     ICHOR_LOG_ERROR(_logger, "Boost.BEAST fail: {}, {}", what, ec.message());
-    _queue->pushPrioritisedEvent<StopServiceEvent>(getServiceId(), _priority, getServiceId());
+    _queue->pushEventWithDeadline<StopServiceEvent>(getServiceId(), _deadline, getServiceId());
     INTERNAL_DEBUG("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! _startStopEvent set {}", getServiceId());
     _startStopEvent.set();
 }
@@ -170,7 +170,7 @@ void Ichor::Boost::v1::WsHostService::listen(tcp::endpoint const &endpoint, net:
 
         socket.set_option(tcp::no_delay(_tcpNoDelay));
 
-        _queue->pushPrioritisedEvent<Ichor::v1::NewWsConnectionEvent>(getServiceId(), _priority, std::make_shared<websocket::stream<beast::tcp_stream>>(std::move(socket)));
+        _queue->pushEventWithDeadline<Ichor::v1::NewWsConnectionEvent>(getServiceId(), _deadline, std::make_shared<websocket::stream<beast::tcp_stream>>(std::move(socket)));
     }
 
     INTERNAL_DEBUG("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! push2 {}", getServiceId());

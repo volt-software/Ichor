@@ -79,7 +79,7 @@ struct CheckMixService final : public ICountService, public AdvancedService<Chec
 
         if(existing != end(_services)) {
             REQUIRE(existing->second.isvc->getServiceId() == isvc.getServiceId());
-            REQUIRE(existing->second.isvc->getServicePriority() == isvc.getServicePriority());
+            REQUIRE(existing->second.isvc->getServiceDeadline() == isvc.getServiceDeadline());
             REQUIRE(existing->second.isvc == &isvc);
 
             auto existingMixTwo = std::get<Ichor::ScopedServiceProxy<IMixTwo*>>(existing->second.iface);
@@ -105,7 +105,7 @@ struct CheckMixService final : public ICountService, public AdvancedService<Chec
 
         if(existing != end(_services)) {
             REQUIRE(existing->second.isvc->getServiceId() == isvc.getServiceId());
-            REQUIRE(existing->second.isvc->getServicePriority() == isvc.getServicePriority());
+            REQUIRE(existing->second.isvc->getServiceDeadline() == isvc.getServiceDeadline());
             REQUIRE(existing->second.isvc == &isvc);
 
             auto existingMixOne = std::get<Ichor::ScopedServiceProxy<IMixOne*>>(existing->second.iface);

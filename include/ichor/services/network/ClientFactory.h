@@ -27,7 +27,7 @@ namespace Ichor::v1 {
             ICHOR_LOG_TRACE(_logger, "Creating new connection {}", count.value);
 
             // Ichor removes it together with requestingSvc
-            auto connection = GetThreadLocalManager().template createServiceManagerFor<NetworkType, NetworkInterfaceType>(requestingSvc->getServiceId(), std::move(properties), requestingSvc->getServicePriority());
+            auto connection = GetThreadLocalManager().template createServiceManagerFor<NetworkType, NetworkInterfaceType>(requestingSvc->getServiceId(), std::move(properties), requestingSvc->getServiceDeadline());
             _connections.emplace(count, Connection{.requester = requestingSvc->getServiceId(), .service = connection->getServiceId()});
             return count;
         }
@@ -78,7 +78,7 @@ namespace Ichor::v1 {
             ICHOR_LOG_TRACE(_logger, "{} creating {} for {}", typeName<ClientFactory<NetworkType, NetworkInterfaceType>>(), typeName<NetworkInterfaceType>(), req.requester);
             auto newProps = *req.properties.value();
 
-            return GetThreadLocalManager().template createServiceManager<NetworkType, NetworkInterfaceType>(std::move(newProps), req.priority)->getServiceId();
+            return GetThreadLocalManager().template createServiceManager<NetworkType, NetworkInterfaceType>(std::move(newProps), req.deadline)->getServiceId();
         }
 
         /// Ichor removes the connections of createNewConnection() together with their requester, forget those every now and then

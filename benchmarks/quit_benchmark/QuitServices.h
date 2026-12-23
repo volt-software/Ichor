@@ -76,11 +76,11 @@ struct QuitBenchmarkStateRef {
     QuitBenchmarkState *state;
 };
 
-/// Quits, and releases the coroutines waiting on the gate after everything that the QuitEvent causes with a higher priority
+/// Quits, and releases the coroutines waiting on the gate after everything that the QuitEvent causes with an earlier deadline
 inline void quitAndOpenGate(QuitBenchmarkState &state) {
     auto &queue = GetThreadLocalEventQueue();
     queue.pushEvent<QuitEvent>(ServiceIdType{0});
-    queue.pushPrioritisedEvent<RunFunctionEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 2, [&state]() {
+    queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, DEFAULT_DEADLINE + std::chrono::milliseconds(20), [&state]() {
         state.gate.set();
     });
 }
@@ -182,7 +182,7 @@ private:
 
         if(++_state->started == _state->services) {
             // After the RunFunctionEventAsyncs of every worker
-            queue.pushPrioritisedEvent<RunFunctionEvent>(getServiceId(), INTERNAL_EVENT_PRIORITY + 1, [state = _state]() {
+            queue.pushEventWithDeadline<RunFunctionEvent>(getServiceId(), DEFAULT_DEADLINE + std::chrono::milliseconds(10), [state = _state]() {
                 state->measureStart = std::chrono::steady_clock::now();
                 quitAndOpenGate(*state);
             });
@@ -213,7 +213,7 @@ private:
         for(uint64_t i = 0; i < _state->coroutinesPerService; i++) {
             GetThreadLocalEventQueue().pushEvent<RunFunctionEventAsync>(getServiceId(), [this]() -> AsyncGenerator<IchorBehaviour> {
                 // After the RunFunctionEventAsyncs of every service
-                co_await GetThreadLocalManager().pushPrioritisedEventAsync<RunFunctionEvent>(getServiceId(), INTERNAL_EVENT_PRIORITY + 1, true, []() {});
+                co_await GetThreadLocalManager().pushEventWithDeadlineAsync<RunFunctionEvent>(getServiceId(), DEFAULT_DEADLINE + std::chrono::milliseconds(10), true, []() {});
                 if(++_state->finished == _state->services * _state->coroutinesPerService) {
                     GetThreadLocalEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
                 }
@@ -237,11 +237,11 @@ public:
 private:
     Task<tl::expected<void, Ichor::StartError>> start() final {
         for(uint64_t i = 0; i < _state->coroutinesPerService; i++) {
-            // Before what the checks measure, which starts at INTERNAL_EVENT_PRIORITY
-            GetThreadLocalEventQueue().pushPrioritisedEvent<RunFunctionEventAsync>(this->getServiceId(), INTERNAL_EVENT_PRIORITY - 1, [this]() -> AsyncGenerator<IchorBehaviour> {
+            // Before what the checks measure, which starts at DEFAULT_DEADLINE
+            GetThreadLocalEventQueue().pushEventWithDeadline<RunFunctionEventAsync>(this->getServiceId(), DEFAULT_DEADLINE - std::chrono::milliseconds(10), [this]() -> AsyncGenerator<IchorBehaviour> {
                 if constexpr (Awaiting) {
                     // After everything else, so it is in flight until the end
-                    co_await GetThreadLocalManager().pushPrioritisedEventAsync<RunFunctionEvent>(this->getServiceId(), INTERNAL_EVENT_PRIORITY + 10, false, []() {});
+                    co_await GetThreadLocalManager().pushEventWithDeadlineAsync<RunFunctionEvent>(this->getServiceId(), DEFAULT_DEADLINE + std::chrono::milliseconds(100), false, []() {});
                 } else {
                     co_await _state->gate;
                 }
@@ -278,12 +278,12 @@ private:
         auto &queue = GetThreadLocalEventQueue();
         if(_startCount == 0) {
             // After the coroutines of the ParkingService are suspended
-            queue.pushPrioritisedEvent<RunFunctionEvent>(getServiceId(), INTERNAL_EVENT_PRIORITY, [this]() {
+            queue.pushEventWithDeadline<RunFunctionEvent>(getServiceId(), DEFAULT_DEADLINE, [this]() {
                 _state->measureStart = std::chrono::steady_clock::now();
-                GetThreadLocalEventQueue().pushPrioritisedEvent<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, _state->cycledServiceId);
+                GetThreadLocalEventQueue().pushEventWithDeadline<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, _state->cycledServiceId);
             });
         } else if(_startCount < _state->cycles) {
-            queue.pushPrioritisedEvent<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, _state->cycledServiceId);
+            queue.pushEventWithDeadline<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, _state->cycledServiceId);
         } else {
             _state->measureEnd = std::chrono::steady_clock::now();
             quitAndOpenGate(*_state);
@@ -326,7 +326,7 @@ private:
             if(_state->started++ == 0) {
                 _state->measureStart = std::chrono::steady_clock::now();
             }
-            co_await GetThreadLocalManager().pushPrioritisedEventAsync<RunFunctionEvent>(getServiceId(), INTERNAL_EVENT_PRIORITY + 1, true, []() {});
+            co_await GetThreadLocalManager().pushEventWithDeadlineAsync<RunFunctionEvent>(getServiceId(), DEFAULT_DEADLINE + std::chrono::milliseconds(10), true, []() {});
             if(++_state->finished == _state->services) {
                 _state->measureEnd = std::chrono::steady_clock::now();
                 quitAndOpenGate(*_state);

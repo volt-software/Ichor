@@ -37,7 +37,7 @@ namespace Ichor {
         /// \return
         virtual DependencyManager& getManager() = 0;
 
-        /// Thread-safe. Push event into event loop with the default priority (1000)
+        /// Thread-safe. Push event into event loop, to be handled within DEFAULT_DEADLINE (100 ms)
         /// \tparam EventT Type of event to push, has to derive from Event
         /// \tparam Args auto-deducible arguments for EventT constructor
         /// \param originatingServiceId service that is pushing the event
@@ -48,30 +48,41 @@ namespace Ichor {
         requires Derived<EventT, Event>
 #endif
         uint64_t pushEvent(ServiceIdType originatingServiceId, Args&&... args) {
-            static_assert(EventT::TYPE == typeNameHash<EventT>(), "Event typeNameHash wrong");
-            static_assert(EventT::NAME == typeName<EventT>(), "Event typeName wrong");
-
-            uint64_t eventId = getNextEventId();
-            pushEventInternal(INTERNAL_EVENT_PRIORITY, std::unique_ptr<Event>{new EventT(eventId, originatingServiceId, INTERNAL_EVENT_PRIORITY, std::forward<Args>(args)...)});
-            return eventId;
+            return pushEventWithDeadline<EventT>(originatingServiceId, Deadline::fromNow(DEFAULT_DEADLINE), std::forward<Args>(args)...);
         }
 
-        /// Thread-safe. Push event into event loop with specified priority
+        /// Thread-safe. Push event into event loop, to be handled within the specified time. Events with an earlier deadline are handled first.
         /// \tparam EventT Type of event to push, has to derive from Event
         /// \tparam Args auto-deducible arguments for EventT constructor
         /// \param originatingServiceId service that is pushing the event
+        /// \param deadline how long from now the event should be handled, e.g. 5ms
         /// \param args arguments for EventT constructor
         /// \return event id (can be used in completion/error handlers)
         template <typename EventT, typename... Args>
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
         requires Derived<EventT, Event>
 #endif
-        uint64_t pushPrioritisedEvent(ServiceIdType originatingServiceId, uint64_t priority, Args&&... args) {
+        uint64_t pushEventWithDeadline(ServiceIdType originatingServiceId, RelativeDeadline deadline, Args&&... args) {
+            return pushEventWithDeadline<EventT>(originatingServiceId, Deadline::fromNow(deadline), std::forward<Args>(args)...);
+        }
+
+        /// Thread-safe. Push event into event loop with the specified absolute deadline, e.g. that of the event that this one is a part of handling
+        /// \tparam EventT Type of event to push, has to derive from Event
+        /// \tparam Args auto-deducible arguments for EventT constructor
+        /// \param originatingServiceId service that is pushing the event
+        /// \param deadline when the event should be handled
+        /// \param args arguments for EventT constructor
+        /// \return event id (can be used in completion/error handlers)
+        template <typename EventT, typename... Args>
+#if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32)) || defined(__CYGWIN__)
+        requires Derived<EventT, Event>
+#endif
+        uint64_t pushEventWithDeadline(ServiceIdType originatingServiceId, Deadline deadline, Args&&... args) {
             static_assert(EventT::TYPE == typeNameHash<EventT>(), "Event typeNameHash wrong");
             static_assert(EventT::NAME == typeName<EventT>(), "Event typeName wrong");
 
             uint64_t eventId = getNextEventId();
-            pushEventInternal(priority, std::unique_ptr<Event>{new EventT(eventId, originatingServiceId, priority, std::forward<Args>(args)...)});
+            pushEventInternal(std::unique_ptr<Event>{new EventT(eventId, originatingServiceId, deadline, std::forward<Args>(args)...)});
             return eventId;
         }
 
@@ -85,7 +96,7 @@ namespace Ichor {
         friend class DependencyManager;
         [[nodiscard]] virtual bool shouldQuit() = 0;
         virtual void quit() = 0;
-        virtual void pushEventInternal(uint64_t priority, std::unique_ptr<Event> &&event) = 0;
+        virtual void pushEventInternal(std::unique_ptr<Event> &&event) = 0;
 
         std::atomic<uint64_t> _eventIdCounter{0};
     };

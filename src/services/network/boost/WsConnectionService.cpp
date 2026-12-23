@@ -41,8 +41,8 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::Boost::v1::WsConnectio
 
     _quit = false;
 
-    if(auto propIt = AdvancedService<WsConnectionService<InterfaceT>>::getProperties().find("Priority"); propIt != AdvancedService<WsConnectionService<InterfaceT>>::getProperties().end()) {
-        _priority = Ichor::v1::any_cast<uint64_t>(propIt->second);
+    if(auto propIt = AdvancedService<WsConnectionService<InterfaceT>>::getProperties().find("Deadline"); propIt != AdvancedService<WsConnectionService<InterfaceT>>::getProperties().end()) {
+        _deadline = Ichor::v1::any_cast<RelativeDeadline>(propIt->second);
     }
 
     _strand = std::make_unique<net::strand<net::io_context::executor_type>>(_queue->getContext().get_executor());
@@ -163,7 +163,7 @@ Ichor::Task<tl::expected<void, Ichor::v1::IOError>> Ichor::Boost::v1::WsConnecti
 
             ScopeGuard const coroutineGuard{[this, event = next.evt]() {
                 // use service id 0 to ensure event gets run, even if service is stopped. Otherwise, the coroutine will never complete.
-                // Similarly, use priority 0 to ensure these events run before any dependency changes, otherwise the service might be destroyed
+                // Similarly, use a deadline of 0 to ensure these events run before any dependency changes, otherwise the service might be destroyed
                 // before we can finish all the coroutines.
                 event->set();
                 _outbox.pop_front();
@@ -223,7 +223,7 @@ Ichor::Task<tl::expected<void, Ichor::v1::IOError>> Ichor::Boost::v1::WsConnecti
 
             ScopeGuard const coroutineGuard{[this, event = next.evt]() {
                 // use service id 0 to ensure event gets run, even if service is stopped. Otherwise, the coroutine will never complete.
-                // Similarly, use priority 0 to ensure these events run before any dependency changes, otherwise the service might be destroyed
+                // Similarly, use a deadline of 0 to ensure these events run before any dependency changes, otherwise the service might be destroyed
                 // before we can finish all the coroutines.
                 event->set();
                 _outbox.pop_front();
@@ -253,13 +253,13 @@ Ichor::Task<tl::expected<void, Ichor::v1::IOError>> Ichor::Boost::v1::WsConnecti
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
-void Ichor::Boost::v1::WsConnectionService<InterfaceT>::setPriority(uint64_t priority) {
-    _priority = priority;
+void Ichor::Boost::v1::WsConnectionService<InterfaceT>::setDeadline(RelativeDeadline deadline) {
+    _deadline = deadline;
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
-uint64_t Ichor::Boost::v1::WsConnectionService<InterfaceT>::getPriority() {
-    return _priority;
+Ichor::RelativeDeadline Ichor::Boost::v1::WsConnectionService<InterfaceT>::getDeadline() {
+    return _deadline;
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>

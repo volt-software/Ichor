@@ -27,7 +27,7 @@ public:
                     //simulate long task
                     std::this_thread::sleep_for(std::chrono::milliseconds(20));
                     ICHOR_LOG_INFO(_logger, "Timer {} completed 'long' task {} times", timer.getTimerId(), i);
-                    // schedule us again later in the event loop for the next iteration.
+                    // let the event loop handle everything that is more urgent, before going on with the next iteration.
                     co_yield {};
                 }
 
@@ -39,6 +39,15 @@ public:
                 co_return {};
             });
             timer.startTimer();
+
+            // Due sooner after expiring than the long task, so it runs in between the iterations of that one.
+            auto urgentTimer = timerFactory->createTimer();
+            urgentTimer.setChronoInterval(std::chrono::milliseconds(50));
+            urgentTimer.setDeadline(std::chrono::milliseconds(5));
+            urgentTimer.setCallback([this, urgentTimer]() {
+                ICHOR_LOG_INFO(_logger, "Timer {} completed urgent task", urgentTimer.getTimerId());
+            });
+            urgentTimer.startTimer();
     }
     UsingTimerService(const UsingTimerService&) = delete;
     UsingTimerService(UsingTimerService&&) = delete;

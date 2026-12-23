@@ -1,7 +1,7 @@
 #include <ichor/DependencyManager.h>
 
 void Ichor::DependencyManager::handleEvent(RemoveEventInterceptorEvent &evt, ProcessEventContext &) {
-    INTERNAL_DEBUG("RemoveEventInterceptorEvent {} {}", evt.id, evt.priority);
+    INTERNAL_DEBUG("RemoveEventInterceptorEvent {} {}", evt.id, evt.deadline.relative.count());
 
     // key.id = service id, key.type == event id
     auto const existingHandlers = _eventInterceptors.find(evt.eventType);

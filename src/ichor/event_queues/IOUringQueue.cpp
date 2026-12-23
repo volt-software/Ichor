@@ -333,6 +333,10 @@ namespace Ichor::v1::Detail {
         constexpr unsigned int CROSS_THREAD_RING_ENTRIES = 64;
         // user_data of the IORING_OP_MSG_RING completions that wake up a queue for events pushed from other threads. Never a valid Event*.
         constexpr uint64_t CROSS_THREAD_WAKEUP_DATA = 1;
+        // While there are events to handle, requests are submitted together after at most this many events or this long: a syscall for every event
+        // would cost more than most events do.
+        constexpr unsigned int MAX_EVENTS_BETWEEN_SUBMITS = 16;
+        constexpr std::chrono::microseconds MAX_TIME_BETWEEN_SUBMITS{50};
         constexpr unsigned int CQ_ENTRIES_MULTIPLIER = 4;
         constexpr unsigned int MAX_CQ_ENTRIES = 65536; // IORING_MAX_CQ_ENTRIES
 
@@ -430,6 +434,7 @@ namespace Ichor::v1::Detail {
     IOUringQueueBase::~IOUringQueueBase() {
         if(_initializedQueue.load(std::memory_order_acquire)) {
             stopDm();
+            _events.clear();
             TSAN_ANNOTATE_HAPPENS_AFTER(_eventQueuePtr);
             if(_eventQueue) {
                 io_uring_queue_exit(_eventQueue.get());
@@ -443,7 +448,7 @@ namespace Ichor::v1::Detail {
         }
     }
 
-    void IOUringQueueBase::pushEventInternal(uint64_t priority, std::unique_ptr<Event> &&event) {
+    void IOUringQueueBase::pushEventInternal(std::unique_ptr<Event> &&event) {
         if(!_initializedQueue.load(std::memory_order_acquire)) [[unlikely]] {
             fmt::println("IOUringQueue not initialized. Call createEventLoop or useEventLoop first.");
             std::terminate();
@@ -468,18 +473,15 @@ namespace Ichor::v1::Detail {
 
 
         _pendingEvents.fetch_add(1, std::memory_order_acq_rel);
-        Event *procEvent = event.release();
-//        fmt::println("pushEventInternal {} {}", procEvent->get_name(), reinterpret_cast<void*>(procEvent));
         if(std::this_thread::get_id() != _threadId) [[unlikely]] {
             if(_kernelVersion < v1::Version{.major=5, .minor=18, .patch=0}) [[unlikely]] {
                 fmt::println("Ignored previous warning about kernel too old for inserting events from other threads. Terminating.");
                 std::terminate();
             }
 
-            TSAN_ANNOTATE_HAPPENS_BEFORE(procEvent);
             {
                 std::scoped_lock const l{_crossThreadEventsMutex};
-                _crossThreadEvents.push_back(procEvent);
+                _crossThreadEvents.push_back(std::move(event));
             }
 
             if(_crossThreadWakeupPending.exchange(true, std::memory_order_acq_rel)) {
@@ -495,6 +497,7 @@ namespace Ichor::v1::Detail {
                     auto &ioq = static_cast<IOUringQueueBase&>(q);
                     auto sqe = ioq.getSqe();
                     io_uring_prep_msg_ring(sqe, _eventQueuePtr->ring_fd, 0, CROSS_THREAD_WAKEUP_DATA, 0);
+                    ioq._submitSoon = true;
                     return;
                 }
             }
@@ -533,30 +536,7 @@ namespace Ichor::v1::Detail {
             }
             io_uring_cqe_seen(&tempQueue.ring, cqe);
         } else {
-            auto *sqe = io_uring_get_sqe(_eventQueuePtr);
-
-            if(sqe == nullptr) {
-                auto ret = io_uring_submit_and_wait(_eventQueuePtr, 2);
-
-                if(ret < 0) {
-                    auto space = io_uring_sq_space_left(_eventQueuePtr);
-                    fmt::println("pushEventInternal() error waiting for available slots in ring {} {} {}", ret, _entriesCount, space);
-                    fmt::println("io_uring_submit_and_wait() failed, ret {}", -ret);
-                    std::terminate();
-                }
-
-                sqe = io_uring_get_sqe(_eventQueuePtr);
-                if(sqe == nullptr) {
-                    auto space = io_uring_sq_space_left(_eventQueuePtr);
-                    fmt::println("pushEventInternal() couldn't wait for available slots in ring {} {}", _entriesCount, space);
-                    std::terminate();
-                }
-            }
-
-            io_uring_prep_nop(sqe);
-            io_uring_sqe_set_data(sqe, procEvent);
-
-            submitIfNeeded();
+            _events.push(std::move(event));
         }
     }
 
@@ -595,7 +575,8 @@ namespace Ichor::v1::Detail {
         _eventQueuePtr = _eventQueue.get();
         io_uring_params p{};
         if(_kernelVersion >= v1::Version{.major=5, .minor=19, .patch=0}) {
-            p.flags |= IORING_SETUP_COOP_TASKRUN;
+            // The flag shows that there are completions to get while the queue is busy, see kernelHasCompletions()
+            p.flags |= IORING_SETUP_COOP_TASKRUN | IORING_SETUP_TASKRUN_FLAG;
         } else {
             fmt::println("IORING_SETUP_COOP_TASKRUN not supported, requires kernel >= 5.19.0, expect reduced performance.");
         }
@@ -725,85 +706,37 @@ namespace Ichor::v1::Detail {
             }
         }
 
+        // Without the flag there is no way to know whether there are completions to get
+        bool const mustPoll = (_eventQueuePtr->flags & IORING_SETUP_TASKRUN_FLAG) == 0;
+        unsigned int eventsSinceSubmit{};
+        std::chrono::steady_clock::time_point lastSubmit{};
         while(!shouldQuit()) [[likely]] {
-            io_uring_cqe *cqe{};
-            __kernel_timespec ts{};
-            ts.tv_nsec = _pollTimeoutNs;
-
-            auto space = io_uring_sq_space_left(_eventQueuePtr);
-#ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING
-            if(space < _entriesCount) {
-                beforeSubmitDebug(space);
+            bool const idle = _events.empty() && !_crossThreadWakeupPending.load(std::memory_order_acquire);
+            bool const waitedLong = eventsSinceSubmit >= MAX_EVENTS_BETWEEN_SUBMITS ||
+                    ((mustPoll || io_uring_sq_ready(_eventQueuePtr) > 0) && std::chrono::steady_clock::now() - lastSubmit >= MAX_TIME_BETWEEN_SUBMITS);
+            if(idle || _submitSoon || waitedLong || kernelHasCompletions()) {
+                enterKernel(idle);
+                eventsSinceSubmit = 0;
+                lastSubmit = std::chrono::steady_clock::now();
             }
-#endif
-            // Submit everything queued up while handling the previous batch and wait for new completions in one syscall
-            auto ret = io_uring_submit_and_wait_timeout(_eventQueuePtr, &cqe, 1, &ts, nullptr);
-//            fmt::println("io_uring_submit_and_wait_timeout {} {}", ret, reinterpret_cast<void*>(cqe));
-            if(ret < 0 && ret != -ETIME) [[unlikely]] {
-                if(ret == -EBADF) {
-                    fmt::println("io_uring_submit_and_wait_timeout() failed, ret {}. Did you create the event loop on the same thread as you started the queue?", -ret);
-                } else {
-                    fmt::println("io_uring_submit_and_wait_timeout() failed, ret {}", -ret);
-                }
-                std::terminate();
-            }
-            // The return value is not always the amount of submitted sqes (e.g. when a cqe was already available), so check that the kernel consumed everything instead.
-            if(auto spaceAfter = io_uring_sq_space_left(_eventQueuePtr); spaceAfter != _entriesCount) [[unlikely]] {
-                fmt::println("submit wrong amount2 {} {} {} {}", ret, _entriesCount, space, spaceAfter);
-#ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING
-                afterSubmitDebug(ret, space);
-#endif
-                std::terminate();
-            }
-
-            unsigned int handled{};
-            uint64_t finished{};
-            unsigned int head{};
-            io_uring_for_each_cqe(_eventQueuePtr, head, cqe) {
-                TSAN_ANNOTATE_HAPPENS_AFTER(cqe->user_data);
-                if(io_uring_cqe_get_data64(cqe) == CROSS_THREAD_WAKEUP_DATA) {
-                    // handled below, after this batch
-                    handled++;
-                    continue;
-                }
-                auto *evt = reinterpret_cast<Event *>(io_uring_cqe_get_data(cqe));
-                if(evt != nullptr) {
-//                    INTERNAL_IO_DEBUG("processing {}", evt->get_name());
-                    if(evt->get_type() == UringResponseEvent::TYPE) {
-                        auto *resEvt = static_cast<UringResponseEvent*>(evt);
-                        resEvt->fun(cqe);
-                        if((cqe->flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE) {
-                            releaseResponseEvent(resEvt);
-                            finished++;
-                        }
-//                        else {
-//                            fmt::println("F_MORE {}", evt->id);
-//                        }
-                    } else {
-                        std::unique_ptr<Event> uniqueEvt{evt};
-                        processEvent(uniqueEvt);
-                        // processEvent may take ownership of the event, in which case it is not finished yet
-                        if(uniqueEvt) {
-                            finished++;
-                        }
-                    }
-                }
-                handled++;
-            }
-            io_uring_cq_advance(_eventQueuePtr, handled);
+            handleCompletions();
             // Checked every iteration instead of only on a wake-up completion, so that events can't get stuck if a wake-up got lost.
             if(_crossThreadWakeupPending.load(std::memory_order_acquire)) {
-                finished += processCrossThreadEvents();
+                takeCrossThreadEvents();
             }
-            if(finished > 0) {
-                _pendingEvents.fetch_sub(finished, std::memory_order_acq_rel);
-            }
-
             shouldAddQuitEvent();
+
+            // One at a time: something more urgent can have come in while handling it
+            if(!_events.empty()) {
+                auto evt = _events.pop();
+                processEvent(evt);
+                _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
+                eventsSinceSubmit++;
+            }
         }
 
-        // The loop above only submits at the start of an iteration, so events pushed while handling the last batch are still in the
-        // submission queue. Submit them, so that the loop below reaps and de-allocates them.
+        // The loop above only submits every few events, so requests made while handling the last ones can still be in the submission queue.
+        // Submit them, so that the loop below reaps and de-allocates them.
         if(auto ret = io_uring_submit(_eventQueuePtr); ret < 0) [[unlikely]] {
             fmt::println("io_uring_submit() before final loop failed, ret {}", -ret);
             std::terminate();
@@ -851,19 +784,14 @@ namespace Ichor::v1::Detail {
                     handled++;
                     continue;
                 }
-                auto *evt = reinterpret_cast<Event *>(io_uring_cqe_get_data(cqe));
+                auto *evt = static_cast<UringResponseEvent*>(io_uring_cqe_get_data(cqe));
 //                fmt::println("last loop processing {}", evt->get_name());
                 if(evt != nullptr) {
-                    if(evt->get_type() == UringResponseEvent::TYPE) {
-                        if((cqe->flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE) {
-                            releaseResponseEvent(static_cast<UringResponseEvent*>(evt));
-                            _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
-                        } else {
-                            stillInFlight = true;
-                        }
-                    } else {
-                        delete evt;
+                    if((cqe->flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE) {
+                        releaseResponseEvent(evt);
                         _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
+                    } else {
+                        stillInFlight = true;
                     }
                 }
                 handled++;
@@ -879,15 +807,10 @@ namespace Ichor::v1::Detail {
             }
         }
 
-        {
-            // events pushed from other threads that weren't processed anymore
-            std::scoped_lock const l{_crossThreadEventsMutex};
-            for(auto *evt : _crossThreadEvents) {
-                delete evt;
-                _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
-            }
-            _crossThreadEvents.clear();
-        }
+        // Events that aren't handled anymore. shouldQuit() is true, so destroying them doesn't add new ones.
+        takeCrossThreadEvents();
+        _pendingEvents.fetch_sub(_events.size(), std::memory_order_acq_rel);
+        _events.clear();
 
         stopDm();
 
@@ -1049,32 +972,95 @@ namespace Ichor::v1::Detail {
         bool const shouldQuit = v1::Detail::sigintQuit.load(std::memory_order_acquire);
 
         if(shouldQuit && !_quitEventSent.load(std::memory_order_acquire)) {
-            pushEventInternal(INTERNAL_EVENT_PRIORITY, std::make_unique<QuitEvent>(getNextEventId(), ServiceIdType{0}, INTERNAL_EVENT_PRIORITY));
+            pushEventInternal(std::make_unique<QuitEvent>(getNextEventId(), ServiceIdType{0}, Deadline::fromNow(DEFAULT_DEADLINE)));
             _quitEventSent.store(true, std::memory_order_release);
             _whenQuitEventWasSent = std::chrono::steady_clock::now();
         }
     }
 
-    uint64_t IOUringQueueBase::processCrossThreadEvents() {
+    void IOUringQueueBase::takeCrossThreadEvents() {
         // Cleared before taking the events: a push after this sends a new wake-up, a push before it is taken below.
         _crossThreadWakeupPending.store(false, std::memory_order_release);
         {
             std::scoped_lock const l{_crossThreadEventsMutex};
-            std::swap(_crossThreadEvents, _crossThreadEventsProcessing);
+            std::swap(_crossThreadEvents, _crossThreadEventsTaken);
         }
 
+        for(auto &evt : _crossThreadEventsTaken) {
+            _events.push(std::move(evt));
+        }
+        _crossThreadEventsTaken.clear();
+    }
+
+    bool IOUringQueueBase::kernelHasCompletions() const noexcept {
+        return (IO_URING_READ_ONCE(*_eventQueuePtr->sq.kflags) & (IORING_SQ_TASKRUN | IORING_SQ_CQ_OVERFLOW)) != 0;
+    }
+
+    void IOUringQueueBase::enterKernel(bool wait) {
+        auto space = io_uring_sq_space_left(_eventQueuePtr);
+#ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING
+        if(space < _entriesCount) {
+            beforeSubmitDebug(space);
+        }
+#endif
+        int ret{};
+        if(wait) {
+            io_uring_cqe *cqe{};
+            __kernel_timespec ts{};
+            ts.tv_nsec = _pollTimeoutNs;
+            // Submit everything queued up while handling events and wait for new completions in one syscall
+            ret = io_uring_submit_and_wait_timeout(_eventQueuePtr, &cqe, 1, &ts, nullptr);
+        } else {
+            ret = io_uring_submit_and_get_events(_eventQueuePtr);
+        }
+        _submitSoon = false;
+        if(ret < 0 && ret != -ETIME) [[unlikely]] {
+            if(ret == -EBADF) {
+                fmt::println("entering io_uring failed, ret {}. Did you create the event loop on the same thread as you started the queue?", -ret);
+            } else {
+                fmt::println("entering io_uring failed, ret {}", -ret);
+            }
+            std::terminate();
+        }
+        // The return value is not always the amount of submitted sqes (e.g. when a cqe was already available), so check that the kernel consumed everything instead.
+        if(auto spaceAfter = io_uring_sq_space_left(_eventQueuePtr); spaceAfter != _entriesCount) [[unlikely]] {
+            fmt::println("submit wrong amount2 {} {} {} {}", ret, _entriesCount, space, spaceAfter);
+#ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING
+            afterSubmitDebug(ret, space);
+#endif
+            std::terminate();
+        }
+    }
+
+    void IOUringQueueBase::handleCompletions() {
+        unsigned int handled{};
         uint64_t finished{};
-        for(auto *evt : _crossThreadEventsProcessing) {
-            TSAN_ANNOTATE_HAPPENS_AFTER(evt);
-            std::unique_ptr<Event> uniqueEvt{evt};
-            processEvent(uniqueEvt);
-            // processEvent may take ownership of the event, in which case it is not finished yet
-            if(uniqueEvt) {
+        unsigned int head{};
+        io_uring_cqe *cqe{};
+        io_uring_for_each_cqe(_eventQueuePtr, head, cqe) {
+            TSAN_ANNOTATE_HAPPENS_AFTER(cqe->user_data);
+            handled++;
+            // The events of a wake-up are taken after this
+            if(io_uring_cqe_get_data64(cqe) == CROSS_THREAD_WAKEUP_DATA) {
+                continue;
+            }
+            auto *evt = static_cast<UringResponseEvent*>(io_uring_cqe_get_data(cqe));
+            if(evt == nullptr) {
+                continue;
+            }
+            evt->fun(cqe);
+            if((cqe->flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE) {
+                releaseResponseEvent(evt);
                 finished++;
             }
         }
-        _crossThreadEventsProcessing.clear();
-        return finished;
+        if(handled == 0) {
+            return;
+        }
+        io_uring_cq_advance(_eventQueuePtr, handled);
+        if(finished > 0) {
+            _pendingEvents.fetch_sub(finished, std::memory_order_acq_rel);
+        }
     }
 
     UringResponseEvent *IOUringQueueBase::acquireResponseEvent(ServiceIdType serviceId, UringCallback &&fun) noexcept {
@@ -1082,7 +1068,7 @@ namespace Ichor::v1::Detail {
         if(evt == nullptr) [[unlikely]] {
             // More requests in flight than pooled events (e.g. many open connections each with a pending recv), grow the pool.
             // Pending requests are not limited by the ring size, so this must not be fatal.
-            return _overflowResponseEvents.emplace_back(std::make_unique<UringResponseEvent>(getNextEventId(), serviceId, INTERNAL_EVENT_PRIORITY, std::move(fun))).get();
+            return _overflowResponseEvents.emplace_back(std::make_unique<UringResponseEvent>(getNextEventId(), serviceId, std::move(fun))).get();
         }
         _freeResponseEventsHead = evt->nextFree;
         if(_freeResponseEventsHead == nullptr) {
@@ -1090,7 +1076,7 @@ namespace Ichor::v1::Detail {
         }
         // Event has const members, so re-construct instead of assigning
         std::destroy_at(evt);
-        return std::construct_at(evt, getNextEventId(), serviceId, INTERNAL_EVENT_PRIORITY, std::move(fun));
+        return std::construct_at(evt, getNextEventId(), serviceId, std::move(fun));
     }
 
     void IOUringQueueBase::releaseResponseEvent(UringResponseEvent *evt) noexcept {

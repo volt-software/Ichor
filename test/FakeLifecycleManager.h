@@ -44,8 +44,8 @@ public:
     [[nodiscard]] ServiceIdType serviceId() const noexcept override {
         return ServiceIdType{0};
     }
-    [[nodiscard]] uint64_t getPriority() const noexcept override {
-        return 0;
+    [[nodiscard]] RelativeDeadline getDeadline() const noexcept override {
+        return DEFAULT_DEADLINE;
     }
     [[nodiscard]] ServiceState getServiceState() const noexcept override {
         return {};

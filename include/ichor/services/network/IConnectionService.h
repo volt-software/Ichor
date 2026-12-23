@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ichor/Deadline.h>
 #include <cstdint>
 #include <ichor/coroutines/Task.h>
 #include <ichor/stl/ErrnoUtils.h>
@@ -31,11 +32,11 @@ namespace Ichor::v1 {
 //        virtual tl::expected<void, IOError> sendCallback(std::vector<uint8_t>&& msg, std::function<void(tl::expected<void, IOError>)> cb) = 0;
 
         /**
-         * Sets priority with which to push incoming network events.
-         * @param priority
+         * Sets how soon incoming network events should be handled.
+         * @param deadline
          */
-        virtual void setPriority(uint64_t priority) = 0;
-        virtual uint64_t getPriority() = 0;
+        virtual void setDeadline(RelativeDeadline deadline) = 0;
+        virtual RelativeDeadline getDeadline() = 0;
 
         [[nodiscard]] virtual bool isClient() const noexcept = 0;
 

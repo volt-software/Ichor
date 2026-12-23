@@ -15,19 +15,19 @@ namespace Ichor {
         ~StopUsingDependencyService() final = default;
 
         Task<tl::expected<void, Ichor::StartError>> start() final {
-            GetThreadLocalEventQueue().pushPrioritisedEvent<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, getServiceId(), true);
+            GetThreadLocalEventQueue().pushEventWithDeadline<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, getServiceId(), true);
             co_return {};
         }
 
         Task<void> stop() final {
             // The dependency goes offline while this is suspended, the resume comes after that has been handled
-            GetThreadLocalEventQueue().pushPrioritisedEvent<StopServiceEvent>(getServiceId(), 50, _uselessServiceId, true);
-            GetThreadLocalEventQueue().pushPrioritisedEvent<RunFunctionEvent>(getServiceId(), 10'000, [this]() {
+            GetThreadLocalEventQueue().pushEventWithDeadline<StopServiceEvent>(getServiceId(), std::chrono::milliseconds(5), _uselessServiceId, true);
+            GetThreadLocalEventQueue().pushEventWithDeadline<RunFunctionEvent>(getServiceId(), std::chrono::milliseconds(1000), [this]() {
                 _evt.set();
             });
             co_await _evt;
             dependencyPresentAfterSuspending = _useless != nullptr;
-            GetThreadLocalEventQueue().pushPrioritisedEvent<QuitEvent>(getServiceId(), 20'000);
+            GetThreadLocalEventQueue().pushEventWithDeadline<QuitEvent>(getServiceId(), std::chrono::milliseconds(2000));
             co_return;
         }
 

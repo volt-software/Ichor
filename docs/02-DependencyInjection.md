@@ -152,8 +152,8 @@ private:
 };
 
 dm.createServiceManager<MyService>(MyConfig{.port = 9000});
-// Properties, metadata and a priority can still be given after the config
-dm.createServiceManager<MyService>(MyConfig{.port = 9000}, Properties{}, ServiceMeta{}.label("region", "eu"), INTERNAL_EVENT_PRIORITY);
+// Properties, metadata and a deadline can still be given after the config
+dm.createServiceManager<MyService>(MyConfig{.port = 9000}, Properties{}, ServiceMeta{}.label("region", "eu"), 50ms);
 ```
 
 Without dependencies the constructor is `MyService(Properties props, Config config)`. A service can have both constructors, with the properties one turning the properties into a `Config`: the `EventStatisticsService` does that.
@@ -278,7 +278,7 @@ class MyFactory final : public AdvancedService<MyFactory> {
 
     // Called for every service requesting ISomething. Return the id of the service created for it, or nothing to decline.
     tl::optional<ServiceIdType> createFor(v1::AlwaysNull<ISomething*>, FactoryRequest const &req) {
-        return GetThreadLocalManager().createServiceManager<Something, ISomething>(Properties{}, req.priority)->getServiceId();
+        return GetThreadLocalManager().createServiceManager<Something, ISomething>(Properties{}, req.deadline)->getServiceId();
     }
 
     friend DependencyManager;
@@ -297,7 +297,7 @@ tl::optional<std::string> factoryKey(v1::AlwaysNull<ISomething*>, FactoryRequest
 }
 ```
 
-A service created by request of another one at another time, such as a connection the other service asks for, is created with `createServiceManagerFor<Impl, Interfaces...>(requesterId, properties, priority)`: it is only offered to that service, and removed together with it.
+A service created by request of another one at another time, such as a connection the other service asks for, is created with `createServiceManagerFor<Impl, Interfaces...>(requesterId, properties, deadline)`: it is only offered to that service, and removed together with it.
 
 `registerDependencyTracker()` still gives the raw requests (`DependencyRequestEvent` and `DependencyUndoRequestEvent`) for everything else.
 

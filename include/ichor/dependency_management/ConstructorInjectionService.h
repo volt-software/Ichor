@@ -267,12 +267,12 @@ namespace Ichor {
             return _serviceState;
         }
 
-        [[nodiscard]] uint64_t getServicePriority() const noexcept final {
-            return _servicePriority;
+        [[nodiscard]] RelativeDeadline getServiceDeadline() const noexcept final {
+            return _serviceDeadline;
         }
 
-        void setServicePriority(uint64_t priority) noexcept final {
-            _servicePriority = priority;
+        void setServiceDeadline(RelativeDeadline deadline) noexcept final {
+            _serviceDeadline = deadline;
         }
 
         [[nodiscard]] bool isStarted() const noexcept final {
@@ -525,7 +525,7 @@ namespace Ichor {
 
 
         ServiceIdType const _serviceId;
-        uint64_t _servicePriority{INTERNAL_EVENT_PRIORITY};
+        RelativeDeadline _serviceDeadline{DEFAULT_DEADLINE};
         Uuid const _serviceGid;
         ServiceState _serviceState{ServiceState::INSTALLED};
         unordered_map<uint64_t, refl::rewrap_dependencies_t<refl::as_variant<T>>> _deps{};
@@ -578,12 +578,12 @@ namespace Ichor {
             return _serviceState;
         }
 
-        [[nodiscard]] uint64_t getServicePriority() const noexcept final {
-            return _servicePriority;
+        [[nodiscard]] RelativeDeadline getServiceDeadline() const noexcept final {
+            return _serviceDeadline;
         }
 
-        void setServicePriority(uint64_t priority) noexcept final {
-            _servicePriority = priority;
+        void setServiceDeadline(RelativeDeadline deadline) noexcept final {
+            _serviceDeadline = deadline;
         }
 
         [[nodiscard]] bool isStarted() const noexcept final {
@@ -674,7 +674,7 @@ namespace Ichor {
         }
 
         ServiceIdType _serviceId;
-        uint64_t _servicePriority{INTERNAL_EVENT_PRIORITY};
+        RelativeDeadline _serviceDeadline{DEFAULT_DEADLINE};
         Uuid _serviceGid;
         ServiceState _serviceState{ServiceState::INSTALLED};
         alignas(T) std::array<std::byte, sizeof(T)> buf;

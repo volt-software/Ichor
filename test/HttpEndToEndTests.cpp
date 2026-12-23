@@ -91,7 +91,7 @@ TEST_CASE("HttpEndToEndTests_boost") {
 #endif
             dmThreadId = std::this_thread::get_id();
 
-            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, 10);
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, std::chrono::milliseconds(1));
             dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
             dm.createServiceManager<TestMsgGlazeSerializer, ISerializer<TestMsg>>();
             dm.createServiceManager<RegexJsonMsgSerializer, ISerializer<RegexJsonMsg>>();
@@ -225,7 +225,7 @@ TEST_CASE("HttpEndToEndTests_boost") {
                                    "G8ZTcl8MLgiy4+OYgYkEipe+7QYiCnvR/g==\n"
                                    "-----END CERTIFICATE-----\n";
 
-            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, 10);
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, std::chrono::milliseconds(1));
             dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>();
             dm.createServiceManager<TestMsgGlazeSerializer, ISerializer<TestMsg>>();
             dm.createServiceManager<RegexJsonMsgSerializer, ISerializer<RegexJsonMsg>>();

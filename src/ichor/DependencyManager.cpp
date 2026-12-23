@@ -125,7 +125,7 @@ void Ichor::DependencyManager::processEvent(std::unique_ptr<Event> &uniqueEvt) {
         if(svcIt != _services.end()) {
             svcName = svcIt->second->implementationName();
         }
-        ICHOR_LOG_TRACE(_logger, "depMgr {} evt id {} type {} has {} prio from {}", getId(), evt->id, evt->get_name(), evt->priority, svcName);
+        ICHOR_LOG_TRACE(_logger, "depMgr {} evt id {} type {} with {} ns deadline from {}", getId(), evt->id, evt->get_name(), evt->deadline.relative.count(), svcName);
     }
 
     bool allowProcessing = true;
@@ -159,7 +159,7 @@ void Ichor::DependencyManager::processEvent(std::unique_ptr<Event> &uniqueEvt) {
         if(handleInternalEvent(evtType, ctx)) {
             allowProcessing = true;
         } else if(allowProcessing) {
-            INTERNAL_DEBUG("{} {} {}", evt->get_name(), evt->id, evt->priority);
+            INTERNAL_DEBUG("{} {} {}", evt->get_name(), evt->id, evt->deadline.relative.count());
             auto ret = broadcastEvent(uniqueEvt);
             handlerAmount = ret.first;
             ctx.evt = ret.second;
@@ -482,14 +482,14 @@ void Ichor::DependencyManager::removeBoundService(Binding &binding, ServiceIdTyp
     auto const svcIt = _services.find(svcId);
     if(svcIt == _services.end()) {
         // Not inserted yet, its InsertServiceEvent comes first
-        _eventQueue.pushPrioritisedEvent<StopServiceEvent>(svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, svcId, true);
+        _eventQueue.pushEventWithDeadline<StopServiceEvent>(svcId, INTERNAL_DEPENDENCY_DEADLINE, svcId, true);
         return;
     }
     svcIt->second->_lifecycle.desired = v1::Detail::DesiredState::REMOVED;
     markDirty(*svcIt->second);
 }
 
-void Ichor::DependencyManager::handleFactoryRequest(DependencyTrackerInfo const &tracker, ServiceIdType requester, uint64_t priority, Dependency const &dependency, tl::optional<v1::NeverNull<Properties const *>> properties) {
+void Ichor::DependencyManager::handleFactoryRequest(DependencyTrackerInfo const &tracker, ServiceIdType requester, RelativeDeadline deadline, Dependency const &dependency, tl::optional<v1::NeverNull<Properties const *>> properties) {
     // The requester can still be on its way to being inserted: the IOUringQueue doesn't always handle events in the order they were pushed
     if(_quitEventReceived) {
         return;
@@ -498,7 +498,7 @@ void Ichor::DependencyManager::handleFactoryRequest(DependencyTrackerInfo const 
         return;
     }
 
-    auto const child = tracker.factory->childFor(FactoryRequest{.requester = requester, .priority = priority, .dependency = dependency, .properties = properties});
+    auto const child = tracker.factory->childFor(FactoryRequest{.requester = requester, .deadline = deadline, .dependency = dependency, .properties = properties});
 
     if(!child) {
         INTERNAL_DEBUG("factory {} declined the request of {} for {}", tracker.svcId, requester, dependency.getInterfaceName());
@@ -768,7 +768,7 @@ void Ichor::DependencyManager::removeInternalService(ServiceIdType svcId) {
         uint64_t const interceptorsBefore = _intercepterIdCounter;
         for(auto &dep : *depReg) {
             // this looks a lot like processEvent(), but because calling processEvent() directly would cause a lot of overhead, duplicate part of it.
-            v1::ReferenceCountedPointer<DependencyUndoRequestEvent> depUndoReqEvt = v1::make_reference_counted<DependencyUndoRequestEvent>(_eventQueue.getNextEventId(), svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, std::get<Dependency>(dep.second), std::get<tl::optional<Properties>>(dep.second));
+            v1::ReferenceCountedPointer<DependencyUndoRequestEvent> depUndoReqEvt = v1::make_reference_counted<DependencyUndoRequestEvent>(_eventQueue.getNextEventId(), svcId, Deadline::fromNow(INTERNAL_DEPENDENCY_DEADLINE), std::get<Dependency>(dep.second), std::get<tl::optional<Properties>>(dep.second));
 
             uint64_t handlerAmount = 0;
 
@@ -805,13 +805,13 @@ void Ichor::DependencyManager::removeInternalService(ServiceIdType svcId) {
                     INTERNAL_DEBUG("DependencyUndoRequestEvent tracker {}", info.svcId);
                     auto gen = info.untrackFunc(*depUndoReqEvt);
                     gen.set_service_id(info.svcId);
-                    gen.set_priority(depUndoReqEvt->priority);
+                    gen.set_deadline(depUndoReqEvt->deadline);
                     auto it = gen.begin();
 
                     if(!it.get_finished()) {
                         INTERNAL_DEBUG("DependencyUndoRequestEvent !finished for {} tracker {}:{}", svcId, info.svcId, trackingSvc->second->implementationName());
-                        addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), v1::make_reference_counted<DependencyUndoRequestEvent>(_eventQueue.getNextEventId(), info.svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, std::get<Dependency>(dep.second), std::get<tl::optional<Properties>>(dep.second), depUndoReqEvt)});
-                        // _scopedEvents.emplace(it.get_promise_id(), v1::make_reference_counted<DependencyUndoRequestEvent>(_eventQueue.getNextEventId(), info.svcId, INTERNAL_DEPENDENCY_EVENT_PRIORITY, std::get<Dependency>(dep.second), std::get<tl::optional<Properties>>(dep.second), depUndoReqEvt));
+                        addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<IchorBehaviour>>(std::move(gen)), v1::make_reference_counted<DependencyUndoRequestEvent>(_eventQueue.getNextEventId(), info.svcId, Deadline::fromNow(INTERNAL_DEPENDENCY_DEADLINE), std::get<Dependency>(dep.second), std::get<tl::optional<Properties>>(dep.second), depUndoReqEvt)});
+                        // _scopedEvents.emplace(it.get_promise_id(), v1::make_reference_counted<DependencyUndoRequestEvent>(_eventQueue.getNextEventId(), info.svcId, Deadline::fromNow(INTERNAL_DEPENDENCY_DEADLINE), std::get<Dependency>(dep.second), std::get<tl::optional<Properties>>(dep.second), depUndoReqEvt));
                         // _scopedEvents.emplace(it.get_promise_id(), depUndoReqEvt);
                     }
 
@@ -1012,7 +1012,7 @@ std::pair<uint64_t, Ichor::Event*> Ichor::DependencyManager::broadcastEvent(std:
 
         auto gen = callbackInfo.callback(*evt);
         gen.set_service_id(callbackInfo.listeningServiceId);
-        gen.set_priority(service->second->getPriority());
+        gen.set_deadline(evt->deadline);
 
         if (!gen.done()) {
             auto it = gen.begin();
@@ -1043,7 +1043,7 @@ std::pair<uint64_t, Ichor::Event*> Ichor::DependencyManager::broadcastEvent(std:
             }
 
 //            if(!it.get_finished() && it.get_promise_state() != state::value_not_ready_consumer_active) {
-//                _eventQueue.pushPrioritisedEvent<ContinuableEvent>(evt->originatingService, evt->priority, it.get_promise_id());
+//                _eventQueue.pushEventWithDeadline<ContinuableEvent>(evt->originatingService, evt->deadline, it.get_promise_id());
 //            }
 
             if constexpr (DO_INTERNAL_DEBUG) {

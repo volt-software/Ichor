@@ -2,7 +2,7 @@
 #include <ichor/events/RunFunctionEvent.h>
 
 void Ichor::DependencyManager::handleEvent(RunFunctionEvent &evt, ProcessEventContext &) {
-    INTERNAL_DEBUG("RunFunctionEvent {} {}", evt.id, evt.priority);
+    INTERNAL_DEBUG("RunFunctionEvent {} {}", evt.id, evt.deadline.relative.count());
 
     // Do not handle stale run function events
     if(evt.originatingService != ServiceIdType{0}) {

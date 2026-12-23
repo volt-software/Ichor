@@ -1,7 +1,7 @@
 #include <ichor/DependencyManager.h>
 
 void Ichor::DependencyManager::handleEvent(ContinuableStartEvent &evt, ProcessEventContext &ctx) {
-    INTERNAL_DEBUG("ContinuableStartEvent {} {} {}", evt.promiseId, evt.id, evt.priority);
+    INTERNAL_DEBUG("ContinuableStartEvent {} {} {}", evt.promiseId, evt.id, evt.deadline.relative.count());
     auto const genIt = _scopedGenerators.find(evt.promiseId);
 
     if (genIt == _scopedGenerators.end()) {

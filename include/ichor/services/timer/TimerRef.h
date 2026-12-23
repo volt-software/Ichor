@@ -86,12 +86,12 @@ namespace Ichor::v1 {
             _ensureTimer().setInterval(nanoseconds);
         }
 
-        void setPriority(uint64_t priority) noexcept final {
-            _ensureTimer().setPriority(priority);
+        void setDeadline(RelativeDeadline deadline) noexcept final {
+            _ensureTimer().setDeadline(deadline);
         }
 
-        [[nodiscard]] uint64_t getPriority() const noexcept final {
-            return _ensureTimer().getPriority();
+        [[nodiscard]] RelativeDeadline getDeadline() const noexcept final {
+            return _ensureTimer().getDeadline();
         }
 
         void setFireOnce(bool fireOnce) noexcept final {

@@ -18,13 +18,13 @@ namespace Ichor {
 
         Task<tl::expected<void, Ichor::StartError>> start() final {
             if(!cycled) {
-                GetThreadLocalEventQueue().pushPrioritisedEvent<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, svcId);
+                GetThreadLocalEventQueue().pushEventWithDeadline<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, svcId);
             }
             co_return {};
         }
 
         Task<void> stop() final {
-            GetThreadLocalEventQueue().pushPrioritisedEvent<StartServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, svcId);
+            GetThreadLocalEventQueue().pushEventWithDeadline<StartServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, svcId);
             co_await *testEvt;
             cycled = true;
 

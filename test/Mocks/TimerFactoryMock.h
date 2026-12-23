@@ -34,11 +34,11 @@ struct TimerMock final : public ITimer {
         interval = std::chrono::nanoseconds{nanoseconds};
     }
 
-    void setPriority(uint64_t) noexcept final {
+    void setDeadline(RelativeDeadline) noexcept final {
     }
 
-    [[nodiscard]] uint64_t getPriority() const noexcept final {
-        return 0;
+    [[nodiscard]] RelativeDeadline getDeadline() const noexcept final {
+        return DEFAULT_DEADLINE;
     }
 
     void setFireOnce(bool _fireOnce) noexcept final {

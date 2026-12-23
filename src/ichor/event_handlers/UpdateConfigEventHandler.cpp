@@ -11,5 +11,5 @@ void Ichor::DependencyManager::handleEvent(UpdateConfigEvent &evt, ProcessEventC
         ICHOR_LOG_ERROR(_logger, "Couldn't update the config of service {}:{}, it doesn't take this type at run time", evt.serviceId, svcIt->second->implementationName());
         return;
     }
-    INTERNAL_DEBUG("UpdateConfigEvent {} {} {}:{}", evt.id, evt.priority, evt.serviceId, svcIt->second->implementationName());
+    INTERNAL_DEBUG("UpdateConfigEvent {} {} {}:{}", evt.id, evt.deadline.relative.count(), evt.serviceId, svcIt->second->implementationName());
 }

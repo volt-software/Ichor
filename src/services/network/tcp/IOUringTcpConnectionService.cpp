@@ -456,13 +456,13 @@ Ichor::Task<tl::expected<void, Ichor::v1::IOError>> Ichor::v1::IOUringTcpConnect
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
-void Ichor::v1::IOUringTcpConnectionService<InterfaceT>::setPriority(uint64_t priority) {
+void Ichor::v1::IOUringTcpConnectionService<InterfaceT>::setDeadline(RelativeDeadline deadline) {
 
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
-uint64_t Ichor::v1::IOUringTcpConnectionService<InterfaceT>::getPriority() {
-    return 0;
+Ichor::RelativeDeadline Ichor::v1::IOUringTcpConnectionService<InterfaceT>::getDeadline() {
+    return DEFAULT_DEADLINE;
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>

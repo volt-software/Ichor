@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ichor/Deadline.h>
 #include <ichor/dependency_management/AdvancedService.h>
 #include <ichor/stl/ErrnoUtils.h>
 #include "HttpCommon.h"
@@ -185,8 +186,8 @@ namespace Ichor::v1 {
         /// over after upgrading it. Hosts that can't stream send the response at once when the handler is done, and can't upgrade.
         virtual HttpRouteRegistration addStreamingRoute(HttpMethod method, std::unique_ptr<RouteMatcher> matcher, HttpStreamingHandler handler);
         virtual HttpRouteRegistration addStreamingRoute(HttpMethod method, std::string_view route, HttpStreamingHandler handler);
-        virtual void setPriority(uint64_t priority) = 0;
-        virtual uint64_t getPriority() = 0;
+        virtual void setDeadline(RelativeDeadline deadline) = 0;
+        virtual RelativeDeadline getDeadline() = 0;
 
     protected:
         virtual void removeRoute(HttpMethod method, RouteIdType id) = 0;

@@ -1,3 +1,4 @@
+#include <fmt/chrono.h>
 #include <ichor/DependencyManager.h>
 #include <ichor/services/network/tcp/IOUringTcpHostService.h>
 #include <ichor/services/network/tcp/IOUringTcpConnectionService.h>
@@ -18,8 +19,8 @@ Ichor::v1::IOUringTcpHostService::IOUringTcpHostService(DependencyRegister &reg,
 }
 
 Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTcpHostService::start() {
-    if(auto propIt = getProperties().find("Priority"); propIt != getProperties().end()) {
-        _priority = Ichor::v1::any_cast<uint64_t>(propIt->second);
+    if(auto propIt = getProperties().find("Deadline"); propIt != getProperties().end()) {
+        _deadline = Ichor::v1::any_cast<RelativeDeadline>(propIt->second);
     }
     if(auto propIt = getProperties().find("ListenBacklogSize"); propIt != getProperties().end()) {
         _listenBacklogSize = Ichor::v1::any_cast<uint16_t>(propIt->second);
@@ -215,12 +216,12 @@ void Ichor::v1::IOUringTcpHostService::removeDependencyInstance(Ichor::ScopedSer
     _q = nullptr;
 }
 
-void Ichor::v1::IOUringTcpHostService::setPriority(uint64_t priority) {
-    _priority = priority;
+void Ichor::v1::IOUringTcpHostService::setDeadline(RelativeDeadline deadline) {
+    _deadline = deadline;
 }
 
-uint64_t Ichor::v1::IOUringTcpHostService::getPriority() {
-    return _priority;
+Ichor::RelativeDeadline Ichor::v1::IOUringTcpHostService::getDeadline() {
+    return _deadline;
 }
 
 Ichor::UringCallback Ichor::v1::IOUringTcpHostService::createAcceptHandler() noexcept {
@@ -253,7 +254,7 @@ Ichor::UringCallback Ichor::v1::IOUringTcpHostService::createAcceptHandler() noe
 
         Properties props{};
         props.reserve(7);
-        props.emplace("Priority", Ichor::v1::make_any<uint64_t>(_priority));
+        props.emplace("Deadline", Ichor::v1::make_any<RelativeDeadline>(_deadline));
         props.emplace("Socket", Ichor::v1::make_any<int>(cqe->res));
         props.emplace("TimeoutSendUs", Ichor::v1::make_any<int64_t>(_sendTimeout));
         props.emplace("TimeoutRecvUs", Ichor::v1::make_any<int64_t>(_recvTimeout));

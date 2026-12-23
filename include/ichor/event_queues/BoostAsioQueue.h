@@ -5,6 +5,7 @@
 #endif
 
 #include <ichor/event_queues/IBoostAsioQueue.h>
+#include <ichor/stl/RealtimeMutex.h>
 #include <memory>
 #include <thread>
 
@@ -15,7 +16,7 @@ namespace Ichor {
         explicit BoostAsioQueue(uint64_t unused);
         ~BoostAsioQueue() final;
 
-        void pushEventInternal(uint64_t priority, std::unique_ptr<Event> &&event) final;
+        void pushEventInternal(std::unique_ptr<Event> &&event) final;
 
         [[nodiscard]] bool empty() const final;
         [[nodiscard]] uint64_t size() const final;
@@ -33,6 +34,7 @@ namespace Ichor {
         void shouldAddQuitEvent();
 
         net::io_context _context;
+        v1::RealtimeMutex _eventsMutex{}; // guards _events
         std::atomic<bool> _quit{};
         std::thread::id _threadId{};
         std::chrono::steady_clock::time_point _whenQuitEventWasSent{};

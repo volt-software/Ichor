@@ -17,7 +17,7 @@ Ichor is a C++20 framework for building microservices with an event-loop archite
 
 1. **Event Loops & Queues**
     - `IEventQueue` defines the interface for thread-local queues.
-    - Events inherit from `Event`. They are inserted with `pushEvent`/`pushPrioritisedEvent`.
+    - Events inherit from `Event`. They are inserted with `pushEvent`/`pushEventWithDeadline`.
     - The queue consumes events by calling registered callbacks.
 
 2. **Dependency Management**

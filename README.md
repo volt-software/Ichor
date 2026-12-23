@@ -45,7 +45,7 @@ There exist many Dependency Injection libraries for C++ already, but where those
 
 The [minimal example](examples/minimal_example/main.cpp) requires a main function, which initiates at least one event loop, a framework logger and one service and quitting the program gracefully using ctrl+c.
 
-The [realtime example](examples/realtime_example/main.cpp) shows a trivial program running with realtime priorities and shows some usage of Ichor priorities.
+The [realtime example](examples/realtime_example/main.cpp) shows a trivial program running with realtime priorities and shows some usage of Ichor deadlines.
 
 More examples can be found in the [examples directory](examples).
 
@@ -104,7 +104,7 @@ Optional services:
 
 # Roadmap
 
-* EDF scheduling / WCET measurements
+* WCET measurements
 * Pubsub interfaces
     * Kafka? Pulsar? Ecal?
 * Shell Commands / REPL

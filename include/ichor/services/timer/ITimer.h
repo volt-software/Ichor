@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ichor/Deadline.h>
 #include <ichor/Assert.h>
 #include <ichor/coroutines/AsyncGenerator.h>
 #include <functional>
@@ -33,8 +34,8 @@ namespace Ichor::v1 {
         /// \param nanoseconds
         virtual void setInterval(uint64_t nanoseconds) noexcept = 0;
 
-        virtual void setPriority(uint64_t priority) noexcept = 0;
-        [[nodiscard]] virtual uint64_t getPriority() const noexcept = 0;
+        virtual void setDeadline(RelativeDeadline deadline) noexcept = 0;
+        [[nodiscard]] virtual RelativeDeadline getDeadline() const noexcept = 0;
 
         /// \param fireOnce
         virtual void setFireOnce(bool fireOnce) noexcept = 0;

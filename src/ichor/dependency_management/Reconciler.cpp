@@ -13,46 +13,47 @@ namespace {
     // After this many services, other (more urgent) events get their turn
     constexpr uint32_t MAX_SERVICES_PER_RECONCILE_EVENT = 64;
 
-    [[nodiscard]] uint64_t reconcilePriorityOf(Ichor::ILifecycleManager const &svc) noexcept {
-        return std::min(svc.getPriority(), Ichor::INTERNAL_DEPENDENCY_EVENT_PRIORITY);
+    [[nodiscard]] Ichor::RelativeDeadline reconcileDeadlineOf(Ichor::ILifecycleManager const &svc) noexcept {
+        return std::min(svc.getDeadline(), Ichor::INTERNAL_DEPENDENCY_DEADLINE);
     }
 
-    /// Services with a higher priority number are stopped later when quitting
-    [[nodiscard]] uint64_t quitPriorityOf(Ichor::ILifecycleManager const &svc) noexcept {
-        return std::max(svc.getPriority(), Ichor::INTERNAL_DEPENDENCY_EVENT_PRIORITY);
+    /// Services with a later deadline are stopped later when quitting
+    [[nodiscard]] Ichor::RelativeDeadline quitDeadlineOf(Ichor::ILifecycleManager const &svc) noexcept {
+        return std::max(svc.getDeadline(), Ichor::INTERNAL_DEPENDENCY_DEADLINE);
     }
 }
 
-void Ichor::DependencyManager::markDirty(ILifecycleManager &svc, uint64_t priority) {
-    if(svc._lifecycle.dirtyPriority == priority) {
+void Ichor::DependencyManager::markDirty(ILifecycleManager &svc, RelativeDeadline deadline, tl::optional<std::chrono::steady_clock::time_point> since) {
+    if(svc._lifecycle.dirtyDeadline == deadline) {
         return;
     }
-    svc._lifecycle.dirtyPriority = priority;
+    svc._lifecycle.dirtyDeadline = deadline;
 
-    auto queue = std::ranges::find_if(_dirtyServices, [priority](DirtyServices const &dirty) { return dirty.priority == priority; });
+    auto queue = std::ranges::find_if(_dirtyServices, [deadline](DirtyServices const &dirty) { return dirty.deadline == deadline; });
     if(queue == _dirtyServices.end()) {
-        // Emptied ones stay, to reuse their memory: there are only a few different priorities
+        // Emptied ones stay, to reuse their memory: there are only a few different deadlines
         queue = std::ranges::find_if(_dirtyServices, [](DirtyServices const &dirty) { return !dirty.eventQueued; });
         if(queue == _dirtyServices.end()) {
             queue = _dirtyServices.insert(queue, DirtyServices{});
         }
-        queue->priority = priority;
+        queue->deadline = deadline;
     }
     queue->ids.push_back(svc.serviceId());
     if(!queue->eventQueued) {
         queue->eventQueued = true;
-        _eventQueue.pushPrioritisedEvent<ReconcileEvent>(ServiceIdType{0}, priority);
+        _eventQueue.pushEventWithDeadline<ReconcileEvent>(ServiceIdType{0}, since ? Deadline::after(*since, deadline) : Deadline::fromNow(deadline));
     }
 }
 
 void Ichor::DependencyManager::markDirty(ILifecycleManager &svc) {
-    markDirty(svc, reconcilePriorityOf(svc));
+    markDirty(svc, reconcileDeadlineOf(svc));
 }
 
-void Ichor::DependencyManager::reconcileDirtyServices(uint64_t priority) {
+void Ichor::DependencyManager::reconcileDirtyServices(Deadline current) {
+    auto const deadline = current.relative;
     // Looked up again for every service: reconciling one can mark others
-    auto const findQueue = [this, priority]() {
-        return std::ranges::find_if(_dirtyServices, [priority](DirtyServices const &dirty) { return dirty.eventQueued && dirty.priority == priority; });
+    auto const findQueue = [this, deadline]() {
+        return std::ranges::find_if(_dirtyServices, [deadline](DirtyServices const &dirty) { return dirty.eventQueued && dirty.deadline == deadline; });
     };
 
     for(uint32_t i = 0; i < MAX_SERVICES_PER_RECONCILE_EVENT; i++) {
@@ -78,16 +79,18 @@ void Ichor::DependencyManager::reconcileDirtyServices(uint64_t priority) {
             continue;
         }
         auto &svc = *svcIt->second;
-        if(svc._lifecycle.dirtyPriority == priority) {
-            svc._lifecycle.dirtyPriority = LifecycleRecord::NOT_DIRTY;
+        if(svc._lifecycle.dirtyDeadline == deadline) {
+            svc._lifecycle.dirtyDeadline = tl::nullopt;
         }
-        reconcile(svc, priority);
+        reconcile(svc, deadline);
     }
 
-    _eventQueue.pushPrioritisedEvent<ReconcileEvent>(ServiceIdType{0}, priority);
+    // When quitting, all of these have to stop before the services with a later deadline, however long that takes. Otherwise this makes room for
+    // events that were pushed since.
+    _eventQueue.pushEventWithDeadline<ReconcileEvent>(ServiceIdType{0}, _quitEventReceived ? current : Deadline::fromNow(deadline));
 }
 
-void Ichor::DependencyManager::reconcile(ILifecycleManager &svc, uint64_t priority) {
+void Ichor::DependencyManager::reconcile(ILifecycleManager &svc, RelativeDeadline deadline) {
     if(svc.isInternalManager()) {
         return;
     }
@@ -95,11 +98,11 @@ void Ichor::DependencyManager::reconcile(ILifecycleManager &svc, uint64_t priori
 
     while(true) {
         auto const state = svc.getServiceState();
-        if(_quitEventReceived && state != ServiceState::INSTALLED && priority >= quitPriorityOf(svc)) {
+        if(_quitEventReceived && state != ServiceState::INSTALLED && deadline >= quitDeadlineOf(svc)) {
             lifecycle.desired = DesiredState::REMOVED;
         }
 
-        releaseLeavingProviders(svc, priority);
+        releaseLeavingProviders(svc, deadline);
         if(lifecycle.search != ProviderSearch::NONE && state <= ServiceState::ACTIVE && !_quitEventReceived) {
             auto const search = std::exchange(lifecycle.search, ProviderSearch::NONE);
             injectActiveProviders(svc, search == ProviderSearch::MISSING);
@@ -124,7 +127,7 @@ void Ichor::DependencyManager::reconcile(ILifecycleManager &svc, uint64_t priori
             .inUse = !svc.getDependees().empty() || (waitsForCoroutines && existingCoroutineFor(svc.serviceId())),
             .quitting = _quitEventReceived,
         });
-        INTERNAL_DEBUG("reconcile {}:{} priority {} state {} desired {} busy {} leaving {} dependees {} action {}", svc.serviceId(), svc.implementationName(), priority, state, static_cast<uint32_t>(lifecycle.desired), lifecycle.transition != LifecycleTransition::NONE, lifecycle.leaving.size(), svc.getDependees().size(), static_cast<uint32_t>(action));
+        INTERNAL_DEBUG("reconcile {}:{} deadline {} state {} desired {} busy {} leaving {} dependees {} action {}", svc.serviceId(), svc.implementationName(), deadline.count(), state, static_cast<uint32_t>(lifecycle.desired), lifecycle.transition != LifecycleTransition::NONE, lifecycle.leaving.size(), svc.getDependees().size(), static_cast<uint32_t>(action));
 
         switch(action) {
             case LifecycleAction::NONE:
@@ -138,7 +141,7 @@ void Ichor::DependencyManager::reconcile(ILifecycleManager &svc, uint64_t priori
                 activateService(svc);
                 break;
             case LifecycleAction::UNINJECT:
-                uninjectService(svc, priority);
+                uninjectService(svc, deadline);
                 break;
             case LifecycleAction::STOP:
                 if(!stopService(svc)) {
@@ -146,14 +149,14 @@ void Ichor::DependencyManager::reconcile(ILifecycleManager &svc, uint64_t priori
                 }
                 break;
             case LifecycleAction::REMOVE:
-                removeService(svc, priority);
+                removeService(svc, deadline);
                 // svc doesn't exist anymore
                 return;
         }
     }
 }
 
-void Ichor::DependencyManager::releaseLeavingProviders(ILifecycleManager &svc, uint64_t priority) {
+void Ichor::DependencyManager::releaseLeavingProviders(ILifecycleManager &svc, RelativeDeadline deadline) {
     auto &lifecycle = svc._lifecycle;
     auto const state = svc.getServiceState();
     // stop() may still use them
@@ -178,7 +181,7 @@ void Ichor::DependencyManager::releaseLeavingProviders(ILifecycleManager &svc, u
             lifecycle.search = ProviderSearch::MISSING;
         }
         if(provider.getDependees().empty()) {
-            markDirty(provider, priority);
+            markDirty(provider, deadline);
         }
     }
 }
@@ -209,7 +212,7 @@ bool Ichor::DependencyManager::startService(ILifecycleManager &svc) {
 
     auto gen = svc.start();
     gen.set_service_id(svc.serviceId());
-    gen.set_priority(reconcilePriorityOf(svc));
+    gen.set_deadline(Deadline::fromNow(reconcileDeadlineOf(svc)));
     auto it = gen.begin();
 
     if(!it.get_finished()) {
@@ -218,7 +221,7 @@ bool Ichor::DependencyManager::startService(ILifecycleManager &svc) {
         }
         svc._lifecycle.transition = LifecycleTransition::STARTING;
         // Its ContinuableStartEvent calls finishTransition()
-        addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<StartBehaviour>>(std::move(gen)), v1::make_reference_counted<StartServiceEvent>(_eventQueue.getNextEventId(), svc.serviceId(), reconcilePriorityOf(svc), svc.serviceId())});
+        addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<StartBehaviour>>(std::move(gen)), v1::make_reference_counted<StartServiceEvent>(_eventQueue.getNextEventId(), svc.serviceId(), Deadline::fromNow(reconcileDeadlineOf(svc)), svc.serviceId())});
         return false;
     }
 
@@ -262,7 +265,7 @@ void Ichor::DependencyManager::activateService(ILifecycleManager &svc) {
     finishStateWaiters(svc.serviceId(), true, {});
 }
 
-void Ichor::DependencyManager::uninjectService(ILifecycleManager &svc, uint64_t priority) {
+void Ichor::DependencyManager::uninjectService(ILifecycleManager &svc, RelativeDeadline deadline) {
     // It also goes this way when it has to stop right after starting
     bool const uninjected = svc.setUninjected();
     ICHOR_ASSERT(uninjected, "couldn't uninject {}:{}, it is {}", svc.serviceId(), svc.implementationName(), svc.getServiceState());
@@ -278,8 +281,8 @@ void Ichor::DependencyManager::uninjectService(ILifecycleManager &svc, uint64_t 
             continue;
         }
         dependeeIt->second->_lifecycle.leaving.push_back(svc.serviceId());
-        // At the priority of what stops svc, so that everything stopped at once is stopping before one of them can be replaced by another
-        markDirty(*dependeeIt->second, priority);
+        // With the deadline of what stops svc, so that everything stopped at once is stopping before one of them can be replaced by another
+        markDirty(*dependeeIt->second, deadline);
     }
 }
 
@@ -290,7 +293,7 @@ bool Ichor::DependencyManager::stopService(ILifecycleManager &svc) {
 
     auto gen = svc.stop();
     gen.set_service_id(svc.serviceId());
-    gen.set_priority(reconcilePriorityOf(svc));
+    gen.set_deadline(Deadline::fromNow(reconcileDeadlineOf(svc)));
     auto it = gen.begin();
 
     if(!it.get_finished()) {
@@ -298,7 +301,7 @@ bool Ichor::DependencyManager::stopService(ILifecycleManager &svc) {
             ICHOR_ASSERT_ALWAYS(it.get_has_suspended(), "generator {} is not finished but did not suspend either", it.get_promise_id());
         }
         svc._lifecycle.transition = LifecycleTransition::STOPPING;
-        addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<StartBehaviour>>(std::move(gen)), v1::make_reference_counted<StopServiceEvent>(_eventQueue.getNextEventId(), svc.serviceId(), reconcilePriorityOf(svc), svc.serviceId())});
+        addScopedGenerator(it.get_promise_id(), ScopedGenerator{std::make_unique<AsyncGenerator<StartBehaviour>>(std::move(gen)), v1::make_reference_counted<StopServiceEvent>(_eventQueue.getNextEventId(), svc.serviceId(), Deadline::fromNow(reconcileDeadlineOf(svc)), svc.serviceId())});
         return false;
     }
 
@@ -327,17 +330,17 @@ void Ichor::DependencyManager::finishTransition(ServiceIdType svcId) {
     } else {
         finishStoppingService(svc);
     }
-    reconcile(svc, reconcilePriorityOf(svc));
+    reconcile(svc, reconcileDeadlineOf(svc));
 }
 
-void Ichor::DependencyManager::removeService(ILifecycleManager &svc, uint64_t priority) {
+void Ichor::DependencyManager::removeService(ILifecycleManager &svc, RelativeDeadline deadline) {
     auto const svcId = svc.serviceId();
     finishStateWaiters(svcId, true, WaitError::SERVICE_REMOVED);
-    forgetDependenciesOfRemovedService(svc, priority);
+    forgetDependenciesOfRemovedService(svc, deadline);
     removeInternalService(svcId);
 }
 
-void Ichor::DependencyManager::forgetDependenciesOfRemovedService(ILifecycleManager &svc, uint64_t priority) {
+void Ichor::DependencyManager::forgetDependenciesOfRemovedService(ILifecycleManager &svc, RelativeDeadline deadline) {
     auto &dependencies = svc.getDependencies();
     for(auto const providerId : dependencies) {
         auto const providerIt = _services.find(providerId);
@@ -349,7 +352,7 @@ void Ichor::DependencyManager::forgetDependenciesOfRemovedService(ILifecycleMana
         auto &provider = *providerIt->second;
         provider.getDependees().erase(svc.serviceId());
         if(provider.getServiceState() == ServiceState::UNINJECTING && provider.getDependees().empty()) {
-            markDirty(provider, priority);
+            markDirty(provider, deadline);
         }
     }
     dependencies.clear();
@@ -357,12 +360,14 @@ void Ichor::DependencyManager::forgetDependenciesOfRemovedService(ILifecycleMana
 
 void Ichor::DependencyManager::quitServices() {
     _quitEventReceived = true;
+    // The same for all, as their order depends on small differences between deadlines
+    auto const now = std::chrono::steady_clock::now();
 
     for(auto const &[key, svc] : _services) {
         if(svc->isInternalManager() || svc->getServiceState() == ServiceState::INSTALLED) {
             continue;
         }
-        markDirty(*svc, quitPriorityOf(*svc));
+        markDirty(*svc, quitDeadlineOf(*svc), now);
     }
 
     // Nothing that others wait for has to happen anymore

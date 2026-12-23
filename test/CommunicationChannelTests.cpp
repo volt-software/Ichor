@@ -9,8 +9,8 @@
 
 namespace {
     struct BroadcastStringEvent final : public Event {
-        BroadcastStringEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, std::string _str) noexcept :
-                Event(_id, _originatingService, _priority), str(std::move(_str)) {}
+        BroadcastStringEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline, std::string _str) noexcept :
+                Event(_id, _originatingService, _deadline), str(std::move(_str)) {}
         ~BroadcastStringEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -47,7 +47,7 @@ namespace {
         }
         void quit() final {
         }
-        void pushEventInternal(uint64_t, std::unique_ptr<Event> &&event) final {
+        void pushEventInternal(std::unique_ptr<Event> &&event) final {
             events.push_back(std::move(event));
         }
 

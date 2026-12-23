@@ -51,9 +51,9 @@ namespace Ichor::v1 {
         void setInterval(uint64_t nanoseconds) noexcept final;
 
         /// Thread-safe.
-        void setPriority(uint64_t priority) noexcept final;
+        void setDeadline(RelativeDeadline deadline) noexcept final;
         /// Thread-safe.
-        [[nodiscard]] uint64_t getPriority() const noexcept final;
+        [[nodiscard]] RelativeDeadline getDeadline() const noexcept final;
         /// Thread-safe.
         void setFireOnce(bool fireOnce) noexcept final;
         /// Thread-safe.
@@ -86,7 +86,7 @@ namespace Ichor::v1 {
         std::function<AsyncGenerator<IchorBehaviour>()> _fnAsync{};
         std::shared_ptr<uint64_t> _suspendedRuns{std::make_shared<uint64_t>(0)}; // of _fnAsync, see RunFunctionEventAsync
         std::function<void()> _fn{};
-        uint64_t _priority{INTERNAL_EVENT_PRIORITY};
+        RelativeDeadline _deadline{DEFAULT_DEADLINE};
         ServiceIdType _requestingServiceId{};
         uint64_t _uringTimerId{};
         std::vector<std::function<void()>> _quitCbs;

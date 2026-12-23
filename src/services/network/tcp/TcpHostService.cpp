@@ -1,5 +1,6 @@
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32) && !defined(__APPLE__)) || defined(__CYGWIN__)
 
+#include <fmt/chrono.h>
 #include <ichor/DependencyManager.h>
 #include <ichor/services/network/IConnectionService.h>
 #include <ichor/services/network/tcp/TcpHostService.h>
@@ -20,8 +21,8 @@ Ichor::v1::TcpHostService::TcpHostService(DependencyRegister &reg, Properties pr
 }
 
 Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::TcpHostService::start() {
-    if(auto propIt = getProperties().find("Priority"); propIt != getProperties().end()) {
-        _priority = Ichor::v1::any_cast<uint64_t>(propIt->second);
+    if(auto propIt = getProperties().find("Deadline"); propIt != getProperties().end()) {
+        _deadline = Ichor::v1::any_cast<RelativeDeadline>(propIt->second);
     }
 
     _newSocketEventHandlerRegistration = GetThreadLocalManager().registerEventHandler<NewSocketEvent>(this, this);
@@ -119,18 +120,18 @@ void Ichor::v1::TcpHostService::removeDependencyInstance(Ichor::ScopedServicePro
     _timerFactory = nullptr;
 }
 
-void Ichor::v1::TcpHostService::setPriority(uint64_t priority) {
-    _priority = priority;
+void Ichor::v1::TcpHostService::setDeadline(RelativeDeadline deadline) {
+    _deadline = deadline;
 }
 
-uint64_t Ichor::v1::TcpHostService::getPriority() {
-    return _priority;
+Ichor::RelativeDeadline Ichor::v1::TcpHostService::getDeadline() {
+    return _deadline;
 }
 
 Ichor::AsyncGenerator<Ichor::IchorBehaviour> Ichor::v1::TcpHostService::handleEvent(NewSocketEvent const &evt) {
     Properties props{};
     props.reserve(4);
-    props.emplace("Priority", Ichor::v1::make_any<uint64_t>(_priority));
+    props.emplace("Deadline", Ichor::v1::make_any<RelativeDeadline>(_deadline));
     props.emplace("Socket", Ichor::v1::make_any<int>(evt.socket));
     props.emplace("TimeoutSendUs", Ichor::v1::make_any<int64_t>(_sendTimeout));
     props.emplace("TcpHostService", Ichor::v1::make_any<ServiceIdType>(getServiceId()));
@@ -168,7 +169,7 @@ void Ichor::v1::TcpHostService::acceptHandler() {
     auto *ip = ::inet_ntoa(client_addr.sin_addr);
     ICHOR_LOG_TRACE(_logger, "new connection from {}:{}", ip, ::ntohs(client_addr.sin_port));
 
-    GetThreadLocalEventQueue().pushPrioritisedEvent<NewSocketEvent>(getServiceId(), _priority, newConnection);
+    GetThreadLocalEventQueue().pushEventWithDeadline<NewSocketEvent>(getServiceId(), _deadline, newConnection);
 }
 
 #endif

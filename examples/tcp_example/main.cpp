@@ -64,19 +64,19 @@ int main(int argc, char *argv[]) {
 #endif
     auto &dm = queue->getManager();
 
-    uint64_t priorityToEnsureHostStartingFirst = 51;
+    Ichor::RelativeDeadline deadlineToEnsureHostStartingFirst = std::chrono::milliseconds(1);
 
-    dm.createServiceManager<ChronoClock, IClock>(Properties{}, priorityToEnsureHostStartingFirst);
+    dm.createServiceManager<ChronoClock, IClock>(Properties{}, deadlineToEnsureHostStartingFirst);
 #ifdef ICHOR_USE_SPDLOG
-    dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>(Properties{}, priorityToEnsureHostStartingFirst);
+    dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>(Properties{}, deadlineToEnsureHostStartingFirst);
 #endif
     dm.createServiceManager<FRAMEWORK_LOGGER_TYPE, IFrameworkLogger>(Properties{{"LogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}});
-    dm.createServiceManager<LoggerFactory<LOGGER_TYPE>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}}, priorityToEnsureHostStartingFirst);
+    dm.createServiceManager<LoggerFactory<LOGGER_TYPE>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_TRACE)}}, deadlineToEnsureHostStartingFirst);
     dm.createServiceManager<TestMsgGlazeSerializer, ISerializer<TestMsg>>();
-    dm.createServiceManager<HOSTIMPL, IHostService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(static_cast<uint16_t>(8001))}}, priorityToEnsureHostStartingFirst);
+    dm.createServiceManager<HOSTIMPL, IHostService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(static_cast<uint16_t>(8001))}}, deadlineToEnsureHostStartingFirst);
     dm.createServiceManager<ClientFactory<CONNIMPL<IClientConnectionService>>, IClientFactory<IConnectionService>>();
 #ifndef URING_EXAMPLE
-    dm.createServiceManager<TimerFactoryFactory>(Properties{}, priorityToEnsureHostStartingFirst);
+    dm.createServiceManager<TimerFactoryFactory>(Properties{}, deadlineToEnsureHostStartingFirst);
 #endif
     dm.createServiceManager<UsingTcpService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(static_cast<uint16_t>(8001))}});
     queue->start(CaptureSigInt);

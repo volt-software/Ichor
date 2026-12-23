@@ -18,8 +18,8 @@ using namespace Ichor;
 using namespace Ichor::v1;
 
 struct UselessEvent final : public Event {
-    constexpr explicit UselessEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept :
-            Event(_id, _originatingService, _priority) {}
+    constexpr explicit UselessEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept :
+            Event(_id, _originatingService, _deadline) {}
     constexpr ~UselessEvent() final = default;
 
     [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {

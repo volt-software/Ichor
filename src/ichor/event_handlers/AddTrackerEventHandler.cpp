@@ -1,7 +1,7 @@
 #include <ichor/DependencyManager.h>
 
 void Ichor::DependencyManager::handleEvent(AddTrackerEvent &evt, ProcessEventContext &) {
-    INTERNAL_DEBUG("AddTrackerEvent {} {}", evt.id, evt.priority);
+    INTERNAL_DEBUG("AddTrackerEvent {} {}", evt.id, evt.deadline.relative.count());
 
     auto const findTracker = [this, &evt]() -> DependencyTrackerInfo * {
         auto const trackers = _dependencyRequestTrackers.find(evt.interfaceNameHash);
@@ -27,7 +27,7 @@ void Ichor::DependencyManager::handleEvent(AddTrackerEvent &evt, ProcessEventCon
         for (auto const &[interfaceHash, registration] : depRegistry->_registrations) {
             if(interfaceHash == evt.interfaceNameHash) {
                 auto const &props = std::get<tl::optional<Properties>>(registration);
-                requests.emplace_back(0u, mgr->serviceId(), std::min(mgr->getPriority(), INTERNAL_DEPENDENCY_EVENT_PRIORITY), std::get<Dependency>(registration), props.has_value() ? &props.value() : tl::optional<Properties const *>{});
+                requests.emplace_back(0u, mgr->serviceId(), Deadline::fromNow(std::min(mgr->getDeadline(), INTERNAL_DEPENDENCY_DEADLINE)), std::get<Dependency>(registration), props.has_value() ? &props.value() : tl::optional<Properties const *>{});
             }
         }
     }
@@ -40,13 +40,13 @@ void Ichor::DependencyManager::handleEvent(AddTrackerEvent &evt, ProcessEventCon
         }
 
         if(tracker->factory != nullptr) {
-            handleFactoryRequest(*tracker, request->originatingService, request->priority, request->dependency, request->properties);
+            handleFactoryRequest(*tracker, request->originatingService, request->deadline.relative, request->dependency, request->properties);
             continue;
         }
 
         auto gen = tracker->trackFunc(*request);
         gen.set_service_id(tracker->svcId);
-        gen.set_priority(evt.priority);
+        gen.set_deadline(evt.deadline);
         auto it = gen.begin();
 
         if(!it.get_finished()) {

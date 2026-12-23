@@ -78,7 +78,7 @@ TEST_CASE("EtcdTests_boost") {
 #ifdef TEST_URING
             REQUIRE(queue->createEventLoop());
 #endif
-            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, 10);
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, std::chrono::milliseconds(1));
             dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
             dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();
@@ -112,7 +112,7 @@ TEST_CASE("EtcdTests_boost") {
 #ifdef TEST_URING
             REQUIRE(queue->createEventLoop());
 #endif
-            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, 10);
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>({}, std::chrono::milliseconds(1));
             dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG
             dm.createServiceManager<SpdlogSharedService, ISpdlogSharedService>();

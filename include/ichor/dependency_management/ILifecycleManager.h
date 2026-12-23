@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ichor/Deadline.h>
 #include <string_view>
 #include <span>
 #include <ichor/Common.h>
@@ -52,7 +53,7 @@ namespace Ichor {
         [[nodiscard]] ICHOR_PURE_FUNC_ATTR virtual std::string_view implementationName() const noexcept = 0;
         [[nodiscard]] ICHOR_PURE_FUNC_ATTR virtual uint64_t type() const noexcept = 0;
         [[nodiscard]] ICHOR_PURE_FUNC_ATTR virtual ServiceIdType serviceId() const noexcept = 0;
-        [[nodiscard]] virtual uint64_t getPriority() const noexcept = 0;
+        [[nodiscard]] virtual RelativeDeadline getDeadline() const noexcept = 0;
         [[nodiscard]] virtual ServiceState getServiceState() const noexcept = 0;
         [[nodiscard]] virtual v1::NeverNull<IService*> getIService() noexcept = 0;
         [[nodiscard]] virtual v1::NeverNull<IService const*> getIService() const noexcept = 0;

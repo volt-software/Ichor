@@ -200,7 +200,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HiredisService::st
                 ICHOR_LOG_INFO(_logger, "Could not connect within {:L} ms", _timeoutMs);
                 _timeoutTimer->stopTimer({});
                 _startEvt.set();
-                _queue->pushPrioritisedEvent<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_EVENT_PRIORITY, getServiceId());
+                _queue->pushEventWithDeadline<StopServiceEvent>(getServiceId(), INTERNAL_DEPENDENCY_DEADLINE, getServiceId());
             }
             _timeoutTimerRunning = false;
         });

@@ -21,9 +21,9 @@ namespace Ichor {
         /// Event used as user_data for sqe's requested through IIOUringQueue::getSqeWithData. Instances are pooled by TemplateIOUringQueue,
         /// when the pool is exhausted the queue allocates more, which are then re-used through the same free list.
         struct UringResponseEvent final : public Event {
-            UringResponseEvent() noexcept : Event(0, ServiceIdType{0}, INTERNAL_EVENT_PRIORITY) {}
-            UringResponseEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority, UringCallback _fun) noexcept :
-                    Event(_id, _originatingService, _priority), fun(std::move(_fun)) {}
+            UringResponseEvent() noexcept : Event(0, ServiceIdType{0}, Deadline{}) {}
+            UringResponseEvent(uint64_t _id, ServiceIdType _originatingService, UringCallback _fun) noexcept :
+                    Event(_id, _originatingService, Deadline{}), fun(std::move(_fun)) {}
             ~UringResponseEvent() final = default;
 
             [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -49,7 +49,7 @@ namespace Ichor {
         public:
             ~IOUringQueueBase() override;
 
-            void pushEventInternal(uint64_t priority, std::unique_ptr<Event> &&event) final;
+            void pushEventInternal(std::unique_ptr<Event> &&event) final;
 
             [[nodiscard]] bool empty() const final;
             [[nodiscard]] uint64_t size() const final;
@@ -90,8 +90,15 @@ namespace Ichor {
             bool checkRingFlags(io_uring* ring);
             void shouldAddQuitEvent();
             [[nodiscard]] UringResponseEvent *acquireResponseEvent(ServiceIdType serviceId, UringCallback &&fun) noexcept;
-            /// Processes the events pushed from other threads, in the order they were pushed. Returns how many finished.
-            uint64_t processCrossThreadEvents();
+            /// Adds the events pushed from other threads to the events to handle
+            void takeCrossThreadEvents();
+            /// Whether the kernel has completions for us that it only makes available once asked, or has more than fit in the completion queue.
+            /// Doesn't do a syscall. Only works for the former if the ring has IORING_SETUP_TASKRUN_FLAG.
+            [[nodiscard]] bool kernelHasCompletions() const noexcept;
+            /// Submits requests and gets completions. Waits for a completion if wait is true.
+            void enterKernel(bool wait);
+            /// Calls the callbacks of the completions there are
+            void handleCompletions();
             void releaseResponseEvent(UringResponseEvent *evt) noexcept;
 
 #ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING
@@ -123,10 +130,12 @@ namespace Ichor {
             // the event itself: with an IORING_SETUP_DEFER_TASKRUN target, messages are delivered through task_work, which runs
             // newest-first on kernels 6.2 - 6.10, so events sent as separate messages could be processed out of order.
             v1::RealtimeMutex _crossThreadEventsMutex{};
-            std::vector<Event*> _crossThreadEvents;
-            std::vector<Event*> _crossThreadEventsProcessing;
+            std::vector<std::unique_ptr<Event>> _crossThreadEvents;
+            std::vector<std::unique_ptr<Event>> _crossThreadEventsTaken; // empty, keeps its memory for the next time
             // Set by the first push after the queue's thread took the pending events, so that only that push sends a wake-up message.
             std::atomic<bool> _crossThreadWakeupPending{false};
+            // Something is waiting to be submitted that shouldn't wait for a few more events
+            bool _submitSoon{};
 #ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING
             std::vector<std::pair<io_uring_op, Ichor::Event*>> _debugOpcodes;
 #endif

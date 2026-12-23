@@ -3,6 +3,7 @@
 #endif
 
 #include <csignal>
+#include <mutex>
 #include <boost/asio/steady_timer.hpp>
 #include <ichor/event_queues/BoostAsioQueue.h>
 #include <ichor/Defines.h>
@@ -29,6 +30,8 @@ Ichor::BoostAsioQueue::BoostAsioQueue(uint64_t unused) : _context(BOOST_ASIO_CON
 
 Ichor::BoostAsioQueue::~BoostAsioQueue() {
     stopDm();
+    // These can contain sockets, which have to be gone before _context is
+    _events.clear();
 
     if(Ichor::v1::Detail::registeredSignalHandler) {
         if(::signal(SIGINT, SIG_DFL) == SIG_ERR) {
@@ -62,7 +65,7 @@ ICHOR_CONST_FUNC_ATTR Ichor::NameHashType Ichor::BoostAsioQueue::get_queue_name_
 }
 
 
-void Ichor::BoostAsioQueue::pushEventInternal(uint64_t priority, std::unique_ptr<Event> &&event) {
+void Ichor::BoostAsioQueue::pushEventInternal(std::unique_ptr<Event> &&event) {
     if(!event) [[unlikely]] {
         fmt::println("Pushing nullptr");
         std::terminate();
@@ -81,12 +84,22 @@ void Ichor::BoostAsioQueue::pushEventInternal(uint64_t priority, std::unique_ptr
     //#endif
 
 //    fmt::println("pushing {}:{}", event->id, event->get_name());
-    net::post(_context, [this, event = std::move(event)]() mutable {
+    {
+        std::scoped_lock const l{_eventsMutex};
+        _events.push(std::move(event));
+    }
+    // Posted once for every event, but handles the most urgent one at the time it runs
+    net::post(_context, [this]() {
         if constexpr (DO_INTERNAL_DEBUG) {
             if(std::this_thread::get_id() != _threadId) {
                 fmt::println("running on wrong thread");
                 std::terminate();
             }
+        }
+        std::unique_ptr<Event> event{};
+        {
+            std::scoped_lock const l{_eventsMutex};
+            event = _events.pop();
         }
         // fmt::println("processing {}:{}", event->id, event->get_name());
         processEvent(event);
@@ -110,7 +123,7 @@ void Ichor::BoostAsioQueue::shouldAddQuitEvent() {
     bool const shouldQuit = Ichor::v1::Detail::sigintQuit.load(std::memory_order_acquire);
 
     if(shouldQuit && !_quitEventSent.load(std::memory_order_acquire)) {
-        pushEventInternal(INTERNAL_EVENT_PRIORITY, std::make_unique<QuitEvent>(getNextEventId(), ServiceIdType{0}, INTERNAL_EVENT_PRIORITY));
+        pushEventInternal(std::make_unique<QuitEvent>(getNextEventId(), ServiceIdType{0}, Deadline::fromNow(DEFAULT_DEADLINE)));
         _quitEventSent.store(true, std::memory_order_release);
         _whenQuitEventWasSent = std::chrono::steady_clock::now();
     }

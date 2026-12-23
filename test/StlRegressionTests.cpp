@@ -103,7 +103,7 @@ namespace {
     };
 
     struct StringEvent final : public Event {
-        StringEvent(uint64_t _id, std::string _str) : Event(_id, ServiceIdType{0}, INTERNAL_EVENT_PRIORITY), str(std::move(_str)) {}
+        StringEvent(uint64_t _id, std::string _str) : Event(_id, ServiceIdType{0}, Deadline::fromNow(DEFAULT_DEADLINE)), str(std::move(_str)) {}
         StringEvent(StringEvent &&) noexcept = default;
         ~StringEvent() final { ++destroyed; }
 

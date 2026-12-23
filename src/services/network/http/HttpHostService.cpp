@@ -437,8 +437,8 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HttpHostService::s
         co_return tl::unexpected(StartError::FAILED);
     }
 
-    if(auto propIt = getProperties().find("Priority"); propIt != getProperties().end()) {
-        _priority = Ichor::v1::any_cast<uint64_t>(propIt->second);
+    if(auto propIt = getProperties().find("Deadline"); propIt != getProperties().end()) {
+        _deadline = Ichor::v1::any_cast<RelativeDeadline>(propIt->second);
     }
     if(auto propIt = getProperties().find("Debug"); propIt != getProperties().end()) {
         _debug = Ichor::v1::any_cast<bool>(propIt->second);
@@ -617,7 +617,7 @@ void Ichor::v1::HttpHostService::receive(ServiceIdType id, std::span<uint8_t con
     if(state.phase == ConnectionPhase::IDLE) {
         setIdleOrRequestPhase(state);
     }
-    _queue->pushPrioritisedEvent<RunFunctionEventAsync>(getServiceId(), _priority, [this, id]() -> AsyncGenerator<IchorBehaviour> {
+    _queue->pushEventWithDeadline<RunFunctionEventAsync>(getServiceId(), _deadline, [this, id]() -> AsyncGenerator<IchorBehaviour> {
         co_await receiveRequestHandler(id);
         co_return {};
     });
@@ -1081,7 +1081,7 @@ void Ichor::v1::HttpHostService::stopConnection(ServiceIdType id) {
     state->second.stopRequested = true;
     state->second.clearBuffer();
     // Stopping the connection service closes the connection
-    _queue->pushPrioritisedEvent<StopServiceEvent>(getServiceId(), _priority, id, true);
+    _queue->pushEventWithDeadline<StopServiceEvent>(getServiceId(), _deadline, id, true);
 }
 
 void Ichor::v1::HttpHostService::setIdleOrRequestPhase(ConnectionState &state) {
@@ -1155,7 +1155,7 @@ void Ichor::v1::HttpHostService::checkTimeouts() {
         auto const method = state.parse.request.method;
         state.clearBuffer();
         // The client can't know when the server gave up on its request, the connection is closed after this (RFC 9110 15.5.9)
-        _queue->pushPrioritisedEvent<RunFunctionEventAsync>(getServiceId(), _priority, [this, id, method]() -> AsyncGenerator<IchorBehaviour> {
+        _queue->pushEventWithDeadline<RunFunctionEventAsync>(getServiceId(), _deadline, [this, id, method]() -> AsyncGenerator<IchorBehaviour> {
             auto response = errorResponse(HttpStatus::request_timeout);
             co_await sendResponse(id, response, ResponseContext{.method = method, .target = {}, .minorVersion = 1, .requestHeaders = nullptr, .owesContinue = false}, false);
             closeConnection(id);
@@ -1192,10 +1192,10 @@ void Ichor::v1::HttpHostService::removeRoute(HttpMethod method, RouteIdType id) 
     });
 }
 
-void Ichor::v1::HttpHostService::setPriority(uint64_t priority) {
-    _priority = priority;
+void Ichor::v1::HttpHostService::setDeadline(RelativeDeadline deadline) {
+    _deadline = deadline;
 }
 
-uint64_t Ichor::v1::HttpHostService::getPriority() {
-    return _priority;
+Ichor::RelativeDeadline Ichor::v1::HttpHostService::getDeadline() {
+    return _deadline;
 }

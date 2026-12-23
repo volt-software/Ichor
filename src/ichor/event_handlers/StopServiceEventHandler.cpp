@@ -1,7 +1,7 @@
 #include <ichor/DependencyManager.h>
 
 void Ichor::DependencyManager::handleEvent(StopServiceEvent &evt, ProcessEventContext &) {
-    INTERNAL_DEBUG("StopServiceEvent {} {} {} removeAfter {}", evt.id, evt.priority, evt.serviceId, evt.removeAfter);
+    INTERNAL_DEBUG("StopServiceEvent {} {} {} removeAfter {}", evt.id, evt.deadline.relative.count(), evt.serviceId, evt.removeAfter);
     auto const svcIt = _services.find(evt.serviceId);
 
     if(svcIt == _services.end()) [[unlikely]] {
@@ -17,6 +17,6 @@ void Ichor::DependencyManager::handleEvent(StopServiceEvent &evt, ProcessEventCo
     } else if(svc._lifecycle.desired == v1::Detail::DesiredState::RUNNING) {
         svc._lifecycle.desired = v1::Detail::DesiredState::STOPPED;
     }
-    reconcile(svc, evt.priority);
+    reconcile(svc, evt.deadline.relative);
     checkIfCanQuit();
 }

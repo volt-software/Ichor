@@ -2,6 +2,8 @@
 
 #include <ichor/CoreTypes.h>
 #include <ichor/Enums.h>
+#include <ichor/Deadline.h>
+#include <tl/optional.h>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -81,10 +83,8 @@ namespace Ichor::v1::Detail {
 
     /// What the DependencyManager keeps per service to do so
     struct LifecycleRecord final {
-        static constexpr uint64_t NOT_DIRTY = std::numeric_limits<uint64_t>::max();
-
         std::vector<ServiceIdType> leaving{}; // its providers that want to stop, until it has given them back
-        uint64_t dirtyPriority{NOT_DIRTY}; // last priority it was queued for reconciling with and that wasn't handled yet
+        tl::optional<RelativeDeadline> dirtyDeadline{}; // the last one it was queued for reconciling with and that wasn't handled yet
         DesiredState desired{DesiredState::RUNNING};
         LifecycleTransition transition{LifecycleTransition::NONE};
         ProviderSearch search{ProviderSearch::NONE};

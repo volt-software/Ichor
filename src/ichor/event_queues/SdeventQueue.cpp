@@ -16,25 +16,22 @@ namespace Ichor::v1::Detail {
 }
 
 namespace Ichor {
-    struct ProcessableEvent {
-        SdeventQueue *queue;
-        std::unique_ptr<Event> event;
-    };
-
-    SdeventQueue::SdeventQueue() : _eventfd(eventfd(0, EFD_NONBLOCK | EFD_SEMAPHORE)) {
+    SdeventQueue::SdeventQueue() : _eventfd(eventfd(0, EFD_NONBLOCK)) {
         _threadId = std::this_thread::get_id(); // re-set in functions below, because adding events when the queue isn't running yet cannot be done from another thread.
     }
 
-    SdeventQueue::SdeventQueue(uint64_t unused) : _eventfd(eventfd(0, EFD_NONBLOCK | EFD_SEMAPHORE)) {
+    SdeventQueue::SdeventQueue(uint64_t unused) : _eventfd(eventfd(0, EFD_NONBLOCK)) {
         _threadId = std::this_thread::get_id(); // re-set in functions below, because adding events when the queue isn't running yet cannot be done from another thread.
     }
 
     SdeventQueue::~SdeventQueue() {
         if(_initializedSdevent.load(std::memory_order_acquire)) {
             stopDm();
+            _events.clear();
             sd_event_unref(_eventQueue);
             sd_event_source_unref(_eventfdSource);
             sd_event_source_unref(_timerSource);
+            sd_event_source_unref(_eventsSource);
         } else {
             close(_eventfd);
         }
@@ -46,7 +43,7 @@ namespace Ichor {
         }
     }
 
-    void SdeventQueue::pushEventInternal(uint64_t priority, std::unique_ptr<Event> &&event) {
+    void SdeventQueue::pushEventInternal(std::unique_ptr<Event> &&event) {
         if(!_initializedSdevent.load(std::memory_order_acquire)) [[unlikely]] {
 #if ICHOR_EXCEPTIONS_ENABLED
             throw std::runtime_error("sdevent not initialized. Call createEventLoop or useEventLoop first.");
@@ -75,63 +72,20 @@ namespace Ichor {
 
         if(std::this_thread::get_id() != _threadId) [[unlikely]] {
             {
-                std::scoped_lock const l(_eventQueueMutex);
-                _otherThreadEventQueue.emplace(priority, std::move(event));
+                std::scoped_lock const l(_otherThreadEventsMutex);
+                _otherThreadEvents.push_back(std::move(event));
             }
 
             uint64_t val = 1;
             if (write(_eventfd, &val, sizeof(val)) < 0) {
-                fmt::println("write() failed, errno {}", -errno);
+                fmt::println("write() failed, errno {}", errno);
                 std::terminate();
             }
             return;
         }
 
-        {
-            sd_event_source *src{};
-            auto *procEvent = new ProcessableEvent{.queue=this, .event=std::move(event)};
-            int ret = sd_event_add_defer(_eventQueue, &src, [](sd_event_source *source, void *userdata) {
-                auto *e = reinterpret_cast<ProcessableEvent*>(userdata);
-
-                if(e->queue->shouldQuit()) [[unlikely]] {
-                    e->queue->quit();
-                }
-
-#if ICHOR_EXCEPTIONS_ENABLED
-                try {
-#endif
-                    e->queue->processEvent(e->event);
-
-#if ICHOR_EXCEPTIONS_ENABLED
-                } catch(const std::exception &ex) {
-                    fmt::print("Encountered exception: \"{}\", quitting\n", ex.what());
-                    e->queue->quit();
-                } catch(...) {
-                    fmt::print("Encountered unknown exception, quitting\n");
-                    e->queue->quit();
-                }
-#endif
-
-                sd_event_source_unref(source);
-
-                delete e;
-
-                return 0;
-            }, procEvent);
-
-            if(ret < 0) [[unlikely]] {
-                delete procEvent;
-                fmt::println("sd_event_add_defer() failed, ret {}", -ret);
-                std::terminate();
-            }
-
-            ret = sd_event_source_set_priority(src, static_cast<int64_t>(priority) - static_cast<int64_t>(INTERNAL_EVENT_PRIORITY));
-
-            if (ret < 0) [[unlikely]] {
-                fmt::println("sd_event_source_set_priority() failed, ret {}", -ret);
-                std::terminate();
-            }
-        }
+        _events.push(std::move(event));
+        enableEventsSource();
     }
 
     bool SdeventQueue::empty() const {
@@ -181,6 +135,7 @@ namespace Ichor {
 
         registerEventFd();
         registerTimer();
+        registerEventsSource();
         _threadId = std::this_thread::get_id();
 
         _initializedSdevent.store(true, std::memory_order_release);
@@ -192,6 +147,7 @@ namespace Ichor {
         _eventQueue = event;
         registerEventFd();
         registerTimer();
+        registerEventsSource();
         _threadId = std::this_thread::get_id();
         _initializedSdevent.store(true, std::memory_order_release);
     }
@@ -266,21 +222,21 @@ namespace Ichor {
                                       uint64_t val{};
                                       auto *q = static_cast<SdeventQueue*>(userdata);
 
-                                      std::unique_lock lck(q->_eventQueueMutex);
-                                      if(!q->_otherThreadEventQueue.empty()) [[unlikely]] {
-                                          auto node = q->_otherThreadEventQueue.extract(q->_otherThreadEventQueue.begin());
-                                          lck.unlock();
-                                          q->pushEventInternal(node.key(), std::move(node.mapped()));
-                                      } else {
-                                          lck.unlock();
-                                      }
-
-                                      // Decrement semaphore
+                                      // Before taking the events: a push after this makes the eventfd readable again
                                       auto n = ::read(fd, &val, sizeof(val));
                                       if (n < 0) [[unlikely]] {
                                           if (errno == EINTR) {
                                               n = 0;
                                           }
+                                      }
+
+                                      std::vector<std::unique_ptr<Event>> events{};
+                                      {
+                                          std::scoped_lock const l(q->_otherThreadEventsMutex);
+                                          events.swap(q->_otherThreadEvents);
+                                      }
+                                      for(auto &event : events) {
+                                          q->pushEventInternal(std::move(event));
                                       }
 
                                       return static_cast<int>(n);
@@ -295,6 +251,14 @@ namespace Ichor {
 
         if (ret < 0) [[unlikely]] {
             fmt::println("sd_event_source_set_io_fd_own() failed, ret {}", -ret);
+            std::terminate();
+        }
+
+        // Before _eventsSource, which would otherwise first handle another event that can be less urgent than the ones from other threads
+        ret = sd_event_source_set_priority(_eventfdSource, SD_EVENT_PRIORITY_NORMAL - 1);
+
+        if (ret < 0) [[unlikely]] {
+            fmt::println("sd_event_source_set_priority() failed, ret {}", -ret);
             std::terminate();
         }
     }
@@ -314,6 +278,65 @@ namespace Ichor {
 
         if (ret < 0) [[unlikely]] {
             fmt::println("sd_event_add_io() failed, ret {}", -ret);
+            std::terminate();
+        }
+    }
+
+    void SdeventQueue::registerEventsSource() {
+        // Handles one event at a time, so that the other sources of the event loop get their turn in between and a more urgent event goes first
+        int ret = sd_event_add_defer(_eventQueue, &_eventsSource, [](sd_event_source *, void *userdata) {
+            auto *q = static_cast<SdeventQueue*>(userdata);
+
+            if(q->shouldQuit()) [[unlikely]] {
+                q->quit();
+            }
+
+            if(q->_events.empty()) {
+                return 0;
+            }
+            auto event = q->_events.pop();
+            if(!q->_events.empty()) {
+                q->enableEventsSource();
+            }
+
+#if ICHOR_EXCEPTIONS_ENABLED
+            try {
+#endif
+                q->processEvent(event);
+
+#if ICHOR_EXCEPTIONS_ENABLED
+            } catch(const std::exception &ex) {
+                fmt::print("Encountered exception: \"{}\", quitting\n", ex.what());
+                q->quit();
+            } catch(...) {
+                fmt::print("Encountered unknown exception, quitting\n");
+                q->quit();
+            }
+#endif
+
+            return 0;
+        }, this);
+
+        if (ret < 0) [[unlikely]] {
+            fmt::println("sd_event_add_defer() failed, ret {}", -ret);
+            std::terminate();
+        }
+
+        // sd_event_add_defer() enables it
+        ret = sd_event_source_set_enabled(_eventsSource, SD_EVENT_OFF);
+
+        if (ret < 0) [[unlikely]] {
+            fmt::println("sd_event_source_set_enabled() failed, ret {}", -ret);
+            std::terminate();
+        }
+    }
+
+    void SdeventQueue::enableEventsSource() {
+        // After an exit was requested the loop doesn't handle anything anymore, and refuses this
+        int const ret = sd_event_source_set_enabled(_eventsSource, SD_EVENT_ONESHOT);
+
+        if (ret < 0 && ret != -ESTALE) [[unlikely]] {
+            fmt::println("sd_event_source_set_enabled() failed, ret {}", -ret);
             std::terminate();
         }
     }

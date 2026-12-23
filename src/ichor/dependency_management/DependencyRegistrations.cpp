@@ -11,7 +11,7 @@ Ichor::EventHandlerRegistration::~EventHandlerRegistration() {
 
 void Ichor::EventHandlerRegistration::reset() {
     if(_key.type != 0) {
-        Ichor::GetThreadLocalEventQueue().pushPrioritisedEvent<RemoveEventHandlerEvent>(_key.id, _priority, _key);
+        Ichor::GetThreadLocalEventQueue().pushEventWithDeadline<RemoveEventHandlerEvent>(_key.id, _deadline, _key);
         _key.type = 0;
     }
 }
@@ -22,7 +22,7 @@ Ichor::EventInterceptorRegistration::~EventInterceptorRegistration() {
 
 void Ichor::EventInterceptorRegistration::reset() {
     if(Ichor::v1::Detail::_local_dm != nullptr && _interceptorId != 0) {
-        Ichor::GetThreadLocalEventQueue().pushPrioritisedEvent<RemoveEventInterceptorEvent>(_listeningServiceId, _priority, _interceptorId, _eventType);
+        Ichor::GetThreadLocalEventQueue().pushEventWithDeadline<RemoveEventInterceptorEvent>(_listeningServiceId, _deadline, _interceptorId, _eventType);
         _interceptorId = 0;
     }
 }
@@ -33,7 +33,7 @@ Ichor::DependencyTrackerRegistration::~DependencyTrackerRegistration() {
 
 void Ichor::DependencyTrackerRegistration::reset() {
     if(_interfaceNameHash != 0) {
-        Ichor::GetThreadLocalEventQueue().pushPrioritisedEvent<RemoveTrackerEvent>(_serviceId, _priority, _interfaceNameHash);
+        Ichor::GetThreadLocalEventQueue().pushEventWithDeadline<RemoveTrackerEvent>(_serviceId, _deadline, _interfaceNameHash);
         _interfaceNameHash = 0;
     }
 }

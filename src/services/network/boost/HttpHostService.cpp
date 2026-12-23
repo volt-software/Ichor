@@ -23,8 +23,8 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::Boost::v1::HttpHostSer
         co_return tl::unexpected(StartError::FAILED);
     }
 
-    if(auto propIt = getProperties().find("Priority"); propIt != getProperties().end()) {
-        _priority = Ichor::v1::any_cast<uint64_t>(propIt->second);
+    if(auto propIt = getProperties().find("Deadline"); propIt != getProperties().end()) {
+        _deadline = Ichor::v1::any_cast<RelativeDeadline>(propIt->second);
     }
     if(auto propIt = getProperties().find("Debug"); propIt != getProperties().end()) {
         _debug = Ichor::v1::any_cast<bool>(propIt->second);
@@ -118,12 +118,12 @@ void Ichor::Boost::v1::HttpHostService::removeDependencyInstance(Ichor::ScopedSe
     _queue = nullptr;
 }
 
-void Ichor::Boost::v1::HttpHostService::setPriority(uint64_t priority) {
-    _priority = priority;
+void Ichor::Boost::v1::HttpHostService::setDeadline(RelativeDeadline deadline) {
+    _deadline = deadline;
 }
 
-uint64_t Ichor::Boost::v1::HttpHostService::getPriority() {
-    return _priority;
+Ichor::RelativeDeadline Ichor::Boost::v1::HttpHostService::getDeadline() {
+    return _deadline;
 }
 
 Ichor::v1::HttpRouteRegistration Ichor::Boost::v1::HttpHostService::addRoute(Ichor::v1::HttpMethod method, std::string_view route, std::function<Task<Ichor::v1::HttpResponse>(Ichor::v1::HttpRequest&)> handler) {
@@ -161,7 +161,7 @@ void Ichor::Boost::v1::HttpHostService::removeRoute(Ichor::v1::HttpMethod method
 void Ichor::Boost::v1::HttpHostService::fail(beast::error_code ec, const char *what, bool stopSelf) {
     ICHOR_LOG_ERROR(_logger, "Boost.BEAST fail: {}, {}", what, ec.message());
     if(stopSelf) {
-        _queue->pushPrioritisedEvent<StopServiceEvent>(getServiceId(), _priority, getServiceId());
+        _queue->pushEventWithDeadline<StopServiceEvent>(getServiceId(), _deadline, getServiceId());
     }
 }
 
@@ -244,7 +244,7 @@ void Ichor::Boost::v1::HttpHostService::listen(tcp::endpoint const &endpoint, ne
     ICHOR_LOG_WARN(_logger, "finished listen() {} {}", _quit, _queue->fibersShouldStop());
     if(!_goingToCleanupStream && _httpAcceptor) {
         _goingToCleanupStream = true;
-        _queue->pushPrioritisedEvent<StopServiceEvent>(getServiceId(), getPriority(), getServiceId());
+        _queue->pushEventWithDeadline<StopServiceEvent>(getServiceId(), getDeadline(), getServiceId());
     }
 }
 

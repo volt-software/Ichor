@@ -217,7 +217,7 @@ TEST_CASE("DependencyManager: Registration classes reset") {
     queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
         REQUIRE(queue->size() == 1);
         {
-            EventHandlerRegistration reg{CallbackKey{.id=ServiceIdType{234}, .type=345}, 123};
+            EventHandlerRegistration reg{CallbackKey{.id=ServiceIdType{234}, .type=345}, std::chrono::milliseconds(12)};
             REQUIRE(queue->size() == 1);
             reg.reset();
             REQUIRE(queue->size() == 2);
@@ -226,7 +226,7 @@ TEST_CASE("DependencyManager: Registration classes reset") {
         }
         REQUIRE(queue->size() == 2);
         {
-            EventInterceptorRegistration reg{ServiceIdType{234}, 345, 456, 567};
+            EventInterceptorRegistration reg{ServiceIdType{234}, 345, 456, std::chrono::milliseconds(56)};
             REQUIRE(queue->size() == 2);
             reg.reset();
             REQUIRE(queue->size() == 3);
@@ -235,7 +235,7 @@ TEST_CASE("DependencyManager: Registration classes reset") {
         }
         REQUIRE(queue->size() == 3);
         {
-            DependencyTrackerRegistration reg{ServiceIdType{234}, 345, 123};
+            DependencyTrackerRegistration reg{ServiceIdType{234}, 345, std::chrono::milliseconds(12)};
             REQUIRE(queue->size() == 3);
             reg.reset();
             REQUIRE(queue->size() == 4);
@@ -267,20 +267,20 @@ TEST_CASE("DependencyManager: Registration classes move assign") {
     queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
         REQUIRE(queue->size() == 1);
         {
-            EventHandlerRegistration reg{CallbackKey{.id=ServiceIdType{234}, .type=345}, 123};
-            reg = EventHandlerRegistration{CallbackKey{.id=ServiceIdType{345}, .type=456}, 234};
+            EventHandlerRegistration reg{CallbackKey{.id=ServiceIdType{234}, .type=345}, std::chrono::milliseconds(12)};
+            reg = EventHandlerRegistration{CallbackKey{.id=ServiceIdType{345}, .type=456}, std::chrono::milliseconds(23)};
             REQUIRE(queue->size() == 2);
         }
         REQUIRE(queue->size() == 3);
         {
-            EventInterceptorRegistration reg{ServiceIdType{234}, 345, 456, 567};
-            reg = EventInterceptorRegistration{ServiceIdType{432}, 543, 654, 765};
+            EventInterceptorRegistration reg{ServiceIdType{234}, 345, 456, std::chrono::milliseconds(56)};
+            reg = EventInterceptorRegistration{ServiceIdType{432}, 543, 654, std::chrono::milliseconds(76)};
             REQUIRE(queue->size() == 4);
         }
         REQUIRE(queue->size() == 5);
         {
-            DependencyTrackerRegistration reg{ServiceIdType{234}, 345, 123};
-            reg = DependencyTrackerRegistration{ServiceIdType{345}, 456, 234};
+            DependencyTrackerRegistration reg{ServiceIdType{234}, 345, std::chrono::milliseconds(12)};
+            reg = DependencyTrackerRegistration{ServiceIdType{345}, 456, std::chrono::milliseconds(23)};
             REQUIRE(queue->size() == 6);
         }
         REQUIRE(queue->size() == 7);
@@ -308,15 +308,15 @@ TEST_CASE("DependencyManager: Registration classes move construct") {
     queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
         REQUIRE(queue->size() == 1);
         {
-            EventHandlerRegistration reg{EventHandlerRegistration{CallbackKey{.id=ServiceIdType{345}, .type=456}, 234}};
+            EventHandlerRegistration reg{EventHandlerRegistration{CallbackKey{.id=ServiceIdType{345}, .type=456}, std::chrono::milliseconds(23)}};
         }
         REQUIRE(queue->size() == 2);
         {
-            EventInterceptorRegistration reg{EventInterceptorRegistration{ServiceIdType{234}, 345, 456, 567}};
+            EventInterceptorRegistration reg{EventInterceptorRegistration{ServiceIdType{234}, 345, 456, std::chrono::milliseconds(56)}};
         }
         REQUIRE(queue->size() == 3);
         {
-            DependencyTrackerRegistration reg{DependencyTrackerRegistration{ServiceIdType{345}, 456, 234}};
+            DependencyTrackerRegistration reg{DependencyTrackerRegistration{ServiceIdType{345}, 456, std::chrono::milliseconds(23)}};
         }
         REQUIRE(queue->size() == 4);
 
@@ -601,8 +601,8 @@ TEST_CASE("DependencyManager: a provider whose Filter is for one service stays f
         auto const svcs = dm.getAllServices();
         REQUIRE(svcs.find(targetId) == svcs.end());
         dm.createServiceManager<RecordsUselessService>(recordingInto(injectedIntoLater));
-        dm.getEventQueue().pushPrioritisedEvent<StopServiceEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY, providerId);
-        dm.getEventQueue().pushPrioritisedEvent<StartServiceEvent>(ServiceIdType{0}, INTERNAL_EVENT_PRIORITY + 1, providerId);
+        dm.getEventQueue().pushEventWithDeadline<StopServiceEvent>(ServiceIdType{0}, DEFAULT_DEADLINE, providerId);
+        dm.getEventQueue().pushEventWithDeadline<StartServiceEvent>(ServiceIdType{0}, DEFAULT_DEADLINE + std::chrono::milliseconds(10), providerId);
     });
 
     runForOrQueueEmpty(dm);
@@ -705,7 +705,7 @@ TEST_CASE("DependencyManager: services with a typed Config get it") {
         dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<UselessService, IUselessService>();
         dm.createServiceManager<ConfiguredService>(PortConfig{.port = 8080});
-        dm.createServiceManager<ConfiguredServiceWithoutDependencies>(PortConfig{.port = 9090}, Properties{}, INTERNAL_EVENT_PRIORITY);
+        dm.createServiceManager<ConfiguredServiceWithoutDependencies>(PortConfig{.port = 9090}, Properties{}, DEFAULT_DEADLINE);
         queue->start(CaptureSigInt);
     });
 

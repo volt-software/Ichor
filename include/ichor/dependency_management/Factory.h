@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ichor/Deadline.h>
 #include <ichor/Common.h>
 #include <ichor/CoreTypes.h>
 #include <ichor/dependency_management/Dependency.h>
@@ -13,8 +14,8 @@ namespace Ichor {
     struct FactoryRequest final {
         /// The service requesting the interface
         ServiceIdType requester;
-        /// Its priority, for the service the factory creates for it
-        uint64_t priority;
+        /// Its deadline, for the service the factory creates for it
+        RelativeDeadline deadline;
         /// The dependency it registered
         Dependency const &dependency;
         /// The properties it registered the dependency with, if any

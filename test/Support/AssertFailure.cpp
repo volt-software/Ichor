@@ -22,7 +22,7 @@ namespace {
     Ichor::AsyncManualResetEvent gate;
 
     struct AboutEvent final : public Ichor::Event {
-        AboutEvent(uint64_t _id, Ichor::ServiceIdType _originatingService, uint64_t _priority) noexcept : Ichor::Event(_id, _originatingService, _priority) {}
+        AboutEvent(uint64_t _id, Ichor::ServiceIdType _originatingService, Ichor::Deadline _deadline) noexcept : Ichor::Event(_id, _originatingService, _deadline) {}
         ~AboutEvent() final = default;
 
         [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -84,7 +84,7 @@ namespace {
     };
 
     void runUntilQuit(Ichor::PriorityQueue &queue) {
-        queue.pushPrioritisedEvent<Ichor::RunFunctionEvent>(Ichor::ServiceIdType{0}, Ichor::INTERNAL_EVENT_PRIORITY + 10, [&queue]() {
+        queue.pushEventWithDeadline<Ichor::RunFunctionEvent>(Ichor::ServiceIdType{0}, Ichor::DEFAULT_DEADLINE + std::chrono::milliseconds(100), [&queue]() {
             queue.pushEvent<Ichor::QuitEvent>(Ichor::ServiceIdType{0});
         });
         queue.start(Ichor::DoNotCaptureSigInt);
@@ -106,11 +106,11 @@ namespace {
         dm.createServiceManager<HandlingService>();
         auto const removedId = dm.createServiceManager<RemovedService>()->getServiceId();
         // After the services have started, each step after the previous one
-        queue.pushPrioritisedEvent<Ichor::RunFunctionEvent>(Ichor::ServiceIdType{0}, Ichor::INTERNAL_EVENT_PRIORITY + 10, [&dm, removedId]() {
+        queue.pushEventWithDeadline<Ichor::RunFunctionEvent>(Ichor::ServiceIdType{0}, Ichor::DEFAULT_DEADLINE + std::chrono::milliseconds(100), [&dm, removedId]() {
             auto &q = dm.getEventQueue();
-            q.pushPrioritisedEvent<AboutEvent>(removedId, Ichor::INTERNAL_EVENT_PRIORITY);
-            q.pushPrioritisedEvent<Ichor::StopServiceEvent>(Ichor::ServiceIdType{0}, Ichor::INTERNAL_EVENT_PRIORITY + 1, removedId, true);
-            q.pushPrioritisedEvent<Ichor::RunFunctionEvent>(Ichor::ServiceIdType{0}, Ichor::INTERNAL_EVENT_PRIORITY + 2, [&q]() {
+            q.pushEventWithDeadline<AboutEvent>(removedId, Ichor::DEFAULT_DEADLINE);
+            q.pushEventWithDeadline<Ichor::StopServiceEvent>(Ichor::ServiceIdType{0}, Ichor::DEFAULT_DEADLINE + std::chrono::milliseconds(10), removedId, true);
+            q.pushEventWithDeadline<Ichor::RunFunctionEvent>(Ichor::ServiceIdType{0}, Ichor::DEFAULT_DEADLINE + std::chrono::milliseconds(20), [&q]() {
                 gate.set();
                 q.pushEvent<Ichor::QuitEvent>(Ichor::ServiceIdType{0});
             });

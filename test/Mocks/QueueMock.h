@@ -27,7 +27,7 @@ struct QueueMock final : public BaseEventQueue {
     void quit() override {
     }
 
-    void pushEventInternal(uint64_t priority, std::unique_ptr<Event> &&event) override {
+    void pushEventInternal(std::unique_ptr<Event> &&event) override {
         events.emplace_back(std::move(event));
     }
 

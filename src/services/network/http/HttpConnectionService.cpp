@@ -115,8 +115,8 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HttpConnectionServ
 
     _address = &Ichor::v1::any_cast<std::string const &>(addrIt->second);
 
-    if(auto propIt = getProperties().find("Priority"); propIt != getProperties().end()) {
-        _priority = Ichor::v1::any_cast<uint64_t>(propIt->second);
+    if(auto propIt = getProperties().find("Deadline"); propIt != getProperties().end()) {
+        _deadline = Ichor::v1::any_cast<RelativeDeadline>(propIt->second);
     }
     if(auto propIt = getProperties().find("Debug"); propIt != getProperties().end()) {
         _debug = Ichor::v1::any_cast<bool>(propIt->second);
@@ -247,12 +247,12 @@ void Ichor::v1::HttpConnectionService::removeDependencyInstance(Ichor::ScopedSer
     _events.clear();
 }
 
-void Ichor::v1::HttpConnectionService::setPriority(uint64_t priority) {
-    _priority = priority;
+void Ichor::v1::HttpConnectionService::setDeadline(RelativeDeadline deadline) {
+    _deadline = deadline;
 }
 
-uint64_t Ichor::v1::HttpConnectionService::getPriority() {
-    return _priority;
+Ichor::RelativeDeadline Ichor::v1::HttpConnectionService::getDeadline() {
+    return _deadline;
 }
 
 tl::expected<Ichor::v1::HttpResponse, Ichor::v1::HttpParseError> Ichor::v1::HttpConnectionService::parseResponse(std::string_view complete, size_t& len, bool headRequest) const {

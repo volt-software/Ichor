@@ -20,7 +20,7 @@ using namespace Ichor;
 #endif
 
 struct ExecuteTaskEvent final : public Event {
-    constexpr ExecuteTaskEvent(uint64_t _id, ServiceIdType _originatingService, uint64_t _priority) noexcept : Event(_id, _originatingService, _priority) {}
+    constexpr ExecuteTaskEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept : Event(_id, _originatingService, _deadline) {}
     constexpr ~ExecuteTaskEvent() final = default;
 
     [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -82,7 +82,7 @@ private:
     }
 
     void enqueueWorkload() {
-        GetThreadLocalEventQueue().pushPrioritisedEvent<ExecuteTaskEvent>(getServiceId(), 10u);
+        GetThreadLocalEventQueue().pushEventWithDeadline<ExecuteTaskEvent>(getServiceId(), std::chrono::milliseconds(1));
     }
 
     AsyncGenerator<IchorBehaviour> handleEvent(ExecuteTaskEvent const &evt) {
@@ -104,7 +104,7 @@ private:
 
             fmt::print("duration min/max/avg: {:L}/{:L}/{:L} µs\n", min, max, avg);
         } else {
-            GetThreadLocalEventQueue().pushPrioritisedEvent<ExecuteTaskEvent>(getServiceId(), 10u);
+            GetThreadLocalEventQueue().pushEventWithDeadline<ExecuteTaskEvent>(getServiceId(), std::chrono::milliseconds(1));
         }
 
         co_return {};

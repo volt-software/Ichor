@@ -4,12 +4,13 @@
 #error "Ichor has not been compiled with sdevent support"
 #endif
 
-#include <ichor/stl/RealtimeReadWriteMutex.h>
+#include <ichor/stl/RealtimeMutex.h>
 #include <ichor/event_queues/ISdeventQueue.h>
 #include <systemd/sd-event.h>
 #include <atomic>
 #include <thread>
-#include <map>
+#include <memory>
+#include <vector>
 
 namespace Ichor {
     class SdeventQueue final : public ISdeventQueue {
@@ -18,7 +19,7 @@ namespace Ichor {
         explicit SdeventQueue(uint64_t unused);
         ~SdeventQueue() final;
 
-        void pushEventInternal(uint64_t priority, std::unique_ptr<Event> &&event) final;
+        void pushEventInternal(std::unique_ptr<Event> &&event) final;
 
         [[nodiscard]] bool empty() const final;
         [[nodiscard]] uint64_t size() const final;
@@ -37,9 +38,12 @@ namespace Ichor {
     private:
         void registerEventFd();
         void registerTimer();
+        void registerEventsSource();
+        /// Makes the event loop handle the most urgent event
+        void enableEventsSource();
 
-        mutable v1::RealtimeReadWriteMutex _eventQueueMutex{};
-        std::multimap<uint64_t, std::unique_ptr<Event>> _otherThreadEventQueue{};
+        v1::RealtimeMutex _otherThreadEventsMutex{};
+        std::vector<std::unique_ptr<Event>> _otherThreadEvents{}; // in the order they were pushed
         sd_event* _eventQueue{};
         std::atomic<bool> _quit{false};
         std::atomic<bool> _initializedSdevent{false};
@@ -47,5 +51,6 @@ namespace Ichor {
         std::thread::id _threadId{};
         sd_event_source *_eventfdSource{};
         sd_event_source *_timerSource{};
+        sd_event_source *_eventsSource{}; // enabled while there is something in _events
     };
 }

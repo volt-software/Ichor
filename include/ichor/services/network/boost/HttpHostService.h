@@ -36,7 +36,7 @@ namespace Ichor::Boost::v1 {
      * Properties:
      * - "Address" std::string - What address to bind to (required)
      * - "Port" uint16_t - What port to bind to (required)
-     * - "Priority" uint64_t - What priority to insert events with (e.g. when getting a response from the client)
+     * - "Deadline" RelativeDeadline - How soon inserted events should be handled (e.g. when getting a response from the client)
      * - "NoDelay" bool - whether to enable TCP nodelay, a.k.a. disabling Nagle's algorithm, for reduced latency at the expense of throughput. (default: false)
      * - "ConnectOverSsl" bool - Set to true to connect over HTTPS instead of HTTP (default: false)
      * - "RootCA" std::string - If ConnectOverSsl is true and this property is set, trust the given RootCA (default: not set)
@@ -54,8 +54,8 @@ namespace Ichor::Boost::v1 {
         Ichor::v1::HttpRouteRegistration addRoute(Ichor::v1::HttpMethod method, std::unique_ptr<Ichor::v1::RouteMatcher> matcher, std::function<Task<Ichor::v1::HttpResponse>(Ichor::v1::HttpRequest&)> handler) final;
         void removeRoute(Ichor::v1::HttpMethod method, Ichor::v1::RouteIdType id) final;
 
-        void setPriority(uint64_t priority) final;
-        uint64_t getPriority() final;
+        void setDeadline(RelativeDeadline deadline) final;
+        RelativeDeadline getDeadline() final;
 
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
@@ -81,7 +81,7 @@ namespace Ichor::Boost::v1 {
         unordered_map<uint64_t, std::shared_ptr<Detail::Connection<beast::tcp_stream>>> _httpStreams{};
         unordered_map<uint64_t, std::shared_ptr<Detail::Connection<beast::ssl_stream<beast::tcp_stream>>>> _sslStreams{};
         std::unique_ptr<net::ssl::context> _sslContext{};
-        uint64_t _priority{INTERNAL_EVENT_PRIORITY};
+        RelativeDeadline _deadline{DEFAULT_DEADLINE};
         bool _quit{};
         bool _goingToCleanupStream{};
         std::atomic<int64_t> _finishedListenAndRead{};
