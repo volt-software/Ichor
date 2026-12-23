@@ -15,7 +15,7 @@ The abstraction Ichor provides allows you to queue up file I/O on another thread
 Here's an example showcasing reading and writing a file:
 
 ```c++
-auto queue = std::make_unique<PriorityQueue>();
+auto queue = std::make_unique<CondVarQueue>();
 auto &dm = queue->getManager();
 uint64_t ioSvcId{};
 

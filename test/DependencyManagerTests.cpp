@@ -1,5 +1,5 @@
 #include "Common.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <ichor/Filter.h>
@@ -51,7 +51,7 @@ public:
 };
 
 TEST_CASE("DependencyManager: QuitOnQuitEvent") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     std::thread t([&]() {
@@ -73,7 +73,7 @@ TEST_CASE("DependencyManager: QuitOnQuitEvent") {
 }
 
 TEST_CASE("DependencyManager: Check Registrations") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     std::thread t([&]() {
@@ -91,7 +91,7 @@ TEST_CASE("DependencyManager: Check Registrations") {
 }
 
 TEST_CASE("DependencyManager: Check Multiple Registrations Different Properties") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
@@ -105,7 +105,7 @@ TEST_CASE("DependencyManager: Check Multiple Registrations Different Properties"
 }
 
 TEST_CASE("DependencyManager: Get services functions") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     ServiceIdType uselessSvcId{};
     Uuid loggerUuid{};
@@ -149,7 +149,7 @@ TEST_CASE("DependencyManager: Get services functions") {
 }
 
 TEST_CASE("DependencyManager: RunFunctionEventAsync thread") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::thread::id testThreadId = std::this_thread::get_id();
     std::thread::id dmThreadId;
@@ -201,7 +201,7 @@ TEST_CASE("DependencyManager: RunFunctionEventAsync thread") {
 }
 
 TEST_CASE("DependencyManager: Registration classes reset") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
@@ -251,7 +251,7 @@ TEST_CASE("DependencyManager: Registration classes reset") {
 }
 
 TEST_CASE("DependencyManager: Registration classes move assign") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
@@ -292,7 +292,7 @@ TEST_CASE("DependencyManager: Registration classes move assign") {
 }
 
 TEST_CASE("DependencyManager: Registration classes move construct") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::thread t([&]() {
         Ichor::v1::Detail::_local_dm = &dm;
@@ -327,7 +327,7 @@ TEST_CASE("DependencyManager: Registration classes move construct") {
 }
 
 TEST_CASE("DependencyManager: Global Interceptor") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     uint64_t preIntercepted{};
     uint64_t postIntercepted{};
@@ -378,7 +378,7 @@ namespace {
 }
 
 TEST_CASE("DependencyManager: removing a service runs the DependencyUndoRequestEvent interceptors") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     ServiceIdType svcId{};
     uint64_t undoPreIntercepted{};
@@ -468,7 +468,7 @@ namespace {
 }
 
 TEST_CASE("DependencyManager: a provider whose Filter is for one service, active before that service is inserted, is injected into it") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> injectedIntoTarget{};
     std::vector<ServiceIdType> injectedIntoOther{};
@@ -509,7 +509,7 @@ TEST_CASE("DependencyManager: a provider whose Filter is for one service, active
 }
 
 TEST_CASE("DependencyManager: a dependency that takes one provider gets the first of the active ones in the DependencyManager's services") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> injected{};
     std::vector<ServiceIdType> providers{};
@@ -572,7 +572,7 @@ TEST_CASE("DependencyManager: a dependency that takes one provider gets the firs
 }
 
 TEST_CASE("DependencyManager: a provider whose Filter is for one service stays for that service only after it is removed") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> injectedIntoTarget{};
     std::vector<ServiceIdType> injectedIntoLater{};
@@ -695,7 +695,7 @@ namespace {
 }
 
 TEST_CASE("DependencyManager: services with a typed Config get it") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     startedWithPort = 0;
     startedWithoutDependenciesWithPort = 0;
@@ -718,7 +718,7 @@ TEST_CASE("DependencyManager: services with a typed Config get it") {
 }
 
 TEST_CASE("DependencyManager: removing a service stops the services that require it, without removing them") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> injected{};
     ServiceIdType providerId{};

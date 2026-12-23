@@ -1,5 +1,5 @@
 #include "TestService.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/serialization/ISerializer.h>
 #include <ichor/services/logging/NullLogger.h>
@@ -47,7 +47,7 @@ int main(int argc, char *argv[]) {
 
     {
         auto start = std::chrono::steady_clock::now();
-        auto queue = std::make_unique<PriorityQueue>();
+        auto queue = std::make_unique<CondVarQueue>();
         auto &dm = queue->getManager();
         dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();
         dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
@@ -65,7 +65,7 @@ int main(int argc, char *argv[]) {
         for (uint_fast32_t i = 0, j = 0; i < threadCount; i++, j += 2) {
             threads[i] = std::thread([&threadDurations, i] {
                 auto start = std::chrono::steady_clock::now();
-                PriorityQueue q;
+                CondVarQueue q;
                 auto &dm = q.getManager();
                 dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();
                 dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();

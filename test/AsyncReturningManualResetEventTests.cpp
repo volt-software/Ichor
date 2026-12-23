@@ -1,7 +1,7 @@
 #include "Common.h"
 #include <ichor/coroutines/AsyncReturningManualResetEvent.h>
 #include <ichor/events/RunFunctionEvent.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include "TestServices/AsyncReturningManualResetEventService.h"
 #include <vector>
 
@@ -63,7 +63,7 @@ TEST_CASE("AsyncReturningManualResetEvent: set and reset") {
 TEST_CASE("AsyncReturningManualResetEvent: awaiting a no copy/no move class should work and return a reference.") {
     testEvtInt.reset();
     testEvtNoCopyNoMove.reset();
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     ServiceIdType id{};
     std::thread t([&] {

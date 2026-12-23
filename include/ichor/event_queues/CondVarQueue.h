@@ -9,17 +9,17 @@
 namespace Ichor {
     class DependencyManager;
 
-    class PriorityQueue final : public BaseEventQueue {
+    class CondVarQueue final : public BaseEventQueue {
     public:
         /// Construct a queue based on a mutex and a condition variable
         /// \param spinlock Spinlock 10ms before going to sleep, improves latency in high workload cases at the expense of CPU usage
-        PriorityQueue();
-        explicit PriorityQueue(uint64_t quitTimeoutMs, bool spinlock = false);
-        PriorityQueue(const PriorityQueue&) = delete;
-        PriorityQueue(PriorityQueue&&) = delete;
-        PriorityQueue& operator=(const PriorityQueue&) = delete;
-        PriorityQueue& operator=(PriorityQueue&&) = delete;
-        ~PriorityQueue() final;
+        CondVarQueue();
+        explicit CondVarQueue(uint64_t quitTimeoutMs, bool spinlock = false);
+        CondVarQueue(const CondVarQueue&) = delete;
+        CondVarQueue(CondVarQueue&&) = delete;
+        CondVarQueue& operator=(const CondVarQueue&) = delete;
+        CondVarQueue& operator=(CondVarQueue&&) = delete;
+        ~CondVarQueue() final;
 
         void pushEventInternal(std::unique_ptr<Event> &&event) final;
 

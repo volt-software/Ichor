@@ -27,6 +27,9 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTcpConnecti
     // fmt::println("{}::start() {}", typeName<IOUringTcpConnectionService>(), AdvancedService<IOUringTcpConnectionService>::getServiceId());
     auto const &props = AdvancedService<IOUringTcpConnectionService>::getProperties();
 
+    if(auto propIt = props.find("Deadline"); propIt != props.end()) {
+        _deadline = Ichor::v1::any_cast<RelativeDeadline>(propIt->second);
+    }
     if(auto propIt = props.find("TimeoutSendUs"); propIt != props.end()) {
         _sendTimeout = Ichor::v1::any_cast<int64_t>(propIt->second);
     }
@@ -193,32 +196,22 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTcpConnecti
         ICHOR_LOG_TRACE(_logger, "[{}] Starting TCP connection for {}:{}", AdvancedService<IOUringTcpConnectionService>::getServiceId(), Ichor::v1::any_cast<std::string const &>(addrIt->second), Ichor::v1::any_cast<uint16_t>(portIt->second));
     }
 
-    bool armedMultishot{};
     if(_q->getKernelVersion() >= Version{.major=6, .minor=0, .patch=0}) {
         auto buffer = _q->createProvidedBuffer(static_cast<unsigned short>(_bufferEntries), _bufferEntrySize);
         if(buffer) {
             _buffer = std::move(*buffer);
-            auto *sqe = _q->getSqeWithData(this, createRecvHandler());
-            io_uring_prep_recv_multishot(sqe, _socket, nullptr, 0, 0);
-            sqe->buf_group = static_cast<__u16>(_buffer->getBufferGroupId());
-            sqe->flags |= IOSQE_BUFFER_SELECT;
-            armedMultishot = true;
         } else {
             ICHOR_LOG_WARN(_logger, "Couldn't create provided buffers: {}", buffer.error());
         }
     }
-    if(!armedMultishot) {
+    if(!_buffer) {
+        size_t size = 2048;
         if(auto propIt = props.find("RecvBufferSize"); propIt != props.end()) {
-            _recvBuf.reserve(Ichor::v1::any_cast<size_t>(propIt->second));
-            ICHOR_LOG_WARN(_logger, "_recvBuf size {}", _recvBuf.size());
-        } else {
-            _recvBuf.resize(2048);
-            ICHOR_LOG_WARN(_logger, "_recvBuf size2 {}", _recvBuf.size());
+            size = Ichor::v1::any_cast<size_t>(propIt->second);
         }
-
-        auto *sqe = _q->getSqeWithData(this, createRecvHandler());
-        io_uring_prep_recv(sqe, _socket, _recvBuf.data(), _recvBuf.size(), 0);
+        _recvBuf.resize(size);
     }
+    armRecv();
 
     co_return {};
 }
@@ -303,17 +296,44 @@ void Ichor::v1::IOUringTcpConnectionService<InterfaceT>::removeDependencyInstanc
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
+void Ichor::v1::IOUringTcpConnectionService<InterfaceT>::armRecv() {
+    auto *sqe = _q->getSqeWithData(this, _deadline, createRecvHandler());
+    if(_buffer) {
+        io_uring_prep_recv_multishot(sqe, _socket, nullptr, 0, 0);
+        sqe->buf_group = static_cast<__u16>(_buffer->getBufferGroupId());
+        sqe->flags |= IOSQE_BUFFER_SELECT;
+    } else {
+        io_uring_prep_recv(sqe, _socket, _recvBuf.data(), _recvBuf.size(), 0);
+    }
+    _recvRequest = sqe->user_data;
+}
+
+template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
 Ichor::UringCallback Ichor::v1::IOUringTcpConnectionService<InterfaceT>::createRecvHandler() noexcept {
     return [this](io_uring_cqe *cqe) {
         INTERNAL_IO_DEBUG("recv res: {} {}", cqe->res, cqe->res < 0 ? strerror(-cqe->res) : "");
 
+        bool const isLast = (cqe->flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE;
+        if(isLast) {
+            _recvRequest = 0;
+        }
+
         if(_quit) {
             INTERNAL_IO_DEBUG("quit");
-            _quitEvt.set();
+            // Others can still be waiting to be handled, which need this service
+            if(isLast) {
+                _quitEvt.set();
+            }
             return;
         }
 
-        // TODO: check for -ENOBUFS and if so, create more provided buffers, swap and re-arm
+        // Ended by setDeadline(), or everything that was received waited to be handled at the same time. The latter has been handled by now, as
+        // completions of a request are handled in order, so there are buffers again.
+        if(_buffer && (cqe->res == -ECANCELED || cqe->res == -ENOBUFS)) {
+            armRecv();
+            return;
+        }
+
         if(cqe->res <= 0) {
             if(cqe->res < 0 && cqe->res != -ECONNRESET) {
                 ICHOR_LOG_ERROR(_logger, "recv returned an error {}:{}", cqe->res, strerror(-cqe->res));
@@ -342,15 +362,17 @@ Ichor::UringCallback Ichor::v1::IOUringTcpConnectionService<InterfaceT>::createR
                 copy.assign(data.begin(), data.end());
             }
             _buffer->markEntryAvailableAgain(static_cast<unsigned short>(entry));
+            if(isLast) {
+                armRecv();
+            }
         } else {
             if(_recvHandler) {
                 _recvHandler(std::span<uint8_t const>{_recvBuf.begin(), _recvBuf.begin() + cqe->res});
             } else {
-                _queuedMessages.emplace_back(std::move(_recvBuf));
+                _queuedMessages.emplace_back(_recvBuf.begin(), _recvBuf.begin() + cqe->res);
             }
 
-            auto *sqe = _q->getSqeWithData(this, createRecvHandler());
-            io_uring_prep_recv(sqe, _socket, _recvBuf.data(), _recvBuf.size(), 0);
+            armRecv();
         }
     };
 }
@@ -457,12 +479,20 @@ Ichor::Task<tl::expected<void, Ichor::v1::IOError>> Ichor::v1::IOUringTcpConnect
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
 void Ichor::v1::IOUringTcpConnectionService<InterfaceT>::setDeadline(RelativeDeadline deadline) {
-
+    if(_deadline == deadline) {
+        return;
+    }
+    _deadline = deadline;
+    // Requests keep the deadline that they were made with. A recv without provided buffers is made again after every completion.
+    if(_buffer && _recvRequest != 0 && !_quit) {
+        auto *sqe = _q->getSqeWithImmediateCallback(this->getServiceId(), [](io_uring_cqe *) {});
+        io_uring_prep_cancel64(sqe, _recvRequest, 0);
+    }
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
 Ichor::RelativeDeadline Ichor::v1::IOUringTcpConnectionService<InterfaceT>::getDeadline() {
-    return DEFAULT_DEADLINE;
+    return _deadline;
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>

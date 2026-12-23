@@ -1,6 +1,6 @@
 #include "TestService.h"
 #include "ConstructorInjectionTestService.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullLogger.h>
 #include <ichor/services/logging/NullFrameworkLogger.h>
@@ -58,7 +58,7 @@ int main(int argc, char *argv[]) {
     if(advancedOnly) {
         {
             auto start = std::chrono::steady_clock::now();
-            auto queue = std::make_unique<PriorityQueue>();
+            auto queue = std::make_unique<CondVarQueue>();
             auto &dm = queue->getManager();
             dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();
             dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
@@ -76,7 +76,7 @@ int main(int argc, char *argv[]) {
             std::array<std::thread, 8> threads{};
             for (uint_fast32_t i = 0, j = 0; i < 8; i++, j += 2) {
                 threads[i] = std::thread([] {
-                    PriorityQueue q;
+                    CondVarQueue q;
                     auto &dm = q.getManager();
                     dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();
                     dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
@@ -98,7 +98,7 @@ int main(int argc, char *argv[]) {
     if(constructerOnly) {
         {
             auto start = std::chrono::steady_clock::now();
-            auto queue = std::make_unique<PriorityQueue>();
+            auto queue = std::make_unique<CondVarQueue>();
             auto &dm = queue->getManager();
 
             unordered_map<uint64_t, GlobalEventStatistics> globalEventStatistics;
@@ -161,7 +161,7 @@ int main(int argc, char *argv[]) {
             std::array<std::thread, 8> threads{};
             for (uint_fast32_t i = 0, j = 0; i < 8; i++, j += 2) {
                 threads[i] = std::thread([] {
-                    PriorityQueue q;
+                    CondVarQueue q;
                     auto &dm = q.getManager();
                     dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();
                     dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();

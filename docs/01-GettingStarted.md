@@ -124,10 +124,10 @@ Starting a dependency manager is quite easy. Instantiate it, tell it which servi
 ```c++
 // main.cpp
 #include <ichor/DependencyManager.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 
 int main() {
-    auto queue = std::make_unique<PriorityQueue>(); // use a priority queue based on std::priority_queue
+    auto queue = std::make_unique<CondVarQueue>(); // handles events by deadline, waits on a condition variable for more
     auto &dm = queue->getManager(); // get the dependency manager
     dm.start(CaptureSigInt);
     
@@ -172,12 +172,12 @@ struct MyService final { // Don't need an interface here, nothing has a dependen
 ```c++
 // main.cpp
 #include <ichor/DependencyManager.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include "SomeDependency.h"
 #include "MyService.h"
 
 int main() {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.createServiceManager<SomeDependency, ISomeDependency>(); // register SomeDependency as providing an ISomeDependency
     dm.createServiceManager<MyService>(); // register MyService (requested dependencies get registered automatically)
@@ -248,11 +248,11 @@ struct EventManipulationService final { // Don't need an interface here, nothing
 ```c++
 // main.cpp
 #include <ichor/DependencyManager.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include "EventManipulationService.h"
 
 int main() {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.createServiceManager<EventManipulationService>();
     dm.start(CaptureSigInt);
@@ -289,14 +289,14 @@ struct MyTimerService final {
 ```c++
 // main.cpp
 #include <ichor/DependencyManager.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/timer/TimerFactoryFactory.h> // Add this
 #include "MyService.h"
 #include "MyDependencyService.h"
 #include "MyTimerService.h" // Add this
 
 int main() {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.createServiceManager<MyService, IMyService>();
     dm.createServiceManager<MyDependencyService, IMyDependencyService>();
@@ -391,13 +391,13 @@ struct MyCoroutineTimerService final {
 ```c++
 // main.cpp
 #include <ichor/DependencyManager.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/timer/TimerFactoryFactory.h>
 #include "AwaitService.h"
 #include "MyCoroutineTimerService.h"
 
 int main() {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.createServiceManager<AwaitService, IAwaitService>();
     dm.createServiceManager<MyCoroutineTimerService>();
@@ -496,7 +496,7 @@ struct SomeServiceUsingLogger final {
 };
 
 int main() {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.createServiceManager<LoggerFactory>(); // LoggerFactory will end up resolving the ILogger request from SomeServiceUsingLogger
     dm.createServiceManager<SomeServiceUsingLogger>();
@@ -593,7 +593,13 @@ Some things to know about them:
 
 Timers and network connections have a deadline as well, with `setDeadline()` or the `"Deadline"` property (a `RelativeDeadline`): how soon an event should be handled after the timer expired or something was received. The deadline of a service, the last parameter of `createServiceManager()`, is used for starting and stopping it. Dependency related events are due in 10 ms (`INTERNAL_DEPENDENCY_DEADLINE`) or less.
 
-The `IOUringQueue` calls the callbacks of completed requests as soon as it sees them, before the next event. While it is busy, it submits requests together: after at most 16 events, or after the first event that ends more than 50 µs since the last time.
+The `IOUringQueue` handles completed requests by deadline as well, in between the events:
+
+* A request made with `getSqeWithData(service, callback)` inherits the deadline of the event that made it, so a coroutine that waits for I/O keeps its place. If it completes after that deadline, it is due the relative deadline of the event after completing.
+* `getSqeWithData(service, relativeDeadline, callback)` counts from when the request completes. Use it for requests that complete more than once or that wait for something from outside. The TCP services use it with their `"Deadline"` property to accept connections and receive data.
+* `getSqeWithImmediateCallback(serviceId, callback)` doesn't wait for more urgent events. Only use it for a little bookkeeping: the timers use it to push an event with their own deadline.
+
+While it is busy, it submits requests together: after at most 16 events, or after the first event that ends more than 50 µs since the last time.
 
 ### Memory allocation
 
@@ -609,14 +615,14 @@ Starting up two manager is easy, but allowing services to communicate to service
 ```c++
 // main.cpp
 #include <ichor/DependencyManager.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/CommunicationChannel.h>
 
 int main() {
     Ichor::CommunicationChannel channel{};
-    auto queueOne = std::make_unique<PriorityQueue>();
+    auto queueOne = std::make_unique<CondVarQueue>();
     auto &dmOne = queue->getManager(); // ID = 0
-    auto queueTwo = std::make_unique<PriorityQueue>();
+    auto queueTwo = std::make_unique<CondVarQueue>();
     auto &dmTwo = queue->getManager(); // ID = 1
     
     // Register the manager to the channel

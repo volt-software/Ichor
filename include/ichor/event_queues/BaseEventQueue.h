@@ -9,18 +9,26 @@
 
 namespace Ichor {
     namespace v1::Detail {
-        /// Events by deadline, those with the same deadline in the order they were pushed: event ids increase.
-        class EventsByDeadline final {
+        /// Things to handle by deadline, those with the same deadline in the order they got their id: ids increase.
+        template <typename T>
+        class ByDeadline final {
         public:
-            void push(std::unique_ptr<Event> &&event) {
-                auto const at = event->deadline.at;
-                auto const id = event->id;
-                _heap.push(Entry{at, id, std::move(event)});
+            void push(std::chrono::steady_clock::time_point at, uint64_t id, T &&value) {
+                _heap.push(Entry{at, id, std::move(value)});
             }
 
-            /// Removes the event with the earliest deadline. There has to be one.
-            [[nodiscard]] std::unique_ptr<Event> pop() {
-                return std::move(_heap.pop().event);
+            /// Removes the one with the earliest deadline. There has to be one.
+            [[nodiscard]] T pop() {
+                return std::move(_heap.pop().value);
+            }
+
+            /// Whether the first one goes before the first one of other. False if there is none.
+            template <typename U>
+            [[nodiscard]] bool goesBefore(ByDeadline<U> const &other) const noexcept {
+                if(_heap.empty() || other._heap.empty()) {
+                    return !_heap.empty();
+                }
+                return !isLater(_heap.top(), other._heap.top());
             }
 
             [[nodiscard]] bool empty() const noexcept {
@@ -34,24 +42,62 @@ namespace Ichor {
             void clear() noexcept {
                 // Destroying an event can push a new one
                 while(!_heap.empty()) {
-                    auto const events = std::exchange(_heap, {});
+                    auto const values = std::exchange(_heap, {});
                 }
             }
 
         private:
+            template <typename U>
+            friend class ByDeadline;
+
             struct Entry final {
                 // Copied from the event, comparing would otherwise mostly be waiting for the memory of the events
                 std::chrono::steady_clock::time_point at;
                 uint64_t id;
-                std::unique_ptr<Event> event;
+                T value;
             };
+            [[nodiscard]] static bool isLater(auto const &lhs, auto const &rhs) noexcept {
+                return lhs.at == rhs.at ? lhs.id > rhs.id : lhs.at > rhs.at;
+            }
             struct IsLater final {
                 [[nodiscard]] bool operator()(Entry const &lhs, Entry const &rhs) const noexcept {
-                    return lhs.at == rhs.at ? lhs.id > rhs.id : lhs.at > rhs.at;
+                    return isLater(lhs, rhs);
                 }
             };
 
             v1::SectionalPriorityQueue<Entry, IsLater> _heap{};
+        };
+
+        class EventsByDeadline final {
+        public:
+            void push(std::unique_ptr<Event> &&event) {
+                auto const at = event->deadline.at;
+                auto const id = event->id;
+                _events.push(at, id, std::move(event));
+            }
+
+            [[nodiscard]] std::unique_ptr<Event> pop() {
+                return _events.pop();
+            }
+
+            [[nodiscard]] bool empty() const noexcept {
+                return _events.empty();
+            }
+
+            [[nodiscard]] uint64_t size() const noexcept {
+                return _events.size();
+            }
+
+            void clear() noexcept {
+                _events.clear();
+            }
+
+            [[nodiscard]] ByDeadline<std::unique_ptr<Event>> const &byDeadline() const noexcept {
+                return _events;
+            }
+
+        private:
+            ByDeadline<std::unique_ptr<Event>> _events{};
         };
     }
 

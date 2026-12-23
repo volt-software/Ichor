@@ -1,5 +1,5 @@
 #include "Common.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/coroutines/AsyncGenerator.h>
 #include <ichor/coroutines/AsyncManualResetEvent.h>
@@ -33,7 +33,7 @@ namespace {
     }
 #endif
 
-    void startManagerThread(PriorityQueue &queue, DependencyManager &dm, std::thread &t) {
+    void startManagerThread(CondVarQueue &queue, DependencyManager &dm, std::thread &t) {
         t = std::thread([&]() {
             Ichor::v1::Detail::_local_dm = &dm;
             dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
@@ -46,7 +46,7 @@ namespace {
     }
 
     template <typename F>
-    void runOnManagerThread(PriorityQueue &queue, DependencyManager &dm, F &&f) {
+    void runOnManagerThread(CondVarQueue &queue, DependencyManager &dm, F &&f) {
         std::thread t;
         startManagerThread(queue, dm, t);
 
@@ -60,7 +60,7 @@ namespace {
 }
 
 TEST_CASE("CoroutineStackTraceTests: off by default") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     REQUIRE_FALSE(dm.coroutineStackTracesEnabled());
 
@@ -76,7 +76,7 @@ TEST_CASE("CoroutineStackTraceTests: off by default") {
 }
 
 TEST_CASE("CoroutineStackTraceTests: enabled before start applies to the manager's thread, can be changed while running") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     // set on another thread than the one the manager will run on
     dm.setCoroutineStackTracesEnabled(true);
@@ -106,7 +106,7 @@ TEST_CASE("CoroutineStackTraceTests: enabled before start applies to the manager
 }
 
 TEST_CASE("CoroutineStackTraceTests: a manager that stopped doesn't leave capturing on for its thread") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.setCoroutineStackTracesEnabled(true);
     Ichor::v1::Detail::_captureCoroutineStackTraces = false;
@@ -127,7 +127,7 @@ TEST_CASE("CoroutineStackTraceTests: a manager that stopped doesn't leave captur
 
 #ifdef ICHOR_HAVE_STD_STACKTRACE
 TEST_CASE("CoroutineStackTraceTests: recorded when a co_await on a generator has to wait") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.setCoroutineStackTracesEnabled(true);
     Ichor::v1::Detail::_captureCoroutineStackTraces = false;
@@ -169,7 +169,7 @@ TEST_CASE("CoroutineStackTraceTests: recorded when a co_await on a generator has
 }
 
 TEST_CASE("CoroutineStackTraceTests: recorded on co_yield") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.setCoroutineStackTracesEnabled(true);
     Ichor::v1::Detail::_captureCoroutineStackTraces = false;
@@ -184,7 +184,7 @@ TEST_CASE("CoroutineStackTraceTests: recorded on co_yield") {
 TEST_CASE("CoroutineStackTraceTests: not recorded for a generator that never calls co_await or co_yield") {
     // A finished generator suspends once more in final_suspend (co_return), which goes through the same operation as co_yield.
     // Only co_await and co_yield should record a stack trace.
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.setCoroutineStackTracesEnabled(true);
     Ichor::v1::Detail::_captureCoroutineStackTraces = false;

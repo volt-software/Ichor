@@ -2,7 +2,7 @@
 #include <ichor/ScopeGuard.h>
 #include "TestEvents.h"
 #include "TestServices/UselessService.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #ifdef ICHOR_USE_SDEVENT
 #include <ichor/event_queues/SdeventQueue.h>
 #endif
@@ -86,8 +86,8 @@ namespace {
 
 TEST_CASE("QueueTests") {
 
-    SECTION("PriorityQueue") {
-        auto queue = std::make_unique<PriorityQueue>();
+    SECTION("CondVarQueue") {
+        auto queue = std::make_unique<CondVarQueue>();
         auto &dm = queue->getManager();
 
 #if ICHOR_EXCEPTIONS_ENABLED
@@ -116,7 +116,7 @@ TEST_CASE("QueueTests") {
 
 //     SECTION("Delete of uninitialized queues") {
 //         auto f = []() {
-//             std::array<PriorityQueue, 8> queues{};
+//             std::array<CondVarQueue, 8> queues{};
 //         };
 // #if ICHOR_EXCEPTIONS_ENABLED
 //         REQUIRE_NOTHROW(f());
@@ -713,8 +713,8 @@ namespace {
             t.join();
         };
 
-        run("PriorityQueue", [](auto const &fn) {
-            PriorityQueue queue{};
+        run("CondVarQueue", [](auto const &fn) {
+            CondVarQueue queue{};
             fn(queue);
         });
 #ifdef ICHOR_USE_LIBURING
@@ -859,6 +859,80 @@ TEST_CASE("QueueTests: coroutines keep the deadline of the event they handle") {
 }
 
 #ifdef ICHOR_USE_LIBURING
+namespace {
+    /// Runs test in the first event of an IOUringQueue. The test has to push an event that quits.
+    void onIOUringQueue(RelativeDeadline deadline, std::function<void(IOUringQueue &)> const &test) {
+        std::thread t([&]() {
+            auto queue = std::make_unique<IOUringQueue>(10, 10'000);
+            REQUIRE(queue->createEventLoop());
+            Ichor::v1::Detail::_local_dm = &queue->getManager();
+            queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, deadline, [&]() { test(*queue); });
+            queue->start(DoNotCaptureSigInt);
+            REQUIRE(queue->empty());
+        });
+        t.join();
+    }
+}
+
+TEST_CASE("QueueTests: the IOUringQueue orders completions and events by deadline") {
+    std::vector<std::string_view> handled{};
+    onIOUringQueue(100ms, [&](IOUringQueue &queue) {
+        auto const request = [&](RelativeDeadline deadline, std::string_view name) {
+            io_uring_prep_nop(queue.getSqeWithData(ServiceIdType{0}, deadline, [&handled, name](io_uring_cqe *) { handled.push_back(name); }));
+        };
+        auto const push = [&](RelativeDeadline deadline, std::string_view name) {
+            queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, deadline, [&handled, name]() { handled.push_back(name); });
+        };
+
+        push(500ms, "event 500ms");
+        push(2s, "event 2s");
+        request(1s, "request 1s");
+        request(NO_DEADLINE, "request without deadline, after quitting");
+        request(200ms, "request 200ms");
+        request(200ms, "second request 200ms");
+        io_uring_prep_nop(queue.getSqeWithImmediateCallback(ServiceIdType{0}, [&](io_uring_cqe *) { handled.push_back("immediate"); }));
+        // Completed now, but not taken from the ring yet
+        queue.submitAndWait(1);
+        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
+    });
+
+    std::vector<std::string_view> const expected{"immediate", "request 200ms", "second request 200ms", "event 500ms", "request 1s", "event 2s"};
+    REQUIRE(handled == expected);
+}
+
+TEST_CASE("QueueTests: requests inherit the deadline of what made them") {
+    std::vector<std::string_view> handled{};
+    onIOUringQueue(500ms, [&](IOUringQueue &queue) {
+        // Pushed after the event that makes the request, due before and after it
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 450ms, [&]() { handled.push_back("event before"); });
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1s, [&]() { handled.push_back("event after"); });
+        io_uring_prep_nop(queue.getSqeWithData(ServiceIdType{0}, [&](io_uring_cqe *) {
+            handled.push_back("request");
+            // And so does a request made by a completion
+            io_uring_prep_nop(queue.getSqeWithData(ServiceIdType{0}, [&](io_uring_cqe *) { handled.push_back("request of request"); }));
+            queue.submitAndWait(1);
+        }));
+        queue.submitAndWait(1);
+        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
+    });
+
+    std::vector<std::string_view> const expected{"event before", "request", "request of request", "event after"};
+    REQUIRE(handled == expected);
+}
+
+TEST_CASE("QueueTests: deadlines of completions") {
+    auto const now = std::chrono::steady_clock::now();
+
+    auto const inherited = CompletionDeadline::inherit(Deadline::after(now, 10ms));
+    REQUIRE(inherited.completedAt(now) == Deadline::after(now, 10ms));
+    REQUIRE(inherited.completedAt(now + 10ms) == Deadline::after(now, 10ms));
+    // Too late: not more and more urgent
+    REQUIRE(inherited.completedAt(now + 1s) == Deadline::after(now + 1s, 10ms));
+
+    REQUIRE(CompletionDeadline::afterCompletion(10ms).completedAt(now) == Deadline::after(now, 10ms));
+    REQUIRE(CompletionDeadline::afterCompletion(NO_DEADLINE).completedAt(now).at == std::chrono::steady_clock::time_point::max());
+}
+
 TEST_CASE("QueueTests: the IOUringQueue handles completions while there are always events to handle") {
     using Clock = std::chrono::steady_clock;
     Clock::time_point submitted{};

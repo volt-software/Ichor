@@ -1,6 +1,6 @@
 // Requesters choosing their providers with Select
 #include "Common.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/Filter.h>
 #include <ichor/PropertyAccess.h>
@@ -64,7 +64,7 @@ namespace {
     }
 
     template <typename Fn>
-    void onQueue(PriorityQueue &queue, DependencyManager &dm, Fn &&fn) {
+    void onQueue(CondVarQueue &queue, DependencyManager &dm, Fn &&fn) {
         queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, std::forward<Fn>(fn));
         runForOrQueueEmpty(dm);
     }
@@ -108,7 +108,7 @@ TEST_CASE("SelectTests: matching labels") {
 }
 
 TEST_CASE("SelectTests: requesters only get the providers they select, whichever comes first") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> injectedA{};
     std::vector<ServiceIdType> injectedB{};
@@ -159,7 +159,7 @@ TEST_CASE("SelectTests: requesters only get the providers they select, whichever
 }
 
 TEST_CASE("SelectTests: selecting a provider by id") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> injected{};
     std::vector<ServiceIdType> injectedLater{};
@@ -196,7 +196,7 @@ TEST_CASE("SelectTests: selecting a provider by id") {
 }
 
 TEST_CASE("SelectTests: a provider fills the registration that selects it, and leaves that one when it goes") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> injected{};
     std::vector<ServiceIdType> removed{};
@@ -251,7 +251,7 @@ TEST_CASE("SelectTests: a provider fills the registration that selects it, and l
 }
 
 TEST_CASE("SelectTests: the Filter of a provider still has to match") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> injected{};
     ServiceIdType requester{};

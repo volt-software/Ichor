@@ -1,6 +1,6 @@
 #include <csignal>
 #include <shared_mutex>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/DependencyManager.h>
 
 namespace Ichor::v1::Detail {
@@ -10,11 +10,11 @@ namespace Ichor::v1::Detail {
 }
 
 namespace Ichor {
-    PriorityQueue::PriorityQueue() = default;
-    PriorityQueue::PriorityQueue(uint64_t quitTimeoutMs, bool spinlock) : _spinlock(spinlock), _quitTimeoutMs(quitTimeoutMs) {
+    CondVarQueue::CondVarQueue() = default;
+    CondVarQueue::CondVarQueue(uint64_t quitTimeoutMs, bool spinlock) : _spinlock(spinlock), _quitTimeoutMs(quitTimeoutMs) {
     }
 
-    PriorityQueue::~PriorityQueue() {
+    CondVarQueue::~CondVarQueue() {
         BaseEventQueue::stopDm();
 
         if(v1::Detail::registeredSignalHandler) {
@@ -24,7 +24,7 @@ namespace Ichor {
         }
     }
 
-    void PriorityQueue::pushEventInternal(std::unique_ptr<Event> &&event) {
+    void CondVarQueue::pushEventInternal(std::unique_ptr<Event> &&event) {
         if(!event) [[unlikely]] {
 #if ICHOR_EXCEPTIONS_ENABLED
             throw std::runtime_error("Pushing nullptr");
@@ -48,25 +48,25 @@ namespace Ichor {
         _wakeup.notify_all();
     }
 
-    bool PriorityQueue::empty() const noexcept {
+    bool CondVarQueue::empty() const noexcept {
         std::shared_lock const l(_eventsMutex);
         return _events.empty() && !_processingEvt.load(std::memory_order_acquire);
     }
 
-    uint64_t PriorityQueue::size() const noexcept {
+    uint64_t CondVarQueue::size() const noexcept {
         std::shared_lock const l(_eventsMutex);
         return static_cast<uint64_t>(_events.size()) + _processingEvt.load(std::memory_order_acquire);
     }
 
-    bool PriorityQueue::is_running() const noexcept {
+    bool CondVarQueue::is_running() const noexcept {
         return !_quit.load(std::memory_order_acquire);
     }
 
-    ICHOR_CONST_FUNC_ATTR NameHashType PriorityQueue::get_queue_name_hash() const noexcept {
-        return typeNameHash<PriorityQueue>();
+    ICHOR_CONST_FUNC_ATTR NameHashType CondVarQueue::get_queue_name_hash() const noexcept {
+        return typeNameHash<CondVarQueue>();
     }
 
-    bool PriorityQueue::start(bool captureSigInt) {
+    bool CondVarQueue::start(bool captureSigInt) {
         if(captureSigInt && !Ichor::v1::Detail::registeredSignalHandler.exchange(true)) {
             if (::signal(SIGINT, Ichor::v1::Detail::on_sigint) == SIG_ERR) {
                 fmt::println("Couldn't set signal");
@@ -118,7 +118,7 @@ namespace Ichor {
         return true;
     }
 
-    bool PriorityQueue::shouldQuit() {
+    bool CondVarQueue::shouldQuit() {
         bool const shouldQuit = v1::Detail::sigintQuit.load(std::memory_order_acquire);
 
 //        INTERNAL_DEBUG("shouldQuit() {} {:L}", shouldQuit, (std::chrono::steady_clock::now() - _whenQuitEventWasSent).count());
@@ -129,7 +129,7 @@ namespace Ichor {
         return _quit.load(std::memory_order_acquire);
     }
 
-    void PriorityQueue::shouldAddQuitEvent() {
+    void CondVarQueue::shouldAddQuitEvent() {
         bool const shouldQuit = v1::Detail::sigintQuit.load(std::memory_order_acquire);
 
         if(shouldQuit && !_quitEventSent) {
@@ -140,7 +140,7 @@ namespace Ichor {
         }
     }
 
-    void PriorityQueue::quit() {
+    void CondVarQueue::quit() {
         _quit.store(true, std::memory_order_release);
     }
 }

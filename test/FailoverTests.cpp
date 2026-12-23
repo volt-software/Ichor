@@ -1,6 +1,6 @@
 // A dependency that takes one provider gets another active one when its provider goes away
 #include "Common.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <ichor/Filter.h>
@@ -110,7 +110,7 @@ namespace {
     }
 
     template <typename Fn>
-    void onQueue(PriorityQueue &queue, DependencyManager &dm, Fn &&fn) {
+    void onQueue(CondVarQueue &queue, DependencyManager &dm, Fn &&fn) {
         queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, std::forward<Fn>(fn));
         runForOrQueueEmpty(dm);
     }
@@ -162,7 +162,7 @@ namespace {
             thread.join();
         }
 
-        std::unique_ptr<PriorityQueue> queue{std::make_unique<PriorityQueue>()};
+        std::unique_ptr<CondVarQueue> queue{std::make_unique<CondVarQueue>()};
         DependencyManager &dm{queue->getManager()};
         std::thread thread;
         Record record;

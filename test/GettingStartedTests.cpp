@@ -1,6 +1,6 @@
 #include "Common.h"
 #include <catch2/catch_test_macros.hpp>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include "TestServices/UselessService.h"
 
 #include <ichor/DependencyManager.h>
@@ -51,7 +51,7 @@ struct MyTimerService final : public IMyTimerService {
 };
 
 int example() {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.createServiceManager<MyService, IMyService>();
     dm.createServiceManager<MyDependencyService, IMyDependencyService>();
@@ -89,9 +89,9 @@ struct MyInterceptorService final : public AdvancedService<MyInterceptorService>
 
 int communication() {
     CommunicationChannel channel{};
-    auto queueOne = std::make_unique<PriorityQueue>();
+    auto queueOne = std::make_unique<CondVarQueue>();
     auto &dmOne = queueOne->getManager(); // ID = 0
-    auto queueTwo = std::make_unique<PriorityQueue>();
+    auto queueTwo = std::make_unique<CondVarQueue>();
     auto &dmTwo = queueTwo->getManager(); // ID = 1
 
     // Register the manager to the channel

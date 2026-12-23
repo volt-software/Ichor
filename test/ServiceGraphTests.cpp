@@ -1,6 +1,6 @@
 // Services that declare their dependencies as a type, and what can be checked at compile time with that
 #include "Common.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/dependency_management/ServiceGraph.h>
 #include <ichor/services/clock/ChronoClock.h>
@@ -80,7 +80,7 @@ namespace {
     using Wants = Counting<Dependencies<Optional<IA>, Many<IB>>>;
 
     template <typename Fn>
-    void onQueue(PriorityQueue &queue, DependencyManager &dm, Fn &&fn) {
+    void onQueue(CondVarQueue &queue, DependencyManager &dm, Fn &&fn) {
         queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, std::forward<Fn>(fn));
         runForOrQueueEmpty(dm);
     }
@@ -138,7 +138,7 @@ TEST_CASE("ServiceGraphTests: problems and drawing") {
 }
 
 TEST_CASE("ServiceGraphTests: Ichor injects what a service declares") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     RequiresA *requiresA{};
     Wants *wants{};

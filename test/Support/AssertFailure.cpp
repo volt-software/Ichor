@@ -1,7 +1,7 @@
 #include <ichor/Assert.h>
 #include <ichor/DependencyManager.h>
 #include <ichor/coroutines/AsyncManualResetEvent.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/Filter.h>
 #include <ichor/PropertyAccess.h>
@@ -83,7 +83,7 @@ namespace {
         Ichor::DependencyRegister &_reg;
     };
 
-    void runUntilQuit(Ichor::PriorityQueue &queue) {
+    void runUntilQuit(Ichor::CondVarQueue &queue) {
         queue.pushEventWithDeadline<Ichor::RunFunctionEvent>(Ichor::ServiceIdType{0}, Ichor::DEFAULT_DEADLINE + std::chrono::milliseconds(100), [&queue]() {
             queue.pushEvent<Ichor::QuitEvent>(Ichor::ServiceIdType{0});
         });
@@ -91,7 +91,7 @@ namespace {
     }
 
     void registerDependencyAfterInsert() {
-        Ichor::PriorityQueue queue;
+        Ichor::CondVarQueue queue;
         auto &dm = queue.getManager();
         Ichor::v1::Detail::_local_dm = &dm;
         dm.createServiceManager<LateRegisteringService>();
@@ -100,7 +100,7 @@ namespace {
 
     /// Removes a service while a coroutine of another service waits on an event that the removed one pushed, which hardening has to catch
     void removeServiceWithCoroutineAboutIt() {
-        Ichor::PriorityQueue queue;
+        Ichor::CondVarQueue queue;
         auto &dm = queue.getManager();
         Ichor::v1::Detail::_local_dm = &dm;
         dm.createServiceManager<HandlingService>();
@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
         props.emplace("Address", Ichor::v1::make_any<std::string>("localhost"));
         fmt::println("port {}", Ichor::v1::getProperty<uint16_t>(props, argc == 2 ? "Port" : "Address"));
     } else if(std::strcmp(argv[1], "filter-property") == 0) {
-        auto queue = std::make_unique<Ichor::PriorityQueue>();
+        auto queue = std::make_unique<Ichor::CondVarQueue>();
         queue->getManager().createServiceManager<RemovedService>(Ichor::Properties{{"Filter", Ichor::v1::make_any<Ichor::Filter>(Ichor::ServiceIdFilterEntry{Ichor::ServiceIdType{1}})}});
         if constexpr(!DO_INTERNAL_DEBUG && !DO_HARDENING) {
             std::puts("a Filter in the properties isn't checked without hardening");

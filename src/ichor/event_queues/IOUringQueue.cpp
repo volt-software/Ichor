@@ -323,7 +323,8 @@ namespace Ichor {
 
     void IOUringBuf::markEntryAvailableAgain(unsigned short entry) noexcept {
         ICHOR_ASSERT(entry < _entries, "markEntryAvailableAgain() of buffer entry {}, it only has {} entries", entry, _entries);
-        io_uring_buf_ring_add(_bufRing, _entriesBuf + static_cast<size_t>(_entryBufferSize) * entry, _entryBufferSize, entry, _mask, entry);
+        // At the tail of the ring, which isn't related to the number of the entry
+        io_uring_buf_ring_add(_bufRing, _entriesBuf + static_cast<size_t>(_entryBufferSize) * entry, _entryBufferSize, entry, _mask, 0);
         io_uring_buf_ring_advance(_bufRing, 1);
     }
 }
@@ -652,6 +653,11 @@ namespace Ichor::v1::Detail {
             fmt::println("useEventLoop() rings with IORING_SETUP_SQPOLL are not supported.");
             return false;
         }
+        if(event->flags & IORING_SETUP_CQE32) {
+            // Completions are copied to handle them later, without the extra data
+            fmt::println("useEventLoop() rings with IORING_SETUP_CQE32 are not supported.");
+            return false;
+        }
         if(!checkRingFlags(event)) {
             return false;
         }
@@ -711,7 +717,7 @@ namespace Ichor::v1::Detail {
         unsigned int eventsSinceSubmit{};
         std::chrono::steady_clock::time_point lastSubmit{};
         while(!shouldQuit()) [[likely]] {
-            bool const idle = _events.empty() && !_crossThreadWakeupPending.load(std::memory_order_acquire);
+            bool const idle = _events.empty() && _completions.empty() && !_crossThreadWakeupPending.load(std::memory_order_acquire);
             bool const waitedLong = eventsSinceSubmit >= MAX_EVENTS_BETWEEN_SUBMITS ||
                     ((mustPoll || io_uring_sq_ready(_eventQueuePtr) > 0) && std::chrono::steady_clock::now() - lastSubmit >= MAX_TIME_BETWEEN_SUBMITS);
             if(idle || _submitSoon || waitedLong || kernelHasCompletions()) {
@@ -719,7 +725,7 @@ namespace Ichor::v1::Detail {
                 eventsSinceSubmit = 0;
                 lastSubmit = std::chrono::steady_clock::now();
             }
-            handleCompletions();
+            takeCompletions();
             // Checked every iteration instead of only on a wake-up completion, so that events can't get stuck if a wake-up got lost.
             if(_crossThreadWakeupPending.load(std::memory_order_acquire)) {
                 takeCrossThreadEvents();
@@ -727,11 +733,26 @@ namespace Ichor::v1::Detail {
             shouldAddQuitEvent();
 
             // One at a time: something more urgent can have come in while handling it
-            if(!_events.empty()) {
+            if(_completions.goesBefore(_events.byDeadline())) {
+                auto const completion = _completions.pop();
+                _requestDeadline = CompletionDeadline::inherit(completion.deadline);
+                handleCompletion(completion);
+                eventsSinceSubmit++;
+            } else if(!_events.empty()) {
                 auto evt = _events.pop();
+                _requestDeadline = CompletionDeadline::inherit(evt->deadline);
                 processEvent(evt);
                 _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
                 eventsSinceSubmit++;
+            }
+        }
+
+        // Completions that aren't handled anymore. The requests that can still get more of them are handled below.
+        while(!_completions.empty()) {
+            auto const completion = _completions.pop();
+            if((completion.flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE) {
+                releaseResponseEvent(completion.request);
+                _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
             }
         }
 
@@ -857,20 +878,32 @@ namespace Ichor::v1::Detail {
         return sqe;
     }
 
-    io_uring_sqe* IOUringQueueBase::getSqeWithData(IService *self, UringCallback fun) noexcept {
+    io_uring_sqe* IOUringQueueBase::getSqeFor(ServiceIdType serviceId, tl::optional<CompletionDeadline> deadline, UringCallback &&fun) noexcept {
         INTERNAL_IO_DEBUG("getSqeWithData");
         auto sqe = getSqe();
-        io_uring_sqe_set_data(sqe, acquireResponseEvent(self->getServiceId(), std::move(fun)));
+        io_uring_sqe_set_data(sqe, acquireResponseEvent(serviceId, deadline, std::move(fun)));
         _pendingEvents.fetch_add(1, std::memory_order_acq_rel);
         return sqe;
     }
 
+    io_uring_sqe* IOUringQueueBase::getSqeWithData(IService *self, UringCallback fun) noexcept {
+        return getSqeFor(self->getServiceId(), _requestDeadline, std::move(fun));
+    }
+
     io_uring_sqe* IOUringQueueBase::getSqeWithData(ServiceIdType serviceId, UringCallback fun) noexcept {
-        INTERNAL_IO_DEBUG("getSqeWithData");
-        auto sqe = getSqe();
-        io_uring_sqe_set_data(sqe, acquireResponseEvent(serviceId, std::move(fun)));
-        _pendingEvents.fetch_add(1, std::memory_order_acq_rel);
-        return sqe;
+        return getSqeFor(serviceId, _requestDeadline, std::move(fun));
+    }
+
+    io_uring_sqe* IOUringQueueBase::getSqeWithData(IService *self, RelativeDeadline deadline, UringCallback fun) noexcept {
+        return getSqeFor(self->getServiceId(), CompletionDeadline::afterCompletion(deadline), std::move(fun));
+    }
+
+    io_uring_sqe* IOUringQueueBase::getSqeWithData(ServiceIdType serviceId, RelativeDeadline deadline, UringCallback fun) noexcept {
+        return getSqeFor(serviceId, CompletionDeadline::afterCompletion(deadline), std::move(fun));
+    }
+
+    io_uring_sqe* IOUringQueueBase::getSqeWithImmediateCallback(ServiceIdType serviceId, UringCallback fun) noexcept {
+        return getSqeFor(serviceId, tl::nullopt, std::move(fun));
     }
 
     void IOUringQueueBase::submitIfNeeded() {
@@ -1032,43 +1065,57 @@ namespace Ichor::v1::Detail {
         }
     }
 
-    void IOUringQueueBase::handleCompletions() {
-        unsigned int handled{};
-        uint64_t finished{};
+    void IOUringQueueBase::takeCompletions() {
+        unsigned int taken{};
         unsigned int head{};
         io_uring_cqe *cqe{};
+        std::chrono::steady_clock::time_point now{};
         io_uring_for_each_cqe(_eventQueuePtr, head, cqe) {
             TSAN_ANNOTATE_HAPPENS_AFTER(cqe->user_data);
-            handled++;
+            if(taken++ == 0) {
+                now = std::chrono::steady_clock::now();
+            }
             // The events of a wake-up are taken after this
             if(io_uring_cqe_get_data64(cqe) == CROSS_THREAD_WAKEUP_DATA) {
                 continue;
             }
-            auto *evt = static_cast<UringResponseEvent*>(io_uring_cqe_get_data(cqe));
-            if(evt == nullptr) {
+            auto *request = static_cast<UringResponseEvent*>(io_uring_cqe_get_data(cqe));
+            if(request == nullptr) {
                 continue;
             }
-            evt->fun(cqe);
-            if((cqe->flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE) {
-                releaseResponseEvent(evt);
-                finished++;
+            Completion completion{.request = request, .res = cqe->res, .flags = cqe->flags, .deadline = {}};
+            if(request->completionDeadline) {
+                completion.deadline = request->completionDeadline->completedAt(now);
+                _completions.push(completion.deadline.at, getNextEventId(), std::move(completion));
+            } else {
+                // Not made by the event that was handled last
+                _requestDeadline = CompletionDeadline::afterCompletion(DEFAULT_DEADLINE);
+                handleCompletion(completion);
             }
         }
-        if(handled == 0) {
-            return;
-        }
-        io_uring_cq_advance(_eventQueuePtr, handled);
-        if(finished > 0) {
-            _pendingEvents.fetch_sub(finished, std::memory_order_acq_rel);
+        if(taken > 0) {
+            io_uring_cq_advance(_eventQueuePtr, taken);
         }
     }
 
-    UringResponseEvent *IOUringQueueBase::acquireResponseEvent(ServiceIdType serviceId, UringCallback &&fun) noexcept {
+    void IOUringQueueBase::handleCompletion(Completion const &completion) {
+        io_uring_cqe cqe{};
+        cqe.user_data = reinterpret_cast<uintptr_t>(completion.request);
+        cqe.res = completion.res;
+        cqe.flags = completion.flags;
+        completion.request->fun(&cqe);
+        if((completion.flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE) {
+            releaseResponseEvent(completion.request);
+            _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
+        }
+    }
+
+    UringResponseEvent *IOUringQueueBase::acquireResponseEvent(ServiceIdType serviceId, tl::optional<CompletionDeadline> deadline, UringCallback &&fun) noexcept {
         auto *evt = _freeResponseEventsHead;
         if(evt == nullptr) [[unlikely]] {
             // More requests in flight than pooled events (e.g. many open connections each with a pending recv), grow the pool.
             // Pending requests are not limited by the ring size, so this must not be fatal.
-            return _overflowResponseEvents.emplace_back(std::make_unique<UringResponseEvent>(getNextEventId(), serviceId, std::move(fun))).get();
+            return _overflowResponseEvents.emplace_back(std::make_unique<UringResponseEvent>(getNextEventId(), serviceId, deadline, std::move(fun))).get();
         }
         _freeResponseEventsHead = evt->nextFree;
         if(_freeResponseEventsHead == nullptr) {
@@ -1076,7 +1123,7 @@ namespace Ichor::v1::Detail {
         }
         // Event has const members, so re-construct instead of assigning
         std::destroy_at(evt);
-        return std::construct_at(evt, getNextEventId(), serviceId, std::move(fun));
+        return std::construct_at(evt, getNextEventId(), serviceId, deadline, std::move(fun));
     }
 
     void IOUringQueueBase::releaseResponseEvent(UringResponseEvent *evt) noexcept {
@@ -1107,16 +1154,18 @@ namespace Ichor::v1::Detail {
         }
 
         // Does not fit in size_t on 32-bit platforms
-        if(entryBufferSize > std::numeric_limits<size_t>::max() / entries) {
+        size_t const pageSize = static_cast<size_t>(_pageSize);
+        if(entryBufferSize > (std::numeric_limits<size_t>::max() - pageSize) / entries) {
             return tl::unexpected(v1::IOError::MESSAGE_SIZE_TOO_BIG);
         }
-        size_t const entriesBufSize = static_cast<size_t>(entries) * entryBufferSize;
+        // aligned_alloc needs a multiple of the alignment
+        size_t const entriesBufSize = (static_cast<size_t>(entries) * entryBufferSize + pageSize - 1) / pageSize * pageSize;
 
         if(_kernelVersion < v1::Version{.major=5, .minor=19, .patch=0}) {
             return tl::unexpected(v1::IOError::KERNEL_TOO_OLD);
         }
 
-        char *entriesBuf = static_cast<char *>(aligned_alloc(static_cast<size_t>(_pageSize), entriesBufSize));
+        char *entriesBuf = static_cast<char *>(aligned_alloc(pageSize, entriesBufSize));
         if(entriesBuf == nullptr) {
             return tl::unexpected(v1::IOError::NO_MEMORY_AVAILABLE);
         }

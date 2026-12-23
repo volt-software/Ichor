@@ -1,5 +1,5 @@
 #include "TestService.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #ifdef ICHOR_USE_LIBURING
 #include <ichor/event_queues/IOUringQueue.h>
 #endif
@@ -63,7 +63,7 @@ int main(int argc, char *argv[]) {
             queue = std::move(q);
 #endif
         } else {
-            queue = std::make_unique<PriorityQueue>();
+            queue = std::make_unique<CondVarQueue>();
         }
 //        spdlog::info("start");
         auto &dm = queue->getManager();
@@ -93,7 +93,7 @@ int main(int argc, char *argv[]) {
                     queue = std::move(q);
 #endif
                 } else {
-                    queue = std::make_unique<PriorityQueue>();
+                    queue = std::make_unique<CondVarQueue>();
                 }
                 auto &dm = queue->getManager();
                 dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();

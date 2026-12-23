@@ -131,13 +131,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTcpHostServ
         co_return tl::unexpected(StartError::FAILED);
     }
 
-    if(_q->getKernelVersion() >= Version{.major=5, .minor=19, .patch=0}) {
-        auto *sqe = _q->getSqeWithData(this, createAcceptHandler());
-        io_uring_prep_multishot_accept(sqe, _socket, nullptr, nullptr, SOCK_CLOEXEC);
-    } else {
-        auto *sqe = _q->getSqeWithData(this, createAcceptHandler());
-        io_uring_prep_accept(sqe, _socket, nullptr, nullptr, SOCK_CLOEXEC);
-    }
+    armAccept();
 
     co_return {};
 }
@@ -217,20 +211,56 @@ void Ichor::v1::IOUringTcpHostService::removeDependencyInstance(Ichor::ScopedSer
 }
 
 void Ichor::v1::IOUringTcpHostService::setDeadline(RelativeDeadline deadline) {
+    if(_deadline == deadline) {
+        return;
+    }
     _deadline = deadline;
+    // Requests keep the deadline that they were made with. An accept that isn't multishot is made again after every completion.
+    if(_acceptRequest != 0 && !_quit && _q->getKernelVersion() >= Version{.major=5, .minor=19, .patch=0}) {
+        auto *sqe = _q->getSqeWithImmediateCallback(getServiceId(), [](io_uring_cqe *) {});
+        io_uring_prep_cancel64(sqe, _acceptRequest, 0);
+    }
 }
 
 Ichor::RelativeDeadline Ichor::v1::IOUringTcpHostService::getDeadline() {
     return _deadline;
 }
 
+void Ichor::v1::IOUringTcpHostService::armAccept() {
+    auto *sqe = _q->getSqeWithData(this, _deadline, createAcceptHandler());
+    if(_q->getKernelVersion() >= Version{.major=5, .minor=19, .patch=0}) {
+        io_uring_prep_multishot_accept(sqe, _socket, nullptr, nullptr, SOCK_CLOEXEC);
+    } else {
+        io_uring_prep_accept(sqe, _socket, nullptr, nullptr, SOCK_CLOEXEC);
+    }
+    _acceptRequest = sqe->user_data;
+}
+
 Ichor::UringCallback Ichor::v1::IOUringTcpHostService::createAcceptHandler() noexcept {
     return [this](io_uring_cqe *cqe) {
         INTERNAL_IO_DEBUG("accept res: {} {}", cqe->res, cqe->res < 0 ? strerror(-cqe->res) : "");
 
+        bool const isLast = (cqe->flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE;
+        if(isLast) {
+            _acceptRequest = 0;
+        }
+
         if (_quit) {
             INTERNAL_IO_DEBUG("quit");
-            _quitEvt.set();
+            if(cqe->res >= 0) {
+                // Accepted while the event loop was busy, nothing is going to use it
+                ::close(cqe->res);
+            }
+            // Others can still be waiting to be handled, which need this service
+            if(isLast) {
+                _quitEvt.set();
+            }
+            return;
+        }
+
+        if(cqe->res == -ECANCELED) {
+            // By setDeadline()
+            armAccept();
             return;
         }
 
@@ -267,12 +297,8 @@ Ichor::UringCallback Ichor::v1::IOUringTcpHostService::createAcceptHandler() noe
 		}
         _connections.emplace_back(GetThreadLocalManager().template createServiceManager<IOUringTcpConnectionService<IHostConnectionService>, IConnectionService, IHostConnectionService>(std::move(props))->getServiceId());
 
-        if(_q->getKernelVersion() < Version{.major=5, .minor=19, .patch=0}) {
-            auto *sqe = _q->getSqeWithData(this, createAcceptHandler());
-            io_uring_prep_accept(sqe, _socket, nullptr, nullptr, SOCK_CLOEXEC);
-        } else if((cqe->flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE) {
-            auto *sqe = _q->getSqeWithData(this, createAcceptHandler());
-            io_uring_prep_multishot_accept(sqe, _socket, nullptr, nullptr, SOCK_CLOEXEC);
+        if(isLast) {
+            armAccept();
         }
     };
 }

@@ -23,6 +23,12 @@ namespace Ichor::v1 {
             return c.max_size();
         }
 
+        /// The element that pop() would return. The queue must not be empty.
+        [[nodiscard]] constexpr T const &top() const noexcept {
+            assert(!c.empty());
+            return c.front();
+        }
+
         constexpr void push(T const &t) {
             c.push_back(t);
             std::push_heap(c.begin(), c.end(), comp);

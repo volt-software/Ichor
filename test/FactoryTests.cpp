@@ -1,6 +1,6 @@
 // Factories (DependencyManager::registerFactory()) and services created for one service (DependencyManager::createServiceManagerFor())
 #include "Common.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/PropertyAccess.h>
 #include <algorithm>
@@ -135,7 +135,7 @@ namespace {
 
     /// Runs fn on the queue's thread, then waits until the queue is empty
     template <typename Fn>
-    void onQueue(PriorityQueue &queue, DependencyManager &dm, Fn &&fn) {
+    void onQueue(CondVarQueue &queue, DependencyManager &dm, Fn &&fn) {
         queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, std::forward<Fn>(fn));
         runForOrQueueEmpty(dm);
     }
@@ -158,7 +158,7 @@ namespace {
 }
 
 TEST_CASE("FactoryTests: a factory creates a service for every requester, only offered to it and removed together with it") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> created{};
     std::vector<ServiceIdType> injected1{};
@@ -215,7 +215,7 @@ TEST_CASE("FactoryTests: a factory creates a service for every requester, only o
 }
 
 TEST_CASE("FactoryTests: requests with the same key share one service, removed once its last requester is removed") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> created{};
     std::vector<ServiceIdType> injectedA1{};
@@ -298,7 +298,7 @@ TEST_CASE("FactoryTests: requests with the same key share one service, removed o
 }
 
 TEST_CASE("FactoryTests: a removed service of a factory gets replaced for the next request with its key") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> created{};
     std::vector<ServiceIdType> injected1{};
@@ -339,7 +339,7 @@ TEST_CASE("FactoryTests: a removed service of a factory gets replaced for the ne
 }
 
 TEST_CASE("FactoryTests: the services of a factory are removed when it stops, and created again when it starts again") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> created{};
     std::vector<ServiceIdType> injected1{};
@@ -389,7 +389,7 @@ TEST_CASE("FactoryTests: the services of a factory are removed when it stops, an
 }
 
 TEST_CASE("FactoryTests: a service of a factory that never started is removed with its requester") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> created{};
     std::vector<ServiceIdType> injected{};
@@ -425,7 +425,7 @@ TEST_CASE("FactoryTests: a service of a factory that never started is removed wi
 }
 
 TEST_CASE("FactoryTests: a service created for another one is only offered to it and removed together with it") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<ServiceIdType> injected{};
     std::vector<ServiceIdType> injectedOther{};

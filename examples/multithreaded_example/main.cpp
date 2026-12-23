@@ -24,11 +24,11 @@
 
 #define QIMPL SdeventQueue
 #else
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #ifdef ORDERED_EXAMPLE
-#define QIMPL PriorityQueue
+#define QIMPL CondVarQueue
 #else
-#define QIMPL PriorityQueue
+#define QIMPL CondVarQueue
 #endif
 #endif
 

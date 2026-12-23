@@ -1,7 +1,7 @@
 #include "Common.h"
 #include <ichor/services/clock/ChronoClock.h>
 #include <ichor/services/clock/ManualClock.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <limits>
 
@@ -138,7 +138,7 @@ TEST_CASE("ClockTests: a monotonic tick based clock") {
 }
 
 TEST_CASE("ClockTests: services get the clock registered as IClock") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     ServiceIdType clockId{};
 

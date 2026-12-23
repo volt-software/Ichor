@@ -1,7 +1,7 @@
 #include "Common.h"
 #include "TestServices/UselessService.h"
 #include <ichor/Uuid.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -59,7 +59,7 @@ TEST_CASE("UuidTests: random uuids are unique, also between threads") {
 }
 
 TEST_CASE("UuidTests: every service gets its own gid") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     std::vector<Uuid> gids;
     gids.push_back(dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>()->getServiceGid());

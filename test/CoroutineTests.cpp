@@ -33,10 +33,10 @@ uint64_t AwaitNoCopy::countMoved{};
 #define QIMPL SdeventQueue
 #define TFFIMPL TimerFactoryFactory
 #else
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/timer/TimerFactoryFactory.h>
 #define TFFIMPL TimerFactoryFactory
-#define QIMPL PriorityQueue
+#define QIMPL CondVarQueue
 #endif
 
 #if defined(TEST_URING)

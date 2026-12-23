@@ -30,10 +30,10 @@
 #else
 #include <ichor/services/network/tcp/TcpConnectionService.h>
 #include <ichor/services/network/tcp/TcpHostService.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/timer/TimerFactoryFactory.h>
 
-#define QIMPL PriorityQueue
+#define QIMPL CondVarQueue
 #define CONNIMPL TcpConnectionService
 #define HOSTIMPL TcpHostService
 #endif

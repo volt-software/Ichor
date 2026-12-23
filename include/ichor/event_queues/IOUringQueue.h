@@ -22,8 +22,8 @@ namespace Ichor {
         /// when the pool is exhausted the queue allocates more, which are then re-used through the same free list.
         struct UringResponseEvent final : public Event {
             UringResponseEvent() noexcept : Event(0, ServiceIdType{0}, Deadline{}) {}
-            UringResponseEvent(uint64_t _id, ServiceIdType _originatingService, UringCallback _fun) noexcept :
-                    Event(_id, _originatingService, Deadline{}), fun(std::move(_fun)) {}
+            UringResponseEvent(uint64_t _id, ServiceIdType _originatingService, tl::optional<CompletionDeadline> _completionDeadline, UringCallback _fun) noexcept :
+                    Event(_id, _originatingService, Deadline{}), completionDeadline(_completionDeadline), fun(std::move(_fun)) {}
             ~UringResponseEvent() final = default;
 
             [[nodiscard]] ICHOR_CONST_FUNC_ATTR constexpr std::string_view get_name() const noexcept final {
@@ -33,6 +33,7 @@ namespace Ichor {
                 return TYPE;
             }
 
+            tl::optional<CompletionDeadline> completionDeadline{}; // none: call fun immediately
             UringCallback fun;
             UringResponseEvent *nextFree{};
             static constexpr NameHashType TYPE = typeNameHash<UringResponseEvent>();
@@ -75,6 +76,9 @@ namespace Ichor {
             [[nodiscard]] io_uring_sqe *getSqe() noexcept final;
             io_uring_sqe* getSqeWithData(IService *self, UringCallback fun) noexcept final;
             io_uring_sqe* getSqeWithData(ServiceIdType serviceId, UringCallback fun) noexcept final;
+            io_uring_sqe* getSqeWithData(IService *self, RelativeDeadline deadline, UringCallback fun) noexcept final;
+            io_uring_sqe* getSqeWithData(ServiceIdType serviceId, RelativeDeadline deadline, UringCallback fun) noexcept final;
+            io_uring_sqe* getSqeWithImmediateCallback(ServiceIdType serviceId, UringCallback fun) noexcept final;
 
             void submitIfNeeded() final;
             void forceSubmit() final;
@@ -89,7 +93,8 @@ namespace Ichor {
         private:
             bool checkRingFlags(io_uring* ring);
             void shouldAddQuitEvent();
-            [[nodiscard]] UringResponseEvent *acquireResponseEvent(ServiceIdType serviceId, UringCallback &&fun) noexcept;
+            [[nodiscard]] UringResponseEvent *acquireResponseEvent(ServiceIdType serviceId, tl::optional<CompletionDeadline> deadline, UringCallback &&fun) noexcept;
+            [[nodiscard]] io_uring_sqe *getSqeFor(ServiceIdType serviceId, tl::optional<CompletionDeadline> deadline, UringCallback &&fun) noexcept;
             /// Adds the events pushed from other threads to the events to handle
             void takeCrossThreadEvents();
             /// Whether the kernel has completions for us that it only makes available once asked, or has more than fit in the completion queue.
@@ -97,8 +102,16 @@ namespace Ichor {
             [[nodiscard]] bool kernelHasCompletions() const noexcept;
             /// Submits requests and gets completions. Waits for a completion if wait is true.
             void enterKernel(bool wait);
-            /// Calls the callbacks of the completions there are
-            void handleCompletions();
+            /// A copy of a completion, to give its place in the completion queue back to the kernel before handling it
+            struct Completion final {
+                UringResponseEvent *request;
+                int32_t res;
+                uint32_t flags;
+                Deadline deadline; // empty if it is handled immediately
+            };
+            /// Takes the completions there are from the ring and adds them to _completions, or calls their callback if that is immediate
+            void takeCompletions();
+            void handleCompletion(Completion const &completion);
             void releaseResponseEvent(UringResponseEvent *evt) noexcept;
 
 #ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING
@@ -134,6 +147,10 @@ namespace Ichor {
             std::vector<std::unique_ptr<Event>> _crossThreadEventsTaken; // empty, keeps its memory for the next time
             // Set by the first push after the queue's thread took the pending events, so that only that push sends a wake-up message.
             std::atomic<bool> _crossThreadWakeupPending{false};
+            // The completions to handle, by deadline just like _events
+            ByDeadline<Completion> _completions{};
+            // Of the event or completion that is being handled, for the requests it makes
+            CompletionDeadline _requestDeadline{CompletionDeadline::afterCompletion(DEFAULT_DEADLINE)};
             // Something is waiting to be submitted that shouldn't wait for a few more events
             bool _submitSoon{};
 #ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING

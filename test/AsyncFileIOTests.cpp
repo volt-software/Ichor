@@ -1,5 +1,5 @@
 #include "Common.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/CoutLogger.h>
@@ -9,7 +9,7 @@
 #include "../examples/common/DebugService.h"
 
 #define IOIMPL SharedOverThreadsAsyncFileIO
-#define QIMPL PriorityQueue
+#define QIMPL CondVarQueue
 
 struct AsyncFileIOExpensiveSetup {
     AsyncFileIOExpensiveSetup() {

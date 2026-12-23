@@ -1,6 +1,6 @@
 // The settings of a service (its properties and Config) can change at run time, its ServiceMeta can't
 #include "Common.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <ichor/services/logging/CoutLogger.h>
@@ -101,7 +101,7 @@ namespace {
     };
 
     template <typename Fn>
-    void onQueue(PriorityQueue &queue, DependencyManager &dm, Fn &&fn) {
+    void onQueue(CondVarQueue &queue, DependencyManager &dm, Fn &&fn) {
         queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, std::forward<Fn>(fn));
         runForOrQueueEmpty(dm);
     }
@@ -122,7 +122,7 @@ static_assert(TakesConfigAtRunTime<EventStatisticsService>);
 static_assert(!TakesConfigAtRunTime<SelectsWanted>);
 
 TEST_CASE("SettingsTests: changing properties and config from another thread") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     Record record{};
     ServiceIdType svcId{};
@@ -174,7 +174,7 @@ TEST_CASE("SettingsTests: changing properties and config from another thread") {
 }
 
 TEST_CASE("SettingsTests: a config of another type, and services that don't exist or don't take one, are left alone") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     Record record{};
     ServiceIdType svcId{};
@@ -209,7 +209,7 @@ TEST_CASE("SettingsTests: a config of another type, and services that don't exis
 }
 
 TEST_CASE("SettingsTests: changing properties doesn't change the labels services are selected by") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     ServiceIdType labelled{};
     ServiceIdType notLabelled{};
@@ -248,7 +248,7 @@ TEST_CASE("SettingsTests: changing properties doesn't change the labels services
 }
 
 TEST_CASE("SettingsTests: loggers take a new log level from their properties") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     IFrameworkLogger *frameworkLogger{};
     ServiceIdType frameworkLoggerId{};
@@ -292,7 +292,7 @@ TEST_CASE("SettingsTests: loggers take a new log level from their properties") {
 }
 
 TEST_CASE("SettingsTests: the EventStatisticsService takes a new averaging interval while it runs") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     ServiceIdType statisticsId{};
 

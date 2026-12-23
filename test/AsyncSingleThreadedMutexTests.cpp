@@ -1,6 +1,6 @@
 #include "Common.h"
 #include <ichor/stl/AsyncSingleThreadedMutex.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <algorithm>
@@ -9,7 +9,7 @@
 TEST_CASE("AsyncSingleThreadedMutexTests: Lock/unlock") {
     AsyncSingleThreadedMutex m;
     AsyncSingleThreadedLockGuard *lg{};
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     bool started_async_func{};
     bool unlocked{};
@@ -56,7 +56,7 @@ TEST_CASE("AsyncSingleThreadedMutexTests: Lock/unlock") {
 
 TEST_CASE("AsyncSingleThreadedMutexTests: Multiple waiters get the lock one at a time") {
     AsyncSingleThreadedMutex m;
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     tl::optional<AsyncSingleThreadedLockGuard> first;
     AsyncManualResetEvent releaseWaiter1;

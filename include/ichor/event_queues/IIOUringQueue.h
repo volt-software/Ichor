@@ -66,8 +66,18 @@ namespace Ichor {
         virtual void forceSubmit() = 0;
         virtual void submitAndWait(uint32_t waitNr) = 0;
         [[nodiscard]] virtual io_uring_sqe* getSqe() noexcept = 0;
+        /// Gets an entry to prepare a request with. fun is called for each of its completions, in between events by deadline. Without a deadline
+        /// that is the one of the event (or completion) that is being handled now, see CompletionDeadline::inherit(). Requests with more than one
+        /// completion or that can take long, such as waiting for data, should be given one.
+        /// The completions of one request are handled in the order they happened. Between requests that is only so if their deadlines are the same.
         virtual io_uring_sqe* getSqeWithData(IService *self, UringCallback fun) noexcept = 0;
         virtual io_uring_sqe* getSqeWithData(ServiceIdType serviceId, UringCallback fun) noexcept = 0;
+        /// \param deadline how long after a completion happened it should be handled
+        virtual io_uring_sqe* getSqeWithData(IService *self, RelativeDeadline deadline, UringCallback fun) noexcept = 0;
+        virtual io_uring_sqe* getSqeWithData(ServiceIdType serviceId, RelativeDeadline deadline, UringCallback fun) noexcept = 0;
+        /// Calls fun as soon as the queue sees a completion, before events that are more urgent. Only for a little bookkeeping, such as pushing an
+        /// event with a deadline: anything else keeps those events waiting.
+        virtual io_uring_sqe* getSqeWithImmediateCallback(ServiceIdType serviceId, UringCallback fun) noexcept = 0;
         [[nodiscard]] virtual v1::Version getKernelVersion() const noexcept = 0;
         ///
         /// \param entries no. of entries in the to-be-created buffer. Cannot be 0, cannot be larger than 32768 and has to be a power of two

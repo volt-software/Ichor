@@ -25,9 +25,9 @@
 #else
 #include <ichor/services/network/tcp/TcpHostService.h>
 #include <ichor/services/timer/TimerFactoryFactory.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 
-#define QIMPL PriorityQueue
+#define QIMPL CondVarQueue
 #define HOSTIMPL TcpHostService
 #define TFFIMPL TimerFactoryFactory
 #endif

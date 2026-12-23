@@ -1,5 +1,5 @@
 #include "Common.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/logging/CoutLogger.h>
 #include <ichor/ScopedServiceProxy.h>
 #include <iostream>
@@ -212,7 +212,7 @@ TEST_CASE("Loggers: SpdlogSharedFrameworkLogger flushes in error()") {
 }
 
 TEST_CASE("Loggers: SpdlogLogger flushes in error()") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     spdlogSharedServiceSink = std::make_shared<CountingSink>();
 

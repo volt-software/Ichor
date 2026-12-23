@@ -1,7 +1,7 @@
 // HttpConnectionService over real sockets, with a raw socket as server: what depends on when its responses arrive.
 #include "Common.h"
 #include "Support/LateServer.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullLogger.h>
@@ -52,7 +52,7 @@ TEST_CASE("HttpConnectionSocketTests: quitting waits for the response to a reque
     for(uint32_t i = 0; i < 8; i++) {
         LateServer const server{[](std::string_view) { return LateServer::Reply{.data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi", .delay = 150ms}; }};
         REQUIRE(server.port() != 0);
-        auto queue = std::make_unique<PriorityQueue>();
+        auto queue = std::make_unique<CondVarQueue>();
         auto &dm = queue->getManager();
         bool received{};
         Ichor::v1::Detail::_local_dm = nullptr;

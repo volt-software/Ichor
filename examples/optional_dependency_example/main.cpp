@@ -1,7 +1,7 @@
 #include "TestService.h"
 #include "OptionalService.h"
 #include <ichor/services/clock/ChronoClock.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullFrameworkLogger.h>
 #include <ichor/ichor-mimalloc.h>
@@ -32,7 +32,7 @@ int main(int argc, char *argv[]) {
 #endif
 
     auto start = std::chrono::steady_clock::now();
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.createServiceManager<ChronoClock, IClock>();
 #ifdef ICHOR_USE_SPDLOG

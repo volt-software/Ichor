@@ -1,4 +1,4 @@
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/DependencyManager.h>
 #include <ichor/services/timer/TimerFactoryFactory.h>
 #include <ichor/ichor-mimalloc.h>
@@ -52,7 +52,7 @@ int main(int argc, char *argv[]) {
     }
 #endif
 
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     dm.createServiceManager<SigIntService>();

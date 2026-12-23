@@ -1,5 +1,5 @@
 #include "QuitServices.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/InternalEvents.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullLogger.h>
@@ -34,7 +34,7 @@ namespace {
         EventCounts counts{};
         auto start = std::chrono::steady_clock::now();
         {
-            auto queue = std::make_unique<PriorityQueue>();
+            auto queue = std::make_unique<CondVarQueue>();
             auto &dm = queue->getManager();
             auto stopInterceptor = dm.registerGlobalEventInterceptor<StopServiceEvent>([&](StopServiceEvent const &) -> bool {
                 counts.stops++;
@@ -62,7 +62,7 @@ namespace {
         QuitBenchmarkState state{.services = services, .coroutinesPerService = coroutinesPerService};
         auto start = std::chrono::steady_clock::now();
         {
-            auto queue = std::make_unique<PriorityQueue>();
+            auto queue = std::make_unique<CondVarQueue>();
             auto &dm = queue->getManager();
             dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
             for(uint64_t i = 0; i < services; i++) {
@@ -94,7 +94,7 @@ namespace {
         QuitBenchmarkState state{.services = services};
         auto start = std::chrono::steady_clock::now();
         {
-            auto queue = std::make_unique<PriorityQueue>();
+            auto queue = std::make_unique<CondVarQueue>();
             auto &dm = queue->getManager();
             dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
             if(kind == Kind::FACTORY) {
@@ -180,7 +180,7 @@ namespace {
         // Shared, the CyclingService opens the gate that the coroutines of the ParkingService wait on when it quits
         QuitBenchmarkState state{.coroutinesPerService = parked, .cycles = cycles};
         {
-            auto queue = std::make_unique<PriorityQueue>();
+            auto queue = std::make_unique<CondVarQueue>();
             auto &dm = queue->getManager();
             dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
             dm.createServiceManager<ParkingService<false>>(stateProperties(state));
@@ -195,7 +195,7 @@ namespace {
     double runCoalescedPushes(uint64_t inFlight, uint64_t pushes) {
         QuitBenchmarkState state{.services = pushes, .coroutinesPerService = inFlight};
         {
-            auto queue = std::make_unique<PriorityQueue>();
+            auto queue = std::make_unique<CondVarQueue>();
             auto &dm = queue->getManager();
             dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
             dm.createServiceManager<ParkingService<true>>(stateProperties(state));

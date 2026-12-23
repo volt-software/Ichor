@@ -24,6 +24,7 @@ namespace Ichor::v1 {
      * - "Socket" int - An existing socket to manage (required if Address/Port are not present)
      * - "RecvFunction" std::function<void(std::span<uint8_t const>)> - Function to call when socket receives data (required)
      * - "RecvBufferSize" size_t - Size of receive buffer (default 2048, only if kernel version is < 6.0.0)
+     * - "Deadline" RelativeDeadline - How soon received data should be handled (default DEFAULT_DEADLINE)
      * - "TimeoutSendUs" int64_t - Timeout in microseconds for send calls (default 250'000)
      * - "TimeoutRecvUs" int64_t - Timeout in microseconds for recv calls (default 250'000)
      * - "BufferEntries" uint32_t - If kernel supports multishot, how many buffers to create for recv (default 8)
@@ -55,6 +56,7 @@ namespace Ichor::v1 {
         void addDependencyInstance(Ichor::ScopedServiceProxy<IIOUringQueue*>, IService&) noexcept;
         void removeDependencyInstance(Ichor::ScopedServiceProxy<IIOUringQueue*>, IService&) noexcept;
 
+        void armRecv();
         UringCallback createRecvHandler() noexcept;
 
         friend DependencyRegister;
@@ -62,6 +64,8 @@ namespace Ichor::v1 {
         int _socket{-1};
         int64_t _sendTimeout{250'000};
         int64_t _recvTimeout{250'000};
+        RelativeDeadline _deadline{DEFAULT_DEADLINE};
+        uint64_t _recvRequest{}; // user_data of the recv that is in flight, 0 if there is none
         uint32_t _bufferEntries{16};
         uint32_t _bufferEntrySize{8192};
         tl::optional<IOUringBuf> _buffer{};

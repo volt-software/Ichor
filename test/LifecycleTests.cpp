@@ -1,6 +1,6 @@
 // How Ichor gets services from what they are to what they should be, see Lifecycle.h
 #include "Common.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/coroutines/AsyncManualResetEvent.h>
 
@@ -181,7 +181,7 @@ namespace {
             thread.join();
         }
 
-        std::unique_ptr<PriorityQueue> queue{std::make_unique<PriorityQueue>()};
+        std::unique_ptr<CondVarQueue> queue{std::make_unique<CondVarQueue>()};
         DependencyManager &dm{queue->getManager()};
         Log log{};
         std::thread thread;
@@ -438,7 +438,7 @@ namespace {
 }
 
 TEST_CASE("LifecycleTests: a service that fails to start while quitting is only removed after its coroutines finished") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     FailsWhenStopped::Shared shared{};
 

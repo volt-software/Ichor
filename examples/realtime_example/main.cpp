@@ -1,6 +1,6 @@
 #include "TestService.h"
 #include "OptionalService.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullFrameworkLogger.h>
 #include <ichor/ichor-mimalloc.h>
@@ -39,7 +39,7 @@ void* run_example(void*) {
 #endif
 
     {
-        auto queue = std::make_unique<PriorityQueue>();
+        auto queue = std::make_unique<CondVarQueue>();
         auto &dm = queue->getManager();
         dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
         dm.createServiceManager<LoggerFactory<LOGGER_TYPE>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_INFO)}});

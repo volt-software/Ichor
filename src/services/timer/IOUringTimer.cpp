@@ -19,7 +19,7 @@ Ichor::v1::IOUringTimer::~IOUringTimer() noexcept {
         *_runFinished = true;
         // The timeout (or a timeout_update) can still be waiting to be submitted, and the kernel reads _timespec when submitting.
         _q->forceSubmit();
-        auto *sqe = _q->getSqeWithData(_requestingServiceId, [](io_uring_cqe *) {});
+        auto *sqe = _q->getSqeWithImmediateCallback(_requestingServiceId, [](io_uring_cqe *) {});
         io_uring_prep_timeout_remove(sqe, _uringTimerId, 0);
     }
 }
@@ -131,7 +131,7 @@ void Ichor::v1::IOUringTimer::armTimeout() {
     // For one-shot timeouts a timeout_remove/timeout_update that misses means it expired, and its completion ends the stop / re-arms.
     // TODO: use IORING_TIMEOUT_MULTISHOT again for performance (saves an sqe + submit per expiry). Needs a stop that is guaranteed to
     //  finish for short intervals, e.g. a finite multishot count that gets re-armed, and a fallback for timeout_update before 6.13.
-    auto *sqe = _q->getSqeWithData(_requestingServiceId, createNewHandler());
+    auto *sqe = _q->getSqeWithImmediateCallback(_requestingServiceId, createNewHandler());
     io_uring_prep_timeout(sqe, &_timespec, 0, 0);
     _uringTimerId = sqe->user_data;
     INTERNAL_IO_DEBUG("IOUringTimer {} for {} _uringTimerId 0x{:X}", _timerId, _requestingServiceId, _uringTimerId);
@@ -204,12 +204,12 @@ Ichor::UringCallback Ichor::v1::IOUringTimer::createNewUpdateHandler() noexcept 
 }
 
 void Ichor::v1::IOUringTimer::submitRemove() {
-    auto *sqe = _q->getSqeWithData(_requestingServiceId, createNewStopHandler());
+    auto *sqe = _q->getSqeWithImmediateCallback(_requestingServiceId, createNewStopHandler());
     io_uring_prep_timeout_remove(sqe, _uringTimerId, 0);
 }
 
 void Ichor::v1::IOUringTimer::submitUpdate() {
-    auto *sqe = _q->getSqeWithData(_requestingServiceId, createNewUpdateHandler());
+    auto *sqe = _q->getSqeWithImmediateCallback(_requestingServiceId, createNewUpdateHandler());
     io_uring_prep_timeout_update(sqe, &_timespec, _uringTimerId, 0);
 }
 

@@ -35,6 +35,27 @@ namespace Ichor {
         }
     };
 
+    /// When the completion of an I/O request should be handled, which isn't known until it completes
+    struct CompletionDeadline final {
+        /// The same as that of what made the request, as long as it completes before that. Completing later it is due as long after that as the
+        /// original was after being pushed: something that waits for I/O over and over shouldn't become more urgent than everything else.
+        [[nodiscard]] static constexpr CompletionDeadline inherit(Deadline deadline) noexcept {
+            return CompletionDeadline{deadline};
+        }
+
+        /// Counting from when it completes
+        [[nodiscard]] static constexpr CompletionDeadline afterCompletion(RelativeDeadline relative) noexcept {
+            return CompletionDeadline{Deadline{.at = std::chrono::steady_clock::time_point::min(), .relative = relative}};
+        }
+
+        /// Never earlier for a later completion, so the completions of requests with the same deadline are handled in the order they completed
+        [[nodiscard]] constexpr Deadline completedAt(std::chrono::steady_clock::time_point completed) const noexcept {
+            return completed <= requested.at ? requested : Deadline::after(completed, requested.relative);
+        }
+
+        Deadline requested{};
+    };
+
     /// Of events, services, timers and connections that aren't given one
     constexpr RelativeDeadline DEFAULT_DEADLINE = std::chrono::milliseconds(100);
     constexpr RelativeDeadline INTERNAL_DEPENDENCY_DEADLINE = std::chrono::milliseconds(10); // only go below if you know what you're doing

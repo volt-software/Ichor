@@ -1,5 +1,5 @@
 #include <ichor/services/clock/ChronoClock.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/logging/NullFrameworkLogger.h>
 #include <ichor/services/metrics/EventStatisticsService.h>
@@ -40,7 +40,7 @@ int main(int argc, char *argv[]) {
 #endif
 
     auto start = std::chrono::steady_clock::now();
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     unordered_map<uint64_t, GlobalEventStatistics> globalEventStatistics;

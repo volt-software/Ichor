@@ -4,7 +4,7 @@
 #include "TestServices/AddInterceptorDuringEventHandlingService.h"
 #include "TestEvents.h"
 #include "TestServices/UselessService.h"
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/events/RunFunctionEvent.h>
 
 using namespace Ichor;
@@ -15,7 +15,7 @@ bool AddInterceptorDuringEventHandlingService::_addedPreInterceptAll{};
 bool AddInterceptorDuringEventHandlingService::_addedPostInterceptAll{};
 
 TEST_CASE("InterceptorTests: Intercept TestEvent unprocessed") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     std::thread t([&]() {
@@ -55,7 +55,7 @@ TEST_CASE("InterceptorTests: Intercept TestEvent unprocessed") {
 }
 
 TEST_CASE("InterceptorTests: Intercept TestEvent processed") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     std::thread t([&]() {
@@ -96,7 +96,7 @@ TEST_CASE("InterceptorTests: Intercept TestEvent processed") {
 }
 
 TEST_CASE("InterceptorTests: Intercept prevent handling") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     std::thread t([&]() {
@@ -141,7 +141,7 @@ TEST_CASE("InterceptorTests: Intercept prevent handling") {
 }
 
 TEST_CASE("InterceptorTests: Intercept all Events") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     std::thread t([&]() {
@@ -195,7 +195,7 @@ TEST_CASE("InterceptorTests: Intercept all Events") {
 }
 
 TEST_CASE("InterceptorTests: Multiple interceptors") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     std::thread t([&]() {
@@ -252,7 +252,7 @@ TEST_CASE("InterceptorTests: Multiple interceptors") {
 }
 
 TEST_CASE("InterceptorTests: Add interceptors during intercept") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     std::thread t([&]() {
@@ -278,7 +278,7 @@ TEST_CASE("InterceptorTests: Add interceptors during intercept") {
 }
 
 TEST_CASE("InterceptorTests: Remove interceptors during intercept") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
 
     std::thread t([&]() {
@@ -304,7 +304,7 @@ TEST_CASE("InterceptorTests: Remove interceptors during intercept") {
 }
 
 TEST_CASE("InterceptorTests: Remove interceptors leaves others intact") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     ServiceIdType svcId{};
 
@@ -369,7 +369,7 @@ namespace {
 }
 
 TEST_CASE("InterceptorTests: interceptors can't prevent handling internal events, only the others") {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     flagServiceStarted = false;
     bool testEventPostIntercepted{};

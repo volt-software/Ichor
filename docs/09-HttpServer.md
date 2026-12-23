@@ -13,7 +13,7 @@ The Boost HttpHostService implementation requires a logger, the AsioContextServi
 
 
 int main(int argc, char *argv[]) {
-    auto queue = std::make_unique<PriorityQueue>();
+    auto queue = std::make_unique<CondVarQueue>();
     auto &dm = queue->getManager();
     dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();
     dm.createServiceManager<AsioContextService, IAsioContextService>(Properties{{"Threads", Ichor::v1::make_any<uint64_t>(2)}});

@@ -20,10 +20,10 @@
 #define QIMPL IOUringQueue
 #define TFFIMPL IOUringTimerFactoryFactory
 #else
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/timer/TimerFactoryFactory.h>
 
-#define QIMPL PriorityQueue
+#define QIMPL CondVarQueue
 #define TFFIMPL TimerFactoryFactory
 #endif
 

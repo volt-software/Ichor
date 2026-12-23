@@ -2,7 +2,7 @@
 
 #include "Common.h"
 #include <ichor/services/clock/ChronoClock.h>
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/redis/HiredisService.h>
 #include <ichor/services/timer/TimerFactoryFactory.h>
@@ -123,7 +123,7 @@ namespace {
 
 TEST_CASE("RedisTests") {
     SECTION("Set/get") {
-        auto queue = std::make_unique<PriorityQueue>();
+        auto queue = std::make_unique<CondVarQueue>();
         auto &dm = queue->getManager();
 
         std::thread t([&]() {
@@ -146,7 +146,7 @@ TEST_CASE("RedisTests") {
 
     // Other ways in which a connection isn't there (yet): a server that refuses, one that never answers, and losing it once started
     auto const quitsSoon = [](uint16_t port, ServiceState expected, std::function<bool()> const &ready) {
-        auto queue = std::make_unique<PriorityQueue>();
+        auto queue = std::make_unique<CondVarQueue>();
         auto &dm = queue->getManager();
         ServiceIdType redisId{};
 
@@ -207,7 +207,7 @@ TEST_CASE("RedisTests") {
             return LateServer::Reply{.data = "$5\r\nvalue\r\n", .delay = std::chrono::milliseconds{200}};
         }};
         REQUIRE(server.port() != 0);
-        auto queue = std::make_unique<PriorityQueue>();
+        auto queue = std::make_unique<CondVarQueue>();
         auto &dm = queue->getManager();
         std::string value{};
         Ichor::v1::Detail::_local_dm = nullptr;

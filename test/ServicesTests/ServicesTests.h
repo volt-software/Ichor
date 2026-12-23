@@ -2,7 +2,7 @@
 
 // ServicesTests is split over ServicesTests.cpp and the files in this directory, which are compiled in parallel: as one file it took the
 // longest of all files to compile, by far. They are linked into one executable per queue (test/CMakeLists.txt): ServicesTests with the
-// PriorityQueue, ServicesTests_uring (TEST_URING) and ServicesTests_sdevent (TEST_SDEVENT).
+// CondVarQueue, ServicesTests_uring (TEST_URING) and ServicesTests_sdevent (TEST_SDEVENT).
 // Each file has one test case, starting with SERVICES_TESTS_SETUP().
 
 #include "../Common.h"
@@ -32,11 +32,11 @@
 #define TFFIMPL TimerFactoryFactory
 #define SERVICES_TESTS_NAME "ServicesTests_sdevent"
 #else
-#include <ichor/event_queues/PriorityQueue.h>
+#include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/services/timer/TimerFactoryFactory.h>
 #include <ichor/services/timer/Timer.h>
 #define TFFIMPL TimerFactoryFactory
-#define QIMPL PriorityQueue
+#define QIMPL CondVarQueue
 #define SERVICES_TESTS_NAME "ServicesTests"
 #endif
 
