@@ -9,6 +9,7 @@
 #include <boost/asio/spawn.hpp>
 #include <boost/circular_buffer.hpp>
 #include <ichor/ScopedServiceProxy.h>
+#include <chrono>
 
 namespace beast = boost::beast;         // from <boost/beast.hpp>
 namespace http = beast::http;           // from <boost/beast/http.hpp>
@@ -25,6 +26,17 @@ namespace Ichor::Boost::v1 {
         };
     }
 
+    /**
+     * Service for managing a websocket connection
+     *
+     * Properties:
+     * - "Address" std::string - What address to connect to (required if Socket is not present)
+     * - "Port" uint16_t - What port to connect to (required if Socket is not present)
+     * - "Socket" - The websocket stream of an accepted connection, given by WsHostService (required if Address/Port are not present)
+     * - "Priority" uint64_t - What getPriority() returns until setPriority() is called (default 0)
+     * - "IdleTimeoutMs" uint64_t - For clients: the connection is lost if nothing arrived from the server for this long, not even the answer to a
+     *   ping sent halfway. 0 to never notice that (default: 300'000)
+     */
     template <typename InterfaceT> requires DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
     class WsConnectionService final : public InterfaceT, public AdvancedService<WsConnectionService<InterfaceT>> {
     public:
@@ -68,6 +80,7 @@ namespace Ichor::Boost::v1 {
         std::shared_ptr<websocket::stream<beast::tcp_stream>> _ws{};
         bool _socketTaken{}; // the Socket property of an accepted connection has been used
         uint64_t _priority{};
+        std::chrono::milliseconds _idleTimeout{300'000};
         bool _connected{};
         bool _quit{};
         Ichor::ScopedServiceProxy<Ichor::v1::ILogger*> _logger {};

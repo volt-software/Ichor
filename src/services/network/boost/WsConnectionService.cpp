@@ -45,6 +45,10 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::Boost::v1::WsConnectio
         _priority = Ichor::v1::any_cast<uint64_t>(propIt->second);
     }
 
+    if(auto const *idleTimeout = Ichor::v1::findProperty<uint64_t>(AdvancedService<WsConnectionService<InterfaceT>>::getProperties(), "IdleTimeoutMs"); idleTimeout != nullptr) {
+        _idleTimeout = std::chrono::milliseconds{*idleTimeout};
+    }
+
     _strand = std::make_unique<net::strand<net::io_context::executor_type>>(_queue->getContext().get_executor());
     if (AdvancedService<WsConnectionService<InterfaceT>>::getProperties().contains("Socket")) {
         net::spawn(*_strand, [this](net::yield_context yield) {
@@ -404,10 +408,11 @@ void Ichor::Boost::v1::WsConnectionService<InterfaceT>::connect(net::yield_conte
         // the websocket stream has its own timeout system.
         beast::get_lowest_layer(*_ws).expires_never();
 
-        // Set suggested timeout settings for the websocket
-        _ws->set_option(
-                websocket::stream_base::timeout::suggested(
-                        beast::role_type::client));
+        // Set suggested timeout settings for the websocket. Those for a client don't notice a server that went silent, so ping it like servers do.
+        auto timeout = websocket::stream_base::timeout::suggested(beast::role_type::client);
+        timeout.idle_timeout = _idleTimeout.count() == 0 ? websocket::stream_base::none() : _idleTimeout;
+        timeout.keep_alive_pings = true;
+        _ws->set_option(timeout);
 
         // Set a decorator to change the User-Agent of the handshake
         _ws->set_option(websocket::stream_base::decorator(

@@ -16,7 +16,8 @@ public:
     enum class Break : uint_fast16_t {
         NONE,
         END, // what the operating system does with the connections of a process that crashed
-        RESET // or when it still had something to read, or doesn't know the connection (anymore)
+        RESET, // or when it still had something to read, or doesn't know the connection (anymore)
+        SILENCE // nothing arrives anymore, without anything telling so, like an unplugged cable. Until the next client connects.
     };
 
     explicit TcpRelay(uint16_t serverPort) : _serverPort(serverPort), _fd(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
@@ -69,17 +70,32 @@ private:
                 continue;
             }
             int const client = ::accept(_fd, nullptr, nullptr);
+            closeSilent();
             int const server = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
             sockaddr_in const addr = localAddress(_serverPort);
             if(::connect(server, reinterpret_cast<sockaddr const *>(&addr), sizeof(addr)) == 0) {
-                relay(client, server);
+                if(relay(client, server) == Break::SILENCE) {
+                    _silent = {client, server};
+                    continue;
+                }
             }
             ::close(client);
             ::close(server);
         }
+        closeSilent();
     }
 
-    void relay(int client, int server) {
+    void closeSilent() {
+        for(int &fd : _silent) {
+            if(fd >= 0) {
+                ::close(fd);
+            }
+            fd = -1;
+        }
+    }
+
+    /// \return how it was told to break the connection, if it was
+    Break relay(int client, int server) {
         while(!_quit) {
             if(auto const how = _break.exchange(Break::NONE); how != Break::NONE) {
                 if(how == Break::RESET) {
@@ -87,21 +103,23 @@ private:
                     ::setsockopt(client, SOL_SOCKET, SO_LINGER, &discard, sizeof(discard));
                     ::setsockopt(server, SOL_SOCKET, SO_LINGER, &discard, sizeof(discard));
                 }
-                return;
+                return how;
             }
             std::array<pollfd, 2> fds{pollfd{.fd = client, .events = POLLIN, .revents = 0}, pollfd{.fd = server, .events = POLLIN, .revents = 0}};
             if(::poll(fds.data(), fds.size(), 10) < 1) {
                 continue;
             }
             if((fds[0].revents != 0 && !pass(client, server)) || (fds[1].revents != 0 && !pass(server, client))) {
-                return;
+                return Break::NONE;
             }
         }
+        return Break::NONE;
     }
 
     uint16_t _serverPort;
     int _fd;
     uint16_t _port{};
+    std::array<int, 2> _silent{-1, -1}; // only used by _thread
     std::atomic<Break> _break{Break::NONE};
     std::atomic<bool> _quit{};
     std::thread _thread;

@@ -12,6 +12,7 @@
 #include <ichor/services/network/boost/WsConnectionService.h>
 #include <ichor/services/network/boost/WsHostService.h>
 #include <ichor/services/timer/TimerFactoryFactory.h>
+#include <tl/optional.h>
 
 using namespace std::string_literals;
 
@@ -71,11 +72,10 @@ namespace {
         return Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(port)}};
     }
 
-    /// Runs a ConnectedService that connects to clientPort, calls fn on the test's thread and quits
-    void withConnectedService(uint16_t clientPort, uint16_t hostPort, std::function<void(Program &)> const &fn) {
+    /// Runs a ConnectedService that connects to clientAddress, calls fn on the test's thread and quits
+    void withConnectedService(Properties const &clientAddress, uint16_t hostPort, std::function<void(Program &)> const &fn) {
         using ConnectionFactory = ClientFactory<Ichor::Boost::v1::WsConnectionService<IClientConnectionService>, IClientConnectionService>;
 
-        Properties const clientAddress = addressOf(clientPort);
         Counts counts{};
         ServiceIdType hostId{0}; // only used on the queue's thread
         auto queue = std::make_unique<BoostAsioQueue>();
@@ -121,7 +121,7 @@ TEST_CASE("WsReconnectTests: a service requiring a websocket connection gets a n
     auto const hostPort = freeTcpPort();
 
     SECTION("when nothing is listening at first") {
-        withConnectedService(hostPort, hostPort, [](Program &program) {
+        withConnectedService(addressOf(hostPort), hostPort, [](Program &program) {
             // One that isn't replaced, and that keeps trying as long as the first one of the service does
             std::atomic<bool> connectionFailed{};
             program.queue.pushEvent<RunFunctionEventAsync>(ServiceIdType{0}, [&]() -> AsyncGenerator<IchorBehaviour> {
@@ -140,7 +140,7 @@ TEST_CASE("WsReconnectTests: a service requiring a websocket connection gets a n
     }
 
     SECTION("when the server closes it") {
-        withConnectedService(hostPort, hostPort, [](Program &program) {
+        withConnectedService(addressOf(hostPort), hostPort, [](Program &program) {
             program.startHost();
             // Twice, also after a new one worked
             for(uint32_t i = 1; i <= 2; i++) {
@@ -154,11 +154,21 @@ TEST_CASE("WsReconnectTests: a service requiring a websocket connection gets a n
     }
 
     // Without a websocket close, like a server that crashed
-    auto const breakConnections = [hostPort](TcpRelay::Break how) {
+    auto const breakConnections = [hostPort](TcpRelay::Break how, tl::optional<std::chrono::milliseconds> idleTimeout = {}) {
         TcpRelay relay{hostPort};
         REQUIRE(relay.port() != 0);
-        withConnectedService(relay.port(), hostPort, [&](Program &program) {
+        Properties clientAddress = addressOf(relay.port());
+        if(idleTimeout) {
+            clientAddress.emplace("IdleTimeoutMs", Ichor::v1::make_any<uint64_t>(static_cast<uint64_t>(idleTimeout->count())));
+        }
+        withConnectedService(clientAddress, hostPort, [&](Program &program) {
             program.startHost();
+            if(idleTimeout) {
+                // One that isn't used but still works stays
+                waitUntil("a connection", [&]() { return program.counts.started == 1; });
+                std::this_thread::sleep_for(2 * *idleTimeout);
+                REQUIRE(program.counts.stopped == 0);
+            }
             for(uint32_t i = 1; i <= 2; i++) {
                 waitUntil("a connection", [&]() { return program.counts.started == i; });
                 relay.breakConnection(how);
@@ -174,5 +184,9 @@ TEST_CASE("WsReconnectTests: a service requiring a websocket connection gets a n
 
     SECTION("when it is reset") {
         breakConnections(TcpRelay::Break::RESET);
+    }
+
+    SECTION("when it goes silent") {
+        breakConnections(TcpRelay::Break::SILENCE, 1000ms);
     }
 }

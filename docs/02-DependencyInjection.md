@@ -321,6 +321,8 @@ auto response = co_await (*conn)->sendAsync(HttpMethod::get, "/", {}, {});
 
 A service whose required connection is lost stops, and starts again with a new connection. `ClientFactory` waits 100 ms before making one, and twice as long every next time up to 30 seconds, until a connection lasted that long. The same goes for a connection that couldn't be made in the first place. This needs timers: without a `TimerFactoryFactory` (or `IOUringTimerFactoryFactory`) the service stays stopped. Connections of `connect()` aren't replaced, that is up to the service.
 
+A connection that goes silent, e.g. because of an unplugged cable, isn't lost until something notices. Clients of the boost `WsConnectionService` ping the server for that, see its `IdleTimeoutMs` property.
+
 The `ConnectionRef` owns the connection and closes it when destroyed. When the connection is lost, requests waiting for a response get an error. Check `isOpen()` after a `co_await` of anything else: using a connection that isn't open terminates the program. Connections also close when quitting, even if the service still has requests in flight.
 
 Ichor waits for the coroutines of a service before stopping it, so make those using a connection finish:
