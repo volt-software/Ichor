@@ -588,7 +588,7 @@ Some things to know about them:
 * A deadline only orders events. Events don't wait for it: they are handled as soon as nothing is more urgent. When it can't be met, the event is still handled.
 * Events with the same deadline are handled in the order they were pushed.
 * Waiting makes an event more urgent compared to new ones. One pushed with 100 ms goes before one that is pushed 95 ms later with 10 ms. With the exception of `NO_DEADLINE`, no event has to wait forever because of more urgent ones, as long as there is less work than time.
-* Handling an event is never interrupted. How late an urgent event can be therefore depends on the longest time that a handler runs without `co_await` or `co_yield`.
+* Handling an event is never interrupted. How late an urgent event can be therefore depends on the longest time that a handler runs without `co_await` or `co_yield`, see [below](#long-running-handlers).
 * A coroutine keeps the deadline of the event that started it. Suspending with `co_yield {}` lets the events go first that are due before that, not all of them. A coroutine that yields in a loop without end eventually is the most urgent thing there is and doesn't let anything else run: use a timer or push a new event instead.
 
 Timers and network connections have a deadline as well, with `setDeadline()` or the `"Deadline"` property (a `RelativeDeadline`): how soon an event should be handled after the timer expired or something was received. The deadline of a service, the last parameter of `createServiceManager()`, is used for starting and stopping it. Dependency related events are due in 10 ms (`INTERNAL_DEPENDENCY_DEADLINE`) or less.
@@ -600,6 +600,29 @@ The `IOUringQueue` handles completed requests by deadline as well, in between th
 * `getSqeWithImmediateCallback(serviceId, callback)` doesn't wait for more urgent events. Only use it for a little bookkeeping: the timers use it to push an event with their own deadline.
 
 While it is busy, it submits requests together: after at most 16 events, or after the first event that ends more than 50 µs since the last time.
+
+#### Long running handlers
+
+A handler that has a lot to do can check for something more urgent with `yieldIfUrgent()`, from any coroutine on the thread of the queue:
+```c++
+#include <ichor/coroutines/YieldIfUrgent.h>
+
+Task<void> MyService::processAll(std::vector<Chunk> &chunks) {
+    for(auto &chunk : chunks) {
+        process(chunk);
+        co_await yieldIfUrgent();
+    }
+}
+```
+
+It only suspends the coroutine if something is due before the event that is being handled, or if the event loop has to take a look first (e.g. at I/O that completed). Otherwise it goes on right away, without a new event or a syscall. Compared to `co_yield {}`, which always suspends:
+
+* It is cheap enough for loops, and also works in a `Task`.
+* It compares with, and continues with, the deadline of the event that is being handled now. When a coroutine waited for something, that is the event that made it continue, not the one that started it.
+* An event that is already late is more urgent than most new ones, so `yieldIfUrgent()` doesn't give way to those. Give long tasks a long deadline.
+* The `SdeventQueue` and `BoostAsioQueue` don't know about I/O that Ichor didn't make an event for yet, so it doesn't give way to that. Timers and events from other threads do work.
+
+As with every `co_await`, other events can change things while the coroutine is suspended.
 
 ### Memory allocation
 

@@ -1,5 +1,10 @@
 #include <ichor/event_queues/BaseEventQueue.h>
+#include <ichor/ScopeGuard.h>
+#include <atomic>
 
+namespace Ichor::v1::Detail {
+    extern std::atomic<bool> sigintQuit;
+}
 
 namespace Ichor {
     BaseEventQueue::BaseEventQueue() : _dm(*this) {
@@ -14,7 +19,22 @@ namespace Ichor {
     }
 
     void BaseEventQueue::processEvent(std::unique_ptr<Event> &evt) {
+        _currentDeadline = evt->deadline;
+        ScopeGuard const done{[this]() noexcept { _currentDeadline.reset(); }};
         _dm.processEvent(evt);
+    }
+
+    Deadline BaseEventQueue::getCurrentDeadline() const noexcept {
+        return _currentDeadline ? *_currentDeadline : Deadline::fromNow(DEFAULT_DEADLINE);
+    }
+
+    bool BaseEventQueue::shouldYield() const noexcept {
+        // Quitting because of a signal starts in the event loop
+        return v1::Detail::sigintQuit.load(std::memory_order_acquire) || hasBefore(getCurrentDeadline().at);
+    }
+
+    bool BaseEventQueue::hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
+        return _events.hasBefore(at);
     }
 
     void BaseEventQueue::stopDm() {

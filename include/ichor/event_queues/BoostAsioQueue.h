@@ -31,10 +31,11 @@ namespace Ichor {
         [[nodiscard]] bool fibersShouldStop() const noexcept final;
 
     private:
+        [[nodiscard]] bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept final;
         void shouldAddQuitEvent();
 
         net::io_context _context;
-        v1::RealtimeMutex _eventsMutex{}; // guards _events
+        mutable v1::RealtimeMutex _eventsMutex{}; // guards _events
         std::atomic<bool> _quit{};
         std::thread::id _threadId{};
         std::chrono::steady_clock::time_point _whenQuitEventWasSent{};

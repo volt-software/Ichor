@@ -1,5 +1,10 @@
 #include "Common.h"
 #include <ichor/ScopeGuard.h>
+#include <ichor/coroutines/Task.h>
+#include <ichor/coroutines/YieldIfUrgent.h>
+#include <ichor/events/RunFunctionEvent.h>
+#include <catch2/generators/catch_generators.hpp>
+#include <atomic>
 #include "TestEvents.h"
 #include "TestServices/UselessService.h"
 #include <ichor/event_queues/CondVarQueue.h>
@@ -858,7 +863,135 @@ TEST_CASE("QueueTests: coroutines keep the deadline of the event they handle") {
     });
 }
 
+namespace Ichor::v1::Detail {
+    extern std::atomic<bool> sigintQuit;
+}
+
+namespace {
+    Task<int> yieldInTask(std::vector<int> &handled) {
+        handled.push_back(2);
+        co_await yieldIfUrgent();
+        handled.push_back(4);
+        co_return 5;
+    }
+}
+
+TEST_CASE("QueueTests: yieldIfUrgent only gives way to events with an earlier deadline") {
+    forEveryQueue([](IEventQueue &queue) {
+        std::vector<int> handled{};
+        queue.pushEventWithDeadline<RunFunctionEventAsync>(ServiceIdType{0}, 1s, [&]() -> AsyncGenerator<IchorBehaviour> {
+            auto const deadline = queue.getCurrentDeadline();
+            REQUIRE(deadline.relative == 1s);
+            handled.push_back(1);
+            // Only something less urgent and something that is just as urgent
+            queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10s, [&]() { handled.push_back(7); });
+            queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, deadline, [&]() { handled.push_back(6); });
+            REQUIRE(yieldIfUrgent().await_ready());
+            co_await yieldIfUrgent();
+            REQUIRE(handled == std::vector<int>{1});
+
+            queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10ms, [&]() { handled.push_back(3); });
+            REQUIRE_FALSE(yieldIfUrgent().await_ready());
+            // Also from a coroutine that can't co_yield to the event loop
+            handled.push_back(co_await yieldInTask(handled));
+            REQUIRE(queue.getCurrentDeadline() == deadline);
+            co_return {};
+        });
+        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
+        runQueue(queue);
+
+        // 6 has the same deadline and was pushed before the coroutine had to continue, so it goes first
+        REQUIRE(handled == std::vector<int>{1, 2, 3, 6, 4, 5, 7});
+    });
+}
+
+TEST_CASE("QueueTests: yieldIfUrgent gives way to events of other threads") {
+    forEveryQueue([](IEventQueue &queue) {
 #ifdef ICHOR_USE_LIBURING
+        if(queue.get_queue_name_hash() == typeNameHash<IOUringQueue>()) {
+            auto version = Ichor::v1::kernelVersion();
+            if(!version || *version < Version{.major=5, .minor=18, .patch=0}) {
+                return; // pushing events from other threads requires kernel 5.18
+            }
+        }
+#endif
+        bool urgentHandled{};
+        bool sawUrgent{};
+        std::thread other{};
+        queue.pushEventWithDeadline<RunFunctionEventAsync>(ServiceIdType{0}, 1min, [&]() -> AsyncGenerator<IchorBehaviour> {
+            other = std::thread([&]() {
+                std::this_thread::sleep_for(5ms);
+                queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1ms, [&]() { urgentHandled = true; });
+            });
+            auto const start = std::chrono::steady_clock::now();
+            while(!urgentHandled && std::chrono::steady_clock::now() - start < 5s) {
+                co_await yieldIfUrgent();
+            }
+            sawUrgent = urgentHandled;
+            other.join();
+            queue.pushEvent<QuitEvent>(ServiceIdType{0});
+            co_return {};
+        });
+        runQueue(queue);
+
+        REQUIRE(sawUrgent);
+    });
+}
+
+TEST_CASE("QueueTests: yieldIfUrgent lets the event loop quit after a signal") {
+    CondVarQueue queue{};
+    Ichor::v1::Detail::_local_dm = &queue.getManager();
+    ScopeGuard const reset{[]() noexcept {
+        Ichor::v1::Detail::sigintQuit = false;
+        Ichor::v1::Detail::_local_dm = nullptr;
+    }};
+    bool yields{};
+    queue.pushEventWithDeadline<RunFunctionEventAsync>(ServiceIdType{0}, 1s, [&]() -> AsyncGenerator<IchorBehaviour> {
+        REQUIRE(yieldIfUrgent().await_ready());
+        Ichor::v1::Detail::sigintQuit = true;
+        yields = !yieldIfUrgent().await_ready();
+        co_await yieldIfUrgent();
+        co_return {};
+    });
+    queue.start(DoNotCaptureSigInt);
+    REQUIRE(yields);
+}
+
+#ifdef ICHOR_USE_LIBURING
+TEST_CASE("QueueTests: yieldIfUrgent submits requests and gives way to their completions") {
+    bool const immediate = GENERATE(false, true);
+    bool completed{};
+    bool sawCompletion{};
+    uint64_t iterations{};
+    std::thread t([&]() {
+        auto queue = std::make_unique<IOUringQueue>(10, 10'000);
+        REQUIRE(queue->createEventLoop());
+        Ichor::v1::Detail::_local_dm = &queue->getManager();
+        __kernel_timespec ts{.tv_sec = 0, .tv_nsec = 5'000'000};
+        queue->pushEventWithDeadline<RunFunctionEventAsync>(ServiceIdType{0}, 1min, [&]() -> AsyncGenerator<IchorBehaviour> {
+            // Not submitted yet when the loop starts. The second one is what timers do.
+            auto *sqe = immediate ? queue->getSqeWithImmediateCallback(ServiceIdType{0}, [&](io_uring_cqe *) {
+                queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1ms, [&]() { completed = true; });
+            }) : queue->getSqeWithData(ServiceIdType{0}, RelativeDeadline{1ms}, [&](io_uring_cqe *) { completed = true; });
+            io_uring_prep_timeout(sqe, &ts, 0, 0);
+            auto const start = std::chrono::steady_clock::now();
+            while(!completed && std::chrono::steady_clock::now() - start < 5s) {
+                iterations++;
+                co_await yieldIfUrgent();
+            }
+            sawCompletion = completed;
+            queue->pushEvent<QuitEvent>(ServiceIdType{0});
+            co_return {};
+        });
+        queue->start(DoNotCaptureSigInt);
+        REQUIRE(queue->empty());
+    });
+    t.join();
+
+    REQUIRE(sawCompletion);
+    REQUIRE(iterations > 1);
+}
+
 namespace {
     /// Runs test in the first event of an IOUringQueue. The test has to push an event that quits.
     void onIOUringQueue(RelativeDeadline deadline, std::function<void(IOUringQueue &)> const &test) {

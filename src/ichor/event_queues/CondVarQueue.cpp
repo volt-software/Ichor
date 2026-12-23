@@ -58,6 +58,11 @@ namespace Ichor {
         return static_cast<uint64_t>(_events.size()) + _processingEvt.load(std::memory_order_acquire);
     }
 
+    bool CondVarQueue::hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
+        std::shared_lock const l(_eventsMutex);
+        return _events.hasBefore(at);
+    }
+
     bool CondVarQueue::is_running() const noexcept {
         return !_quit.load(std::memory_order_acquire);
     }

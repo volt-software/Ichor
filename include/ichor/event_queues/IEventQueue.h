@@ -37,6 +37,14 @@ namespace Ichor {
         /// \return
         virtual DependencyManager& getManager() = 0;
 
+        /// Only on the thread that runs the queue. The deadline of the event (or I/O completion) that is being handled now, DEFAULT_DEADLINE from
+        /// now if there is none.
+        [[nodiscard]] virtual Deadline getCurrentDeadline() const noexcept = 0;
+
+        /// Only on the thread that runs the queue. Whether something is due before the event that is being handled now, or has to be looked at by
+        /// the event loop to know that. Meant for long running handlers, see yieldIfUrgent().
+        [[nodiscard]] virtual bool shouldYield() const noexcept = 0;
+
         /// Thread-safe. Push event into event loop, to be handled within DEFAULT_DEADLINE (100 ms)
         /// \tparam EventT Type of event to push, has to derive from Event
         /// \tparam Args auto-deducible arguments for EventT constructor

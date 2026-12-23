@@ -100,6 +100,11 @@ namespace Ichor {
             /// Whether the kernel has completions for us that it only makes available once asked, or has more than fit in the completion queue.
             /// Doesn't do a syscall. Only works for the former if the ring has IORING_SETUP_TASKRUN_FLAG.
             [[nodiscard]] bool kernelHasCompletions() const noexcept;
+            /// Whether requests have waited long enough to be submitted, or there are completions to get. Doesn't do a syscall.
+            [[nodiscard]] bool shouldEnterKernel() const noexcept;
+            [[nodiscard]] bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept final;
+            /// For a request that isn't given one
+            [[nodiscard]] CompletionDeadline getRequestDeadline() const noexcept;
             /// Submits requests and gets completions. Waits for a completion if wait is true.
             void enterKernel(bool wait);
             /// A copy of a completion, to give its place in the completion queue back to the kernel before handling it
@@ -149,8 +154,8 @@ namespace Ichor {
             std::atomic<bool> _crossThreadWakeupPending{false};
             // The completions to handle, by deadline just like _events
             ByDeadline<Completion> _completions{};
-            // Of the event or completion that is being handled, for the requests it makes
-            CompletionDeadline _requestDeadline{CompletionDeadline::afterCompletion(DEFAULT_DEADLINE)};
+            unsigned int _eventsSinceSubmit{};
+            std::chrono::steady_clock::time_point _lastSubmit{};
             // Something is waiting to be submitted that shouldn't wait for a few more events
             bool _submitSoon{};
 #ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING

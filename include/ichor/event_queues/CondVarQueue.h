@@ -33,6 +33,7 @@ namespace Ichor {
         void quit() final;
 
     private:
+        [[nodiscard]] bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept final;
         void shouldAddQuitEvent();
 
         mutable v1::RealtimeReadWriteMutex _eventsMutex{}; // guards _events

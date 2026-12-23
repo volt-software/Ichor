@@ -40,9 +40,10 @@ namespace Ichor {
         void registerTimer();
         void registerEventsSource();
         /// Makes the event loop handle the most urgent event
+        [[nodiscard]] bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept final;
         void enableEventsSource();
 
-        v1::RealtimeMutex _otherThreadEventsMutex{};
+        mutable v1::RealtimeMutex _otherThreadEventsMutex{};
         std::vector<std::unique_ptr<Event>> _otherThreadEvents{}; // in the order they were pushed
         sd_event* _eventQueue{};
         std::atomic<bool> _quit{false};

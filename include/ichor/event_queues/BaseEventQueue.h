@@ -31,6 +31,10 @@ namespace Ichor {
                 return !isLater(_heap.top(), other._heap.top());
             }
 
+            [[nodiscard]] bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
+                return !_heap.empty() && _heap.top().at < at;
+            }
+
             [[nodiscard]] bool empty() const noexcept {
                 return _heap.empty();
             }
@@ -80,6 +84,10 @@ namespace Ichor {
                 return _events.pop();
             }
 
+            [[nodiscard]] bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
+                return _events.hasBefore(at);
+            }
+
             [[nodiscard]] bool empty() const noexcept {
                 return _events.empty();
             }
@@ -109,15 +117,22 @@ namespace Ichor {
         ~BaseEventQueue() override = default;
 
         DependencyManager& getManager() override;
+        [[nodiscard]] Deadline getCurrentDeadline() const noexcept final;
+        [[nodiscard]] bool shouldYield() const noexcept final;
 
     protected:
         void startDm();
         void processEvent(std::unique_ptr<Event> &evt);
         void stopDm();
+        /// Whether there is something to handle that is due before at, or that the event loop has to look at to know. Queues that share _events with
+        /// other threads or that have more than _events have to override this.
+        [[nodiscard]] virtual bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept;
         void addInternalServiceManager(std::unique_ptr<ILifecycleManager> svc);
 
         DependencyManager _dm;
         /// The events to handle. Not thread-safe, queues have to synchronize access themselves.
         v1::Detail::EventsByDeadline _events{};
+        /// Of what is being handled now, if anything
+        tl::optional<Deadline> _currentDeadline{};
     };
 }

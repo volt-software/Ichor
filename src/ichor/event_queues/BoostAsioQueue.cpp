@@ -56,6 +56,11 @@ uint64_t Ichor::BoostAsioQueue::size() const {
     return _dm.isRunning() ? 1 : 0;
 }
 
+bool Ichor::BoostAsioQueue::hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
+    std::scoped_lock const l{_eventsMutex};
+    return _events.hasBefore(at);
+}
+
 bool Ichor::BoostAsioQueue::is_running() const noexcept {
     return !_quit.load(std::memory_order_acquire);
 }

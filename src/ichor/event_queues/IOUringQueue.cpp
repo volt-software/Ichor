@@ -712,18 +712,12 @@ namespace Ichor::v1::Detail {
             }
         }
 
-        // Without the flag there is no way to know whether there are completions to get
-        bool const mustPoll = (_eventQueuePtr->flags & IORING_SETUP_TASKRUN_FLAG) == 0;
-        unsigned int eventsSinceSubmit{};
-        std::chrono::steady_clock::time_point lastSubmit{};
         while(!shouldQuit()) [[likely]] {
             bool const idle = _events.empty() && _completions.empty() && !_crossThreadWakeupPending.load(std::memory_order_acquire);
-            bool const waitedLong = eventsSinceSubmit >= MAX_EVENTS_BETWEEN_SUBMITS ||
-                    ((mustPoll || io_uring_sq_ready(_eventQueuePtr) > 0) && std::chrono::steady_clock::now() - lastSubmit >= MAX_TIME_BETWEEN_SUBMITS);
-            if(idle || _submitSoon || waitedLong || kernelHasCompletions()) {
+            if(idle || shouldEnterKernel()) {
                 enterKernel(idle);
-                eventsSinceSubmit = 0;
-                lastSubmit = std::chrono::steady_clock::now();
+                _eventsSinceSubmit = 0;
+                _lastSubmit = std::chrono::steady_clock::now();
             }
             takeCompletions();
             // Checked every iteration instead of only on a wake-up completion, so that events can't get stuck if a wake-up got lost.
@@ -735,15 +729,15 @@ namespace Ichor::v1::Detail {
             // One at a time: something more urgent can have come in while handling it
             if(_completions.goesBefore(_events.byDeadline())) {
                 auto const completion = _completions.pop();
-                _requestDeadline = CompletionDeadline::inherit(completion.deadline);
+                _currentDeadline = completion.deadline;
                 handleCompletion(completion);
-                eventsSinceSubmit++;
+                _currentDeadline.reset();
+                _eventsSinceSubmit++;
             } else if(!_events.empty()) {
                 auto evt = _events.pop();
-                _requestDeadline = CompletionDeadline::inherit(evt->deadline);
                 processEvent(evt);
                 _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
-                eventsSinceSubmit++;
+                _eventsSinceSubmit++;
             }
         }
 
@@ -887,11 +881,11 @@ namespace Ichor::v1::Detail {
     }
 
     io_uring_sqe* IOUringQueueBase::getSqeWithData(IService *self, UringCallback fun) noexcept {
-        return getSqeFor(self->getServiceId(), _requestDeadline, std::move(fun));
+        return getSqeFor(self->getServiceId(), getRequestDeadline(), std::move(fun));
     }
 
     io_uring_sqe* IOUringQueueBase::getSqeWithData(ServiceIdType serviceId, UringCallback fun) noexcept {
-        return getSqeFor(serviceId, _requestDeadline, std::move(fun));
+        return getSqeFor(serviceId, getRequestDeadline(), std::move(fun));
     }
 
     io_uring_sqe* IOUringQueueBase::getSqeWithData(IService *self, RelativeDeadline deadline, UringCallback fun) noexcept {
@@ -1029,6 +1023,27 @@ namespace Ichor::v1::Detail {
         return (IO_URING_READ_ONCE(*_eventQueuePtr->sq.kflags) & (IORING_SQ_TASKRUN | IORING_SQ_CQ_OVERFLOW)) != 0;
     }
 
+    bool IOUringQueueBase::shouldEnterKernel() const noexcept {
+        if(_submitSoon || _eventsSinceSubmit >= MAX_EVENTS_BETWEEN_SUBMITS || kernelHasCompletions()) {
+            return true;
+        }
+        // Without the flag there is no way to know whether there are completions to get
+        bool const mustPoll = (_eventQueuePtr->flags & IORING_SETUP_TASKRUN_FLAG) == 0;
+        return (mustPoll || io_uring_sq_ready(_eventQueuePtr) > 0) && std::chrono::steady_clock::now() - _lastSubmit >= MAX_TIME_BETWEEN_SUBMITS;
+    }
+
+    bool IOUringQueueBase::hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
+        if(_events.hasBefore(at) || _completions.hasBefore(at)) {
+            return true;
+        }
+        // How urgent these are is only known once the event loop takes them. Requests have to be submitted as well: a timer that isn't can't expire.
+        return _crossThreadWakeupPending.load(std::memory_order_acquire) || io_uring_cq_ready(_eventQueuePtr) > 0 || shouldEnterKernel();
+    }
+
+    CompletionDeadline IOUringQueueBase::getRequestDeadline() const noexcept {
+        return _currentDeadline ? CompletionDeadline::inherit(*_currentDeadline) : CompletionDeadline::afterCompletion(DEFAULT_DEADLINE);
+    }
+
     void IOUringQueueBase::enterKernel(bool wait) {
         auto space = io_uring_sq_space_left(_eventQueuePtr);
 #ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING
@@ -1088,8 +1103,6 @@ namespace Ichor::v1::Detail {
                 completion.deadline = request->completionDeadline->completedAt(now);
                 _completions.push(completion.deadline.at, getNextEventId(), std::move(completion));
             } else {
-                // Not made by the event that was handled last
-                _requestDeadline = CompletionDeadline::afterCompletion(DEFAULT_DEADLINE);
                 handleCompletion(completion);
             }
         }

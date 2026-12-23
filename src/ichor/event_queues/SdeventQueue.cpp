@@ -116,6 +116,15 @@ namespace Ichor {
         return state == SD_EVENT_INITIAL || state == SD_EVENT_ARMED || state == SD_EVENT_FINISHED ? 0 : 1;
     }
 
+    bool SdeventQueue::hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
+        if(_events.hasBefore(at)) {
+            return true;
+        }
+        // The event loop takes these before it handles the next event
+        std::scoped_lock const l(_otherThreadEventsMutex);
+        return !_otherThreadEvents.empty();
+    }
+
     bool SdeventQueue::is_running() const noexcept {
         // TODO
         return !_quit.load(std::memory_order_acquire);
