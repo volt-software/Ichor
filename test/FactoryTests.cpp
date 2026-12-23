@@ -91,6 +91,11 @@ namespace {
             return id;
         }
 
+        void createdServiceLost(v1::AlwaysNull<IThing*>, FactoryRequest const &) {
+            // Ask again for those without one
+            GetThreadLocalEventQueue().pushEvent<AddTrackerEvent>(getServiceId(), typeNameHash<IThing>());
+        }
+
         struct Keyed final {
             tl::optional<std::string> factoryKey(v1::AlwaysNull<IThing*>, FactoryRequest const &req) {
                 std::string const *scope = req.properties ? findProperty<std::string>(*req.properties.value(), "scope") : nullptr;
@@ -291,6 +296,49 @@ TEST_CASE("FactoryTests: requests with the same key share one service, removed o
     onQueue(*queue, dm, [&]() {
         REQUIRE(created.size() == 3);
         REQUIRE(injectedA4 == std::vector<ServiceIdType>{created[2]});
+        dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
+    });
+
+    t.join();
+}
+
+TEST_CASE("FactoryTests: a factory is told about a service that removes itself, and can replace it") {
+    auto queue = std::make_unique<PriorityQueue>();
+    auto &dm = queue->getManager();
+    std::vector<ServiceIdType> created{};
+    std::vector<ServiceIdType> injected1{};
+    std::vector<ServiceIdType> injected2{};
+    ServiceIdType requester1{};
+    ServiceIdType requester2{};
+
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+        dm.createServiceManager<ThingFactory>(factoryProps(created));
+        requester1 = dm.createServiceManager<Requester>(requesterProps(injected1))->getServiceId();
+        requester2 = dm.createServiceManager<Requester>(requesterProps(injected2))->getServiceId();
+        queue->start(CaptureSigInt);
+    });
+
+    runForOrQueueEmpty(dm);
+
+    onQueue(*queue, dm, [&]() {
+        REQUIRE(created.size() == 2);
+        dm.getEventQueue().pushEvent<StopServiceEvent>(injected1[0], injected1[0], true);
+    });
+
+    onQueue(*queue, dm, [&]() {
+        REQUIRE(created.size() == 3);
+        REQUIRE(injected1 == std::vector<ServiceIdType>{injected1[0], created[2]});
+        REQUIRE(stateOf(dm, requester1) == ServiceState::ACTIVE);
+        REQUIRE(injected2.size() == 1);
+        // By another service: that is meant to go away
+        removeService(dm, injected2[0]);
+    });
+
+    onQueue(*queue, dm, [&]() {
+        REQUIRE(created.size() == 3);
+        REQUIRE(stateOf(dm, requester2) == ServiceState::INSTALLED);
         dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
     });
 

@@ -6,16 +6,27 @@
 #include <ichor/DependencyManager.h>
 #include <ichor/ScopedServiceProxy.h>
 #include <ichor/dependency_management/Dependencies.h>
+#include <ichor/events/InternalEvents.h>
+#include <ichor/services/timer/ITimerFactory.h>
+#include <algorithm>
+#include <chrono>
 
 namespace Ichor::v1 {
+    /// Creates a connection for every service with a dependency on NetworkInterfaceType, using the Address and Port in the properties of that
+    /// dependency, and those of connect().
+    ///
+    /// If the connection of a required dependency is lost or can't be made, the service gets a new one after a while: 100 ms at first, doubled
+    /// every time up to 30 s, and 100 ms again once a connection lasted 30 s. Needs an ITimerFactory (e.g. from a TimerFactoryFactory) for that.
     template <typename NetworkType, typename NetworkInterfaceType = IConnectionService>
     class ClientFactory final : public IClientFactory<NetworkInterfaceType>, public AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>> {
     public:
-        using RegisteredDependencies = Ichor::Dependencies<Required<ILogger>, Many<NetworkInterfaceType>>;
+        using RegisteredDependencies = Ichor::Dependencies<Required<ILogger>, Optional<ITimerFactory>, Many<NetworkInterfaceType>>;
         using Creates = Ichor::Creates<NetworkInterfaceType>;
 
         ClientFactory(DependencyRegister &reg, Properties properties) : AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>(std::move(properties)) {
             reg.registerDependency<ILogger>(this, DependencyFlags::REQUIRED, AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getProperties());
+            // Not required: only to reconnect, and not every NetworkType needs one
+            reg.registerDependency<ITimerFactory>(this, DependencyFlags::NONE);
             // Not required: to be told when those of connect() are there and when they go away
             reg.registerDependency<NetworkInterfaceType>(this, DependencyFlags::ALLOW_MULTIPLE);
         }
@@ -67,6 +78,7 @@ namespace Ichor::v1 {
 
         Task<void> stop() final {
             _factoryRegistration.reset();
+            _reconnects.clear();
 
             co_return;
         }
@@ -88,10 +100,81 @@ namespace Ichor::v1 {
                 return {};
             }
 
+            if(auto const reconnect = _reconnects.find(req.requester); reconnect != _reconnects.end()) {
+                if(reconnect->second.waiting) {
+                    ICHOR_LOG_TRACE(_logger, "Not reconnecting for {} yet", req.requester);
+                    return {};
+                }
+                reconnect->second.lastAttempt = std::chrono::steady_clock::now();
+            }
+
             ICHOR_LOG_TRACE(_logger, "{} creating {} for {}", typeName<ClientFactory<NetworkType, NetworkInterfaceType>>(), typeName<NetworkInterfaceType>(), req.requester);
             auto newProps = *req.properties.value();
 
             return GetThreadLocalManager().template createServiceManager<NetworkType, NetworkInterfaceType>(std::move(newProps), req.priority)->getServiceId();
+        }
+
+        /// The connection of a service that still requests it closed or couldn't be made
+        void createdServiceLost(v1::AlwaysNull<NetworkInterfaceType*>, FactoryRequest const &req) {
+            std::erase_if(_reconnects, [](auto const &reconnect) { return !GetThreadLocalManager().getImplementationNameFor(reconnect.first).has_value(); });
+
+            if((req.dependency.flags & DependencyFlags::REQUIRED) != DependencyFlags::REQUIRED) {
+                return;
+            }
+
+            auto const [it, first] = _reconnects.try_emplace(req.requester);
+            auto &reconnect = it->second;
+            if(first || std::chrono::steady_clock::now() - reconnect.lastAttempt >= MAX_RECONNECT_DELAY) {
+                reconnect.delay = MIN_RECONNECT_DELAY;
+            } else {
+                reconnect.delay = std::min(2 * reconnect.delay, MAX_RECONNECT_DELAY);
+            }
+            reconnect.waiting = true;
+
+            if(_timerFactory == nullptr) {
+                ICHOR_LOG_WARN(_logger, "No connection for {}, reconnecting needs an ITimerFactory", req.requester);
+                return;
+            }
+            ICHOR_LOG_WARN(_logger, "No connection for {}, reconnecting in {} ms", req.requester, reconnect.delay.count());
+            startReconnectTimer(req.requester, reconnect);
+        }
+
+        struct Reconnect final {
+            std::chrono::milliseconds delay{};
+            std::chrono::steady_clock::time_point lastAttempt{};
+            bool waiting{};
+            tl::optional<TimerRef> timer{};
+        };
+
+        void startReconnectTimer(ServiceIdType requester, Reconnect &reconnect) {
+            reconnect.timer = _timerFactory->createTimer();
+            reconnect.timer->setFireOnce(true);
+            reconnect.timer->setChronoInterval(reconnect.delay);
+            reconnect.timer->setCallback([this, requester]() {
+                auto const it = _reconnects.find(requester);
+                if(it == _reconnects.end() || !it->second.waiting) {
+                    return;
+                }
+                it->second.waiting = false;
+                // Ichor calls createFor() again
+                GetThreadLocalEventQueue().template pushPrioritisedEvent<AddTrackerEvent>(AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getServiceId(), INTERNAL_INSERT_SERVICE_EVENT_PRIORITY, typeNameHash<NetworkInterfaceType>());
+            });
+            reconnect.timer->startTimer();
+        }
+
+        void addDependencyInstance(Ichor::ScopedServiceProxy<ITimerFactory*> timerFactory, IService &) {
+            _timerFactory = std::move(timerFactory);
+            for(auto &[requester, reconnect] : _reconnects) {
+                if(reconnect.waiting) {
+                    startReconnectTimer(requester, reconnect);
+                }
+            }
+        }
+        void removeDependencyInstance(Ichor::ScopedServiceProxy<ITimerFactory*>, IService &) {
+            for(auto &[requester, reconnect] : _reconnects) {
+                reconnect.timer.reset();
+            }
+            _timerFactory = nullptr;
         }
 
         void addDependencyInstance(Ichor::ScopedServiceProxy<ILogger*> logger, IService &) {
@@ -126,7 +209,12 @@ namespace Ichor::v1 {
         friend DependencyRegister;
         friend DependencyManager;
 
+        static constexpr std::chrono::milliseconds MIN_RECONNECT_DELAY{100};
+        static constexpr std::chrono::milliseconds MAX_RECONNECT_DELAY{30'000};
+
         Ichor::ScopedServiceProxy<ILogger*> _logger {};
+        Ichor::ScopedServiceProxy<ITimerFactory*> _timerFactory {};
+        unordered_map<ServiceIdType, Reconnect, ServiceIdHash> _reconnects{}; // key = a service that lost its connection at some point
         unordered_map<ServiceIdType, std::weak_ptr<Detail::ConnectionState<NetworkInterfaceType>>, ServiceIdHash> _owned{}; // those of connect()
         DependencyTrackerRegistration _factoryRegistration{};
     };

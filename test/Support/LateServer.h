@@ -24,11 +24,14 @@ public:
         bool close{}; // the connection afterwards
     };
 
-    explicit LateServer(std::function<Reply(std::string_view)> onRequest) : _onRequest(std::move(onRequest)), _fd(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
+    explicit LateServer(std::function<Reply(std::string_view)> onRequest, uint16_t port = 0) : _onRequest(std::move(onRequest)), _fd(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(port);
         socklen_t len = sizeof(addr);
+        int const reuse = 1;
+        ::setsockopt(_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
         if(_fd >= 0 && ::bind(_fd, reinterpret_cast<sockaddr *>(&addr), len) == 0 && ::listen(_fd, 16) == 0 && ::getsockname(_fd, reinterpret_cast<sockaddr *>(&addr), &len) == 0) {
             _port = ntohs(addr.sin_port);
         }

@@ -9,6 +9,7 @@
 #include <ichor/services/logging/NullLogger.h>
 #include <ichor/services/network/ClientFactory.h>
 #include <ichor/services/network/http/HttpConnectionService.h>
+#include <ichor/services/timer/TimerFactoryFactory.h>
 #include <algorithm>
 #include <map>
 
@@ -33,6 +34,8 @@ namespace {
         std::atomic<bool> watchesFinished{};
         AsyncManualResetEvent stopConnecting{};
         ServiceIdType silentConnection{0};
+        bool reconnects{}; // with timers, and then only the first connection gets lost
+        std::atomic<uint32_t> replies{};
     };
     Network *network{};
 
@@ -52,7 +55,7 @@ namespace {
                 co_return {};
             }
             GetThreadLocalEventQueue().pushEvent<RunFunctionEvent>(getServiceId(), [this, key]() {
-                if(key.starts_with("lost")) {
+                if(key.starts_with("lost") && (!network->reconnects || network->started == 1)) {
                     // Like a peer closing the connection
                     GetThreadLocalEventQueue().pushEvent<StopServiceEvent>(getServiceId(), getServiceId(), true);
                     _closeHandler();
@@ -134,9 +137,10 @@ namespace {
                     for(auto const &key : _config.watches[i]) {
                         auto const reply = co_await _etcd->get(key, false, false, key.find("get") == std::string::npos, {});
                         if(reply) {
-                            _config.results->emplace(key, reply->node->value.value());
+                            _config.results->insert_or_assign(key, reply->node->value.value());
+                            network->replies++;
                         } else {
-                            _config.results->emplace(key, tl::unexpected(reply.error()));
+                            _config.results->insert_or_assign(key, tl::unexpected(reply.error()));
                         }
                         _config.finished->fetch_add(1);
                     }
@@ -182,6 +186,9 @@ namespace {
             dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();
             dm.createServiceManager<ClientFactory<FakeServerConnection, IClientConnectionService>, IClientFactory<IClientConnectionService>>();
             dm.createServiceManager<ClientFactory<HttpConnectionService, IHttpConnectionService>, IClientFactory<IHttpConnectionService>>();
+            if(net.reconnects) {
+                dm.createServiceManager<TimerFactoryFactory>();
+            }
             etcdId = dm.createServiceManager<EtcdService, IEtcd>(Properties{address})->getServiceId();
             dm.createServiceManager<WatchingService>(WatchingService::Config{.watches = std::move(watches), .results = &results, .finished = &finished});
             queue->start(DoNotCaptureSigInt);
@@ -191,7 +198,7 @@ namespace {
         if(interrupt) {
             interrupt(*queue, etcdId);
         }
-        waitUntil("all watches to finish", [&]() { return finished == amount; });
+        waitUntil("all watches to finish", [&]() { return finished >= amount; });
         queue->pushEvent<QuitEvent>(ServiceIdType{0});
         waitUntil("the queue to stop", [&]() { return !queue->is_running(); });
         t.join();
@@ -243,6 +250,15 @@ TEST_CASE("EtcdWatchTests: requests return an error when their connection is los
         auto const results = watch(net, {{"lost_get", "get"}});
         REQUIRE(results.at("lost_get").error() == EtcdError::HTTP_SEND_ERROR);
         REQUIRE(results.at("get").error() == EtcdError::HTTP_SEND_ERROR);
+    }
+
+    SECTION("the main one, which is replaced") {
+        net.reconnects = true;
+        auto const results = watch(net, {{"lost_get"}}, [&](IEventQueue &, ServiceIdType) {
+            waitUntil("a reply over a new connection", [&]() { return net.replies == 1; });
+        });
+        REQUIRE(net.started == 2);
+        REQUIRE(results.at("lost_get") == "lost_get");
     }
 }
 

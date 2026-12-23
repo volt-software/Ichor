@@ -51,6 +51,8 @@ namespace Ichor::v1 {
         void removeDependencyInstance(Ichor::ScopedServiceProxy<ITimerFactory*> logger, IService &isvc);
 
         void recvHandler();
+        /// Without blocking the event loop
+        Task<void> sleepFor(std::chrono::milliseconds duration);
 
         /// Nothing will be received anymore, calls the close handler the first time
         void connectionLost();
@@ -58,7 +60,6 @@ namespace Ichor::v1 {
         friend DependencyRegister;
 
         int _socket{-1};
-        uint64_t _attempts{};
         uint64_t _priority{INTERNAL_EVENT_PRIORITY};
         int64_t _sendTimeout{250'000};
         bool _quit{};

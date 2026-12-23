@@ -297,6 +297,14 @@ tl::optional<std::string> factoryKey(v1::AlwaysNull<ISomething*>, FactoryRequest
 }
 ```
 
+When a created service removes itself, e.g. a connection that got lost, its requesters stay without one. Give the factory a `createdServiceLost()` to do something about it. Ichor calls it for each of them, and calls `createFor()` again for those without a service after an `AddTrackerEvent`:
+
+```c++
+void createdServiceLost(v1::AlwaysNull<ISomething*>, FactoryRequest const &req) {
+    GetThreadLocalEventQueue().pushEvent<AddTrackerEvent>(getServiceId(), typeNameHash<ISomething>());
+}
+```
+
 A service created by request of another one at another time, such as a connection the other service asks for, is created with `createServiceManagerFor<Impl, Interfaces...>(requesterId, properties, priority)`: it is only offered to that service, and removed together with it.
 
 ### Connections on demand
@@ -310,6 +318,8 @@ if(!conn) {
 }
 auto response = co_await (*conn)->sendAsync(HttpMethod::get, "/", {}, {});
 ```
+
+A service whose required connection is lost stops, and starts again with a new connection. `ClientFactory` waits 100 ms before making one, and twice as long every next time up to 30 seconds, until a connection lasted that long. The same goes for a connection that couldn't be made in the first place. This needs timers: without a `TimerFactoryFactory` (or `IOUringTimerFactoryFactory`) the service stays stopped. Connections of `connect()` aren't replaced, that is up to the service.
 
 The `ConnectionRef` owns the connection and closes it when destroyed. When the connection is lost, requests waiting for a response get an error. Check `isOpen()` after a `co_await` of anything else: using a connection that isn't open terminates the program. Connections also close when quitting, even if the service still has requests in flight.
 

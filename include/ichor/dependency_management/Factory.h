@@ -5,6 +5,7 @@
 #include <ichor/dependency_management/Dependency.h>
 #include <ichor/stl/NeverAlwaysNull.h>
 #include <tl/optional.h>
+#include <functional>
 #include <type_traits>
 #include <utility>
 
@@ -42,14 +43,17 @@ namespace Ichor::v1::Detail {
         [[nodiscard]] virtual tl::optional<Child> childFor(FactoryRequest const &req) = 0;
         /// child is going away, a next request for its key gets a new one
         virtual void forget(ServiceIdType child) noexcept = 0;
+        /// The service created for req removed itself, see DependencyManager::registerFactory()
+        virtual void lost(FactoryRequest const &req) = 0;
     };
 
     /// keyFn: FactoryRequest -> tl::optional<Key>, none declines. createFn: FactoryRequest -> tl::optional<ServiceIdType>, the new service.
+    /// lostFn: called with a FactoryRequest, can be empty
     template <typename Key, typename KeyFn, typename CreateFn>
     class FactoryState final : public IFactoryState {
         using KeyHash = std::conditional_t<std::is_same_v<Key, ServiceIdType>, ServiceIdHash, ankerl::unordered_dense::hash<Key>>;
     public:
-        FactoryState(KeyFn keyFn, CreateFn createFn) noexcept : _keyFn(std::move(keyFn)), _createFn(std::move(createFn)) {}
+        FactoryState(KeyFn keyFn, CreateFn createFn, std::function<void(FactoryRequest const &)> lostFn) noexcept : _keyFn(std::move(keyFn)), _createFn(std::move(createFn)), _lostFn(std::move(lostFn)) {}
         FactoryState(const FactoryState&) = delete;
         FactoryState(FactoryState&&) = delete;
         FactoryState& operator=(const FactoryState&) = delete;
@@ -85,9 +89,16 @@ namespace Ichor::v1::Detail {
             }
         }
 
+        void lost(FactoryRequest const &req) final {
+            if(_lostFn) {
+                _lostFn(req);
+            }
+        }
+
     private:
         KeyFn _keyFn;
         CreateFn _createFn;
+        std::function<void(FactoryRequest const &)> _lostFn;
         unordered_map<Key, ServiceIdType, KeyHash> _children{};
         unordered_map<ServiceIdType, Key, ServiceIdHash> _keys{};
     };

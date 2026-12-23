@@ -832,12 +832,72 @@ void Ichor::DependencyManager::removeInternalService(ServiceIdType svcId) {
 
     // fmt::println("Removed {}:{}", svcId, svcIt->second->implementationName());
     INTERNAL_DEBUG("Removed {}:{}", svcId, svcIt->second->implementationName());
+    v1::Detail::IFactoryState const *factoryOfLost{};
+    std::vector<ServiceIdType> requestersOfLost{};
+    if(auto const binding = _bindings.find(svcId); binding != _bindings.end() && binding->second.lost && binding->second.factory != nullptr && !_quitEventReceived) {
+        factoryOfLost = binding->second.factory;
+        requestersOfLost = binding->second.requesters;
+    }
     unindexService(*svcIt->second);
     _services.erase(svcIt);
     // No coroutine is about a removed service (see the check above), but its own stop() can still be parked: then removeScopedGenerator()
     // erases its counts once that finishes
     if(auto const countsIt = _coroutineCounts.find(svcId); countsIt != _coroutineCounts.end() && countsIt->second.owned == 0 && countsIt->second.about == 0) {
         _coroutineCounts.erase(countsIt);
+    }
+
+    if(factoryOfLost != nullptr) {
+        tellFactoryOfLostService(factoryOfLost, requestersOfLost);
+    }
+}
+
+void Ichor::DependencyManager::tellFactoryOfLostService(v1::Detail::IFactoryState const *factory, std::vector<ServiceIdType> const &requesters) {
+    struct Found {
+        NameHashType interfaceHash;
+        v1::Detail::IFactoryState *factory;
+    };
+    // Looked up for every request, the factory can remove its registration
+    auto const find = [this, factory]() -> tl::optional<Found> {
+        for(auto const &[key, trackers] : _dependencyRequestTrackers) {
+            for(auto const &tracker : trackers) {
+                if(tracker.factory.get() != factory) {
+                    continue;
+                }
+                auto const svcIt = _services.find(tracker.svcId);
+                if(svcIt == _services.end() || svcIt->second->getServiceState() < ServiceState::INJECTING || svcIt->second->getServiceState() > ServiceState::ACTIVE) {
+                    return {};
+                }
+                return Found{.interfaceHash = key.interfaceNameHash, .factory = tracker.factory.get()};
+            }
+        }
+        return {};
+    };
+
+    for(auto const requester : requesters) {
+        auto const found = find();
+        if(!found) {
+            return;
+        }
+        auto const requesterIt = _services.find(requester);
+        if(requesterIt == _services.end()) {
+            continue;
+        }
+        auto const &mgr = *requesterIt->second;
+        auto const *registry = mgr.getDependencyRegistry();
+        if(registry == nullptr) {
+            continue;
+        }
+        auto const registration = std::ranges::find_if(registry->_registrations, [&found](auto const &entry) { return entry.first == found->interfaceHash; });
+        if(registration == registry->_registrations.end()) {
+            continue;
+        }
+        auto const &props = std::get<tl::optional<Properties>>(registration->second);
+        found->factory->lost(FactoryRequest{
+            .requester = requester,
+            .priority = std::min(mgr.getPriority(), INTERNAL_DEPENDENCY_EVENT_PRIORITY),
+            .dependency = std::get<Dependency>(registration->second),
+            .properties = props ? tl::optional<v1::NeverNull<Properties const *>>{&props.value()} : tl::optional<v1::NeverNull<Properties const *>>{},
+        });
     }
 }
 

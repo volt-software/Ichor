@@ -586,6 +586,9 @@ namespace Ichor {
         /// requester only, and stops and removes it when its last requester is removed, or when this registration goes away (when the factory
         /// stops). One per requester, unless impl has factoryKey(v1::AlwaysNull<Interface*>, FactoryRequest const &) -> tl::optional<Key>: then
         /// requests with the same key share one, and no key declines. Key needs equality and an ankerl::unordered_dense::hash.
+        /// If a created service removes itself (a StopServiceEvent with removeAfter that it pushed about itself), its requesters stay without.
+        /// If impl has createdServiceLost(v1::AlwaysNull<Interface*>, FactoryRequest const &), that is called for each of them. Pushing an
+        /// AddTrackerEvent for Interface then makes Ichor ask createFor() again for those without one.
         /// Call from start(), like registerDependencyTracker().
         /// \tparam Interface the interface the factory creates services of
         /// \tparam Impl type of the factory (auto-deducible)
@@ -608,18 +611,24 @@ namespace Ichor {
             auto createFn = [impl](FactoryRequest const &req) -> tl::optional<ServiceIdType> {
                 return impl->createFor(v1::AlwaysNull<Interface*>(), req);
             };
+            std::function<void(FactoryRequest const &)> lostFn{};
+            if constexpr (requires(Impl &i, FactoryRequest const &req) { i.createdServiceLost(v1::AlwaysNull<Interface*>(), req); }) {
+                lostFn = [impl](FactoryRequest const &req) {
+                    impl->createdServiceLost(v1::AlwaysNull<Interface*>(), req);
+                };
+            }
             std::unique_ptr<v1::Detail::IFactoryState> state;
             if constexpr (requires(Impl &i, FactoryRequest const &req) { i.factoryKey(v1::AlwaysNull<Interface*>(), req); }) {
                 auto keyFn = [impl](FactoryRequest const &req) {
                     return impl->factoryKey(v1::AlwaysNull<Interface*>(), req);
                 };
                 using Key = typename std::invoke_result_t<decltype(keyFn), FactoryRequest const &>::value_type;
-                state = std::make_unique<v1::Detail::FactoryState<Key, decltype(keyFn), decltype(createFn)>>(std::move(keyFn), std::move(createFn));
+                state = std::make_unique<v1::Detail::FactoryState<Key, decltype(keyFn), decltype(createFn)>>(std::move(keyFn), std::move(createFn), std::move(lostFn));
             } else {
                 auto keyFn = [](FactoryRequest const &req) -> tl::optional<ServiceIdType> {
                     return req.requester;
                 };
-                state = std::make_unique<v1::Detail::FactoryState<ServiceIdType, decltype(keyFn), decltype(createFn)>>(std::move(keyFn), std::move(createFn));
+                state = std::make_unique<v1::Detail::FactoryState<ServiceIdType, decltype(keyFn), decltype(createFn)>>(std::move(keyFn), std::move(createFn), std::move(lostFn));
             }
 
             addDependencyTracker(DependencyTrackerKey{typeName<Interface>(), typeNameHash<Interface>()}, DependencyTrackerInfo{self->getServiceId(), std::move(state)});
@@ -1205,6 +1214,8 @@ namespace Ichor {
         void unbindRemovedRequester(ServiceIdType requester);
         /// Stops and removes bound service svcId once, unless quitting (which stops and removes everything anyway)
         void removeBoundService(Binding &binding, ServiceIdType svcId);
+        /// A service that factory created for requesters removed itself
+        void tellFactoryOfLostService(v1::Detail::IFactoryState const *factory, std::vector<ServiceIdType> const &requesters);
         /// The start() of bound service svc failed: the services it was created for can't start either, if they require it
         void failWaitersOfRequesters(ILifecycleManager &svc);
         /// The factory tracker gets requester's request for its interface, see registerFactory()
@@ -1237,6 +1248,7 @@ namespace Ichor {
             ServiceIdType owner{0}; // the service of that factory, 0 if no factory created it
             bool removeWithRequesters{}; // stop and remove it once its last requester is removed (not for a Filter)
             bool removing{}; // it is being stopped and removed
+            bool lost{}; // it asked to be removed itself
         };
         unordered_map<ServiceIdType, Binding, ServiceIdHash> _bindings{}; // key = bound service
         unordered_map<uint64_t, unordered_set<ServiceIdType, ServiceIdHash>> _dependentsByInterface{}; // key = interface name hash of a dependency requested without a Select

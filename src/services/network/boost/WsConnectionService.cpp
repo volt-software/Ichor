@@ -287,7 +287,8 @@ void Ichor::Boost::v1::WsConnectionService<InterfaceT>::setReceiveHandler(std::f
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
 void Ichor::Boost::v1::WsConnectionService<InterfaceT>::fail(beast::error_code ec, const char *what) {
-    _queue->pushEvent<StopServiceEvent>(AdvancedService<WsConnectionService<InterfaceT>>::getServiceId(), AdvancedService<WsConnectionService<InterfaceT>>::getServiceId());
+    // A client can get a new connection, see ClientFactory
+    _queue->pushEvent<StopServiceEvent>(AdvancedService<WsConnectionService<InterfaceT>>::getServiceId(), AdvancedService<WsConnectionService<InterfaceT>>::getServiceId(), isClient());
     ICHOR_LOG_ERROR(_logger, "Boost.BEAST fail: {}, {}", what, ec.message());
     _startStopEvent.set();
 }
@@ -441,6 +442,9 @@ void Ichor::Boost::v1::WsConnectionService<InterfaceT>::read(net::yield_context 
         }
 
         if(ec == websocket::error::closed) {
+            if(isClient()) {
+                _queue->pushEvent<StopServiceEvent>(AdvancedService<WsConnectionService<InterfaceT>>::getServiceId(), AdvancedService<WsConnectionService<InterfaceT>>::getServiceId(), true);
+            }
             connectionLost();
             break;
         }

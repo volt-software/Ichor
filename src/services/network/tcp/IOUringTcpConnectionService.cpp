@@ -74,6 +74,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTcpConnecti
             if (res < 0) {
                 ICHOR_LOG_ERROR(_logger, "Couldn't open a socket to {}:{}: {}", Ichor::v1::any_cast<std::string const &>(addrIt->second),
                                 Ichor::v1::any_cast<uint16_t>(portIt->second), mapErrnoToError(-res));
+                GetThreadLocalEventQueue().pushEvent<StopServiceEvent>(AdvancedService<IOUringTcpConnectionService>::getServiceId(), AdvancedService<IOUringTcpConnectionService>::getServiceId(), true);
                 co_return tl::unexpected(StartError::FAILED);
             }
 
@@ -170,15 +171,23 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTcpConnecti
             }
 
             AsyncManualResetEvent evt;
+            __kernel_timespec connectTimeout{.tv_sec = 5, .tv_nsec = 0};
+            if(_q->sqeSpaceLeft() < 2) {
+                _q->forceSubmit();
+            }
             auto *sqe = _q->getSqeWithData(this, [&evt, &res](io_uring_cqe *cqe) {
                 INTERNAL_IO_DEBUG("connect res: {} {}", cqe->res, cqe->res < 0 ? strerror(-cqe->res) : "");
                 res = cqe->res;
                 evt.set();
             });
             io_uring_prep_connect(sqe, _socket, reinterpret_cast<struct sockaddr *>(&address), sizeof(address));
+            // Quitting waits for this as well
+            sqe->flags |= IOSQE_IO_LINK;
+            sqe = _q->getSqeWithData(this, [](io_uring_cqe *) {});
+            io_uring_prep_link_timeout(sqe, &connectTimeout, 0);
             co_await evt;
 
-            if(res != -ECONNREFUSED) {
+            if(res != -ECONNREFUSED || AdvancedService<IOUringTcpConnectionService>::isStopRequested()) {
                 break;
             }
         }
@@ -187,6 +196,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTcpConnecti
             ICHOR_LOG_ERROR(_logger, "[{}] Couldn't connect to {}:{}: {}", AdvancedService<IOUringTcpConnectionService>::getServiceId(), Ichor::v1::any_cast<std::string const &>(addrIt->second), Ichor::v1::any_cast<uint16_t>(portIt->second), mapErrnoToError(-res));
             close(_socket);
             _socket = -1;
+            GetThreadLocalEventQueue().pushEvent<StopServiceEvent>(AdvancedService<IOUringTcpConnectionService>::getServiceId(), AdvancedService<IOUringTcpConnectionService>::getServiceId(), true);
             co_return tl::unexpected(StartError::FAILED);
         }
 

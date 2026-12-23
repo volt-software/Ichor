@@ -5,15 +5,20 @@
 #include <ichor/services/network/tcp/TcpConnectionService.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/ScopeGuard.h>
+#include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <netinet/tcp.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <thread>
+#include <algorithm>
+#include <chrono>
 #include <ichor/ScopedServiceProxy.h>
 
+namespace {
+    constexpr std::chrono::seconds CONNECT_TIMEOUT{5};
+}
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
 Ichor::v1::TcpConnectionService<InterfaceT>::TcpConnectionService(DependencyRegister &reg, Properties props) : AdvancedService<TcpConnectionService<InterfaceT>>(std::move(props)) {
@@ -57,11 +62,12 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::TcpConnectionServi
         }
         ICHOR_LOG_TRACE(_logger, "[{}] connecting to {}:{}", AdvancedService<TcpConnectionService>::getServiceId(), Ichor::v1::any_cast<std::string const&>(addrIt->second), Ichor::v1::any_cast<uint16_t>(portIt->second));
 
-        // The start function possibly gets called multiple times due to trying to recover from not being able to connect
+        // Non-blocking until connected, an unreachable host would otherwise block everything else on this queue
         if(_socket == -1) {
-            _socket = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            _socket = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
             if (_socket == -1) {
                 fmt::println("Couldn't create socket: errno = {}", std::to_string(errno));
+                GetThreadLocalEventQueue().pushEvent<StopServiceEvent>(AdvancedService<TcpConnectionService>::getServiceId(), AdvancedService<TcpConnectionService>::getServiceId(), true);
                 co_return tl::unexpected(Ichor::StartError::FAILED);
             }
         }
@@ -80,75 +86,57 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::TcpConnectionServi
         int ret = inet_pton(AF_INET, Ichor::v1::any_cast<std::string const&>(addrIt->second).c_str(), &address.sin_addr);
         if(ret == 0) {
             fmt::println("inet_pton invalid address for given address family (has to be ipv4-valid address)");
+            ::close(_socket);
+            _socket = -1;
             co_return tl::unexpected(Ichor::StartError::FAILED);
         }
 
-        bool connected = connect(_socket, reinterpret_cast<struct sockaddr *>(&address), sizeof(address)) == 0;
-        while(!connected && _attempts < 50) {
-            connected = connect(_socket, reinterpret_cast<struct sockaddr *>(&address), sizeof(address)) == 0;
-            if(connected) {
-                break;
+        auto const giveUpAt = std::chrono::steady_clock::now() + CONNECT_TIMEOUT;
+        int error{};
+        // The host may not be listening yet, retry a couple of times
+        for(uint32_t attempt = 0; attempt < 50; attempt++) {
+            if(attempt > 0) {
+                ICHOR_LOG_TRACE(_logger, "[{}] connect error {}, retrying", AdvancedService<TcpConnectionService>::getServiceId(), error);
+                co_await sleepFor(10ms);
             }
-            ICHOR_LOG_TRACE(_logger, "[{}] connect error {}", AdvancedService<TcpConnectionService>::getServiceId(), errno);
-            if(errno == EINPROGRESS) {
-                // this is from when the socket was marked as nonblocking, don't think this is necessary anymore.
-                pollfd pfd{};
-                pfd.fd = _socket;
-                pfd.events = POLLOUT;
-                ret = poll(&pfd, 1, static_cast<int>(_sendTimeout/1'000));
 
-                if(ret < 0) {
-                    ICHOR_LOG_ERROR(_logger, "[{}] poll error {}", AdvancedService<TcpConnectionService>::getServiceId(), errno);
-                    continue;
-                }
+            error = connect(_socket, reinterpret_cast<struct sockaddr *>(&address), sizeof(address)) == 0 ? 0 : errno;
 
-                // timeout
-                if(ret == 0) {
-                    continue;
-                }
-
-                // NOLINTNEXTLINE(bugprone-signed-bitwise): poll defines revents and its flags as short and int
-                if(pfd.revents & POLLERR) {
-                    ICHOR_LOG_ERROR(_logger, "[{}] POLLERR {}", AdvancedService<TcpConnectionService>::getServiceId(), pfd.revents);
-                // NOLINTNEXTLINE(bugprone-signed-bitwise): poll defines revents and its flags as short and int
-                } else if(pfd.revents & POLLHUP) {
-                    ICHOR_LOG_ERROR(_logger, "[{}] POLLHUP {}", AdvancedService<TcpConnectionService>::getServiceId(), pfd.revents);
-                // NOLINTNEXTLINE(bugprone-signed-bitwise): poll defines revents and its flags as short and int
-                } else if(pfd.revents & POLLOUT) {
-                    int connect_result{};
-                    socklen_t result_len = sizeof(connect_result);
-                    ret = getsockopt(_socket, SOL_SOCKET, SO_ERROR, &connect_result, &result_len);
-
-                    if(ret < 0) {
-                        fmt::println("getsocketopt error: Couldn't connect");
-                        co_return tl::unexpected(StartError::FAILED);
-                    }
-
-                    // connect failed, retry
-                    if(connect_result < 0) {
-                        ICHOR_LOG_ERROR(_logger, "[{}] POLLOUT {} {}", AdvancedService<TcpConnectionService>::getServiceId(), pfd.revents, connect_result);
-                        break;
-                    }
-                    connected = true;
+            for(auto interval = 1ms; error == EINPROGRESS || error == EALREADY; interval = std::min(2 * interval, 50ms)) {
+                if(AdvancedService<TcpConnectionService>::isStopRequested() || std::chrono::steady_clock::now() >= giveUpAt) {
+                    error = ETIMEDOUT;
                     break;
                 }
-            } else if(errno == EISCONN) {
-                connected = true;
+                co_await sleepFor(interval);
+
+                pollfd pfd{.fd = _socket, .events = POLLOUT, .revents = 0};
+                if(poll(&pfd, 1, 0) > 0) {
+                    socklen_t len = sizeof(error);
+                    if(getsockopt(_socket, SOL_SOCKET, SO_ERROR, &error, &len) != 0) {
+                        error = errno;
+                    }
+                }
+            }
+
+            if(error == 0 || error == EISCONN || error == ETIMEDOUT || AdvancedService<TcpConnectionService>::isStopRequested() || std::chrono::steady_clock::now() >= giveUpAt) {
                 break;
-            } else if(errno == EALREADY) {
-                std::this_thread::sleep_for(std::chrono::microseconds(_sendTimeout));
-            } else {
-                _attempts++;
             }
         }
+        bool const connected = error == 0 || error == EISCONN;
 
         auto *ip = ::inet_ntoa(address.sin_addr);
 
         if(!connected) {
-            ICHOR_LOG_ERROR(_logger, "[{}] Couldn't start TCP connection for {}:{}", AdvancedService<TcpConnectionService>::getServiceId(), ip, ::ntohs(address.sin_port));
+            ICHOR_LOG_ERROR(_logger, "[{}] Couldn't start TCP connection for {}:{}, error {}", AdvancedService<TcpConnectionService>::getServiceId(), ip, ::ntohs(address.sin_port), error);
+            ::close(_socket);
+            _socket = -1;
             GetThreadLocalEventQueue().pushEvent<StopServiceEvent>(AdvancedService<TcpConnectionService>::getServiceId(), AdvancedService<TcpConnectionService>::getServiceId(), true);
             co_return tl::unexpected(StartError::FAILED);
         }
+        // sendAsync() blocks for at most TimeoutSendUs
+        int const flags = ::fcntl(_socket, F_GETFL);
+        // NOLINTNEXTLINE(hicpp-signed-bitwise,bugprone-signed-bitwise): fcntl defines its flags as int
+        ::fcntl(_socket, F_SETFL, flags & ~O_NONBLOCK);
         ICHOR_LOG_DEBUG(_logger, "[{}] Starting TCP connection for {}:{}", AdvancedService<TcpConnectionService>::getServiceId(), ip, ::ntohs(address.sin_port));
     }
 
@@ -161,6 +149,19 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::TcpConnectionServi
     _timer->startTimer(true);
 
     co_return {};
+}
+
+template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
+Ichor::Task<void> Ichor::v1::TcpConnectionService<InterfaceT>::sleepFor(std::chrono::milliseconds duration) {
+    AsyncManualResetEvent evt{};
+    auto timer = _timerFactory->createTimer();
+    timer.setFireOnce(true);
+    timer.setChronoInterval(duration);
+    timer.setCallback([&evt]() {
+        evt.set();
+    });
+    timer.startTimer();
+    co_await evt;
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
