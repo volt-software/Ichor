@@ -87,6 +87,10 @@ foreach(filename ${PROJECT_TEST_SOURCES})
         continue()
     endif()
 
+    if(${testname} MATCHES "^Ws" AND (NOT ICHOR_USE_BOOST_BEAST OR (ICHOR_SKIP_EXTERNAL_TESTS AND ICHOR_AARCH64)))
+        continue()
+    endif()
+
 
     if(NOT ${testname} STREQUAL "HttpEndToEndTests" AND NOT ${testname} STREQUAL "EtcdTests" AND NOT ${testname} STREQUAL "AsyncFileIOTests_uring")
         ichor_add_test(${testname} ${filename})
