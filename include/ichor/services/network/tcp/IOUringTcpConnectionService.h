@@ -44,6 +44,7 @@ namespace Ichor::v1 {
         void shutdownSend() final;
 
         void setReceiveHandler(std::function<void(std::span<uint8_t const>)>) final;
+        void setCloseHandler(std::function<void()>) final;
 
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
@@ -56,6 +57,9 @@ namespace Ichor::v1 {
         void removeDependencyInstance(Ichor::ScopedServiceProxy<IIOUringQueue*>, IService&) noexcept;
 
         UringCallback createRecvHandler() noexcept;
+
+        /// Nothing will be received anymore, calls the close handler the first time
+        void connectionLost();
 
         friend DependencyRegister;
 
@@ -71,6 +75,8 @@ namespace Ichor::v1 {
         std::vector<uint8_t> _recvBuf{};
         std::vector<decltype(_recvBuf)> _queuedMessages{};
         std::function<void(std::span<uint8_t const>)> _recvHandler;
+        std::function<void()> _closeHandler;
+        bool _lost{};
         AsyncManualResetEvent _quitEvt;
     };
 }

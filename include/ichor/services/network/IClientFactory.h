@@ -7,23 +7,11 @@
 #include <ichor/events/InternalEvents.h>
 #include <ichor/stl/NeverAlwaysNull.h>
 #include <ichor/dependency_management/IService.h>
-#include <ichor/stl/StrongTypedef.h>
 #include <tl/expected.h>
 #include <memory>
 #include <utility>
 
 namespace Ichor::v1 {
-    struct ConnectionIdType : StrongTypedef<uint64_t, ConnectionIdType> {};
-
-    struct ConnectionIdHash final {
-        using is_transparent = void;
-        using is_avalanching = void;
-
-        auto operator()(ConnectionIdType const& x) const noexcept -> uint64_t {
-            return ankerl::unordered_dense::detail::wyhash::hash(x.value);
-        }
-    };
-
     enum class ConnectError : uint_fast16_t {
         FAILED, // couldn't connect
         CLOSED, // closeConnections() was called, or the factory stopped
@@ -92,25 +80,12 @@ namespace Ichor::v1 {
         /// closeConnections() or quitting.
         ///
         /// \param requestingSvc service requesting connection
-        /// \param properties the same as for createNewConnection
+        /// \param properties Properties relevant for the implementation. Common ones include Address, Port and NoDelay
         [[nodiscard]] virtual Task<tl::expected<ConnectionRef<NetworkInterfaceType>, ConnectError>> connect(NeverNull<IService*> requestingSvc, Properties properties) = 0;
 
         /// Closes the connections that requestingSvc made with connect(), and makes those still connecting return ConnectError::CLOSED. Call it
         /// from onStopRequested(): Ichor waits for the coroutines of a service before stopping it, including those waiting for a connection.
         virtual void closeConnections(NeverNull<IService*> requestingSvc) = 0;
-
-        /// Create a new connection which will be injected as a dependency. The connection is only offered to requestingSvc and removed together with it, removeConnection removes it earlier.
-        ///
-        /// Common properties include Address, Port, NoDelay
-        /// \param requestingSvc service requesting connection
-        /// \param properties Properties relevant for the implementation
-        /// \return id of new connection, to be used with removeConnection.
-        virtual ConnectionIdType createNewConnection(NeverNull<IService*> requestingSvc, Properties properties) = 0;
-
-        /// Removes connection
-        /// \param requestingSvc service that originally requested connection
-        /// \param connectionId Id returned from createNewConnection
-        virtual void removeConnection(NeverNull<IService*> requestingSvc, ConnectionIdType connectionId) = 0;
 
     protected:
         ~IClientFactory() = default;

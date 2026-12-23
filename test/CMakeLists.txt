@@ -109,7 +109,7 @@ foreach(filename ${PROJECT_TEST_SOURCES})
         endif()
     endif()
     if(ICHOR_USE_LIBURING AND NOT (ICHOR_SKIP_EXTERNAL_TESTS AND ICHOR_AARCH64))
-        if(${testname} STREQUAL "TcpTests" OR ${testname} STREQUAL "HttpHostSocketTests" OR ${testname} STREQUAL "ServicesTests" OR ${testname} STREQUAL "CoroutineTests" OR ${testname} STREQUAL "HttpEndToEndTests" OR ${testname} STREQUAL "EtcdTests")
+        if(${testname} STREQUAL "TcpTests" OR ${testname} STREQUAL "HttpHostSocketTests" OR ${testname} STREQUAL "HttpConnectionSocketTests" OR ${testname} STREQUAL "ServicesTests" OR ${testname} STREQUAL "CoroutineTests" OR ${testname} STREQUAL "HttpEndToEndTests" OR ${testname} STREQUAL "EtcdTests")
             ichor_add_test(${testname}_uring ${filename} TEST_URING)
             if(${testname} STREQUAL "EtcdTests")
                 # The tests share the etcd server: its keys, and authentication, which the v2 test turns on and off

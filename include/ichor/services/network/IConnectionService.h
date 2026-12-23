@@ -48,6 +48,13 @@ namespace Ichor::v1 {
 
         virtual void setReceiveHandler(std::function<void(std::span<uint8_t const>)>) = 0;
 
+        /**
+         * Called once when nothing will be received anymore because the connection was lost: the peer closed (its sending side of) it, or an error
+         * occurred. Right away if that already happened. Not when this service is asked to stop, until then it can still receive something.
+         * Services with a coroutine waiting for data from the peer have to end it here, Ichor waits for those before it stops the connection.
+         */
+        virtual void setCloseHandler(std::function<void()>) = 0;
+
     protected:
         ~IConnectionService() = default;
     };

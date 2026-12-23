@@ -39,6 +39,7 @@ namespace Ichor::Boost::v1 {
 		[[nodiscard]] bool isClient() const noexcept final;
 		void shutdownSend() final;
 		void setReceiveHandler(std::function<void(std::span<uint8_t const>)>) final;
+		void setCloseHandler(std::function<void()>) final;
 
     private:
         Task<tl::expected<void, StartError>> start() final;
@@ -52,6 +53,9 @@ namespace Ichor::Boost::v1 {
 
         void addDependencyInstance(Ichor::ScopedServiceProxy<IBoostAsioQueue*> q, IService&);
         void removeDependencyInstance(Ichor::ScopedServiceProxy<IBoostAsioQueue*> q, IService&);
+
+        /// Nothing will be received anymore, calls the close handler the first time
+        void connectionLost();
 
         friend DependencyRegister;
         friend DependencyManager;
@@ -74,5 +78,7 @@ namespace Ichor::Boost::v1 {
         boost::circular_buffer<Detail::WsConnectionOutboxMessage> _outbox{10};
 		std::vector<std::vector<uint8_t>> _queuedMessages{};
 		std::function<void(std::span<uint8_t const>)> _recvHandler;
+		std::function<void()> _closeHandler;
+		bool _lost{};
     };
 }

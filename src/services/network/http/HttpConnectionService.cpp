@@ -42,8 +42,8 @@ Ichor::v1::HttpConnectionService::HttpConnectionService(DependencyRegister &reg,
 }
 
 Ichor::Task<tl::expected<Ichor::v1::HttpResponse, Ichor::v1::HttpError>> Ichor::v1::HttpConnectionService::sendAsync(HttpMethod method, std::string_view route, unordered_map<std::string, std::string> &&headers, std::vector<uint8_t> &&msg) {
-    if(_connection == nullptr) {
-        ICHOR_LOG_TRACE(_logger, "_connection nullptr");
+    if(_connection == nullptr || _connectionLost) {
+        ICHOR_LOG_TRACE(_logger, "no connection");
         co_return tl::unexpected(HttpError::NO_CONNECTION);
     }
     if(method == HttpMethod::get && !msg.empty()) {
@@ -79,7 +79,8 @@ Ichor::Task<tl::expected<Ichor::v1::HttpResponse, Ichor::v1::HttpError>> Ichor::
     // ICHOR_LOG_TRACE(_logger, "HttpConnection {} sending\n{}\n===", getServiceId(), std::string_view{reinterpret_cast<const char *>(resp.data()), resp.size()});
     auto success = co_await _connection->sendAsync(std::move(resp));
 
-    if(!success) {
+    // It can also be lost while sending
+    if(!success || _connection == nullptr || _connectionLost) {
         co_return tl::unexpected(HttpError::IO_ERROR);
     }
 
@@ -128,10 +129,7 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::HttpConnectionServ
 
 Ichor::Task<void> Ichor::v1::HttpConnectionService::stop() {
     // Only when the requester didn't have to finish first, see IClientFactory::connect()
-    for(auto &pending : _events) {
-        pending.evt.set(tl::unexpected(HttpParseError::QUITTING));
-    }
-    _events.clear();
+    failPendingRequests();
     _address = nullptr;
     ICHOR_LOG_TRACE(_logger, "HttpConnection {} stopped", getServiceId());
 
@@ -164,6 +162,8 @@ void Ichor::v1::HttpConnectionService::addDependencyInstance(Ichor::ScopedServic
     }
 
     _connection = std::move(client);
+    _connectionLost = false;
+    _buffer.clear();
     _connection->setReceiveHandler([this](std::span<uint8_t const> buffer) {
         std::string_view msg{reinterpret_cast<char const*>(buffer.data()), buffer.size()};
         _buffer.append(msg.data(), msg.size());
@@ -237,6 +237,12 @@ void Ichor::v1::HttpConnectionService::addDependencyInstance(Ichor::ScopedServic
             _buffer.clear();
         }
     });
+    // Those requesting this service otherwise wait for a response before they let go of it, and this service of the connection
+    _connection->setCloseHandler([this]() {
+        ICHOR_LOG_TRACE(_logger, "HttpConnection {} lost its connection", getServiceId());
+        _connectionLost = true;
+        failPendingRequests();
+    });
 }
 
 void Ichor::v1::HttpConnectionService::removeDependencyInstance(Ichor::ScopedServiceProxy<IClientConnectionService*> client, IService &) {
@@ -245,10 +251,14 @@ void Ichor::v1::HttpConnectionService::removeDependencyInstance(Ichor::ScopedSer
     }
 
     _connection = nullptr;
-    for(auto &pending : _events) {
-        pending.evt.set(tl::unexpected(HttpParseError::QUITTING));
+    failPendingRequests();
+}
+
+void Ichor::v1::HttpConnectionService::failPendingRequests() {
+    while(!_events.empty()) {
+        _events.front().evt.set(tl::unexpected(HttpParseError::QUITTING));
+        _events.pop_front();
     }
-    _events.clear();
 }
 
 void Ichor::v1::HttpConnectionService::setPriority(uint64_t priority) {

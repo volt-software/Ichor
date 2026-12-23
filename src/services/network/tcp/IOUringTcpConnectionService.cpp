@@ -322,6 +322,7 @@ Ichor::UringCallback Ichor::v1::IOUringTcpConnectionService<InterfaceT>::createR
             }
             GetThreadLocalEventQueue().pushEvent<StopServiceEvent>(AdvancedService<IOUringTcpConnectionService>::getServiceId(), AdvancedService<IOUringTcpConnectionService>::getServiceId(), true);
             _quitEvt.set();
+            connectionLost();
             return;
         }
 
@@ -486,6 +487,25 @@ void Ichor::v1::IOUringTcpConnectionService<InterfaceT>::setReceiveHandler(std::
         _recvHandler(msg);
     }
     _queuedMessages.clear();
+}
+
+template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
+void Ichor::v1::IOUringTcpConnectionService<InterfaceT>::setCloseHandler(std::function<void()> closeHandler) {
+    _closeHandler = std::move(closeHandler);
+
+    if(_lost && _closeHandler) {
+        _closeHandler();
+    }
+}
+
+template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
+void Ichor::v1::IOUringTcpConnectionService<InterfaceT>::connectionLost() {
+    if(std::exchange(_lost, true)) {
+        return;
+    }
+    if(_closeHandler) {
+        _closeHandler();
+    }
 }
 
 template class Ichor::v1::IOUringTcpConnectionService<Ichor::v1::IConnectionService>;

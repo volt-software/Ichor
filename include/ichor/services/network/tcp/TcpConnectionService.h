@@ -38,6 +38,7 @@ namespace Ichor::v1 {
         void shutdownSend() final;
 
         void setReceiveHandler(std::function<void(std::span<uint8_t const>)>) final;
+        void setCloseHandler(std::function<void()>) final;
 
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final;
@@ -51,6 +52,9 @@ namespace Ichor::v1 {
 
         void recvHandler();
 
+        /// Nothing will be received anymore, calls the close handler the first time
+        void connectionLost();
+
         friend DependencyRegister;
 
         int _socket{-1};
@@ -63,6 +67,8 @@ namespace Ichor::v1 {
         tl::optional<TimerRef> _timer{};
         std::vector<std::vector<uint8_t>> _queuedMessages{};
         std::function<void(std::span<uint8_t const>)> _recvHandler;
+        std::function<void()> _closeHandler;
+        bool _lost{};
     };
 }
 

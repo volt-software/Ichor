@@ -52,6 +52,12 @@ namespace {
                 co_return {};
             }
             GetThreadLocalEventQueue().pushEvent<RunFunctionEvent>(getServiceId(), [this, key]() {
+                if(key.starts_with("lost")) {
+                    // Like a peer closing the connection
+                    GetThreadLocalEventQueue().pushEvent<StopServiceEvent>(getServiceId(), getServiceId(), true);
+                    _closeHandler();
+                    return;
+                }
                 auto const body = fmt::format(R"({{"action":"get","node":{{"key":"/{}","value":"{}"}}}})", key, key);
                 auto const response = fmt::format("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}", body.size(), body);
                 _receiveHandler({reinterpret_cast<uint8_t const *>(response.data()), response.size()});
@@ -71,6 +77,9 @@ namespace {
         void shutdownSend() final {}
         void setReceiveHandler(std::function<void(std::span<uint8_t const>)> handler) final {
             _receiveHandler = std::move(handler);
+        }
+        void setCloseHandler(std::function<void()> handler) final {
+            _closeHandler = std::move(handler);
         }
 
     private:
@@ -94,9 +103,10 @@ namespace {
         }
 
         std::function<void(std::span<uint8_t const>)> _receiveHandler{};
+        std::function<void()> _closeHandler{};
     };
 
-    /// Watches the keys of every list one after the other, all lists at the same time
+    /// Watches the keys of every list one after the other, all lists at the same time. Just gets those containing "get", with the main connection.
     class WatchingService final : public AdvancedService<WatchingService> {
     public:
         struct Config {
@@ -122,7 +132,7 @@ namespace {
             for(size_t i = 0; i < _config.watches.size(); i++) {
                 GetThreadLocalEventQueue().pushEvent<RunFunctionEventAsync>(getServiceId(), [this, i]() -> AsyncGenerator<IchorBehaviour> {
                     for(auto const &key : _config.watches[i]) {
-                        auto const reply = co_await _etcd->get(key, false, false, true, {});
+                        auto const reply = co_await _etcd->get(key, false, false, key.find("get") == std::string::npos, {});
                         if(reply) {
                             _config.results->emplace(key, reply->node->value.value());
                         } else {
@@ -217,6 +227,23 @@ TEST_CASE("EtcdWatchTests: a watch whose connection is lost returns an error") {
 
     REQUIRE(results.at("silent").error() == EtcdError::HTTP_SEND_ERROR);
     REQUIRE(results.at("a") == "a");
+}
+
+TEST_CASE("EtcdWatchTests: requests return an error when their connection is lost") {
+    Network net{};
+
+    SECTION("the one of a watch") {
+        auto const results = watch(net, {{"lost", "a", "get"}});
+        REQUIRE(results.at("lost").error() == EtcdError::HTTP_SEND_ERROR);
+        REQUIRE(results.at("a") == "a");
+        REQUIRE(results.at("get") == "get");
+    }
+
+    SECTION("the main one") {
+        auto const results = watch(net, {{"lost_get", "get"}});
+        REQUIRE(results.at("lost_get").error() == EtcdError::HTTP_SEND_ERROR);
+        REQUIRE(results.at("get").error() == EtcdError::HTTP_SEND_ERROR);
+    }
 }
 
 TEST_CASE("EtcdWatchTests: stopping doesn't wait for a watch") {

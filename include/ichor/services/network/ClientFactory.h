@@ -58,32 +58,6 @@ namespace Ichor::v1 {
             }
         }
 
-        ConnectionIdType createNewConnection(NeverNull<IService*> requestingSvc, Properties properties) final {
-            pruneRemovedConnections();
-
-            ConnectionIdType count = ++_connectionCounter;
-
-            ICHOR_LOG_TRACE(_logger, "Creating new connection {}", count.value);
-
-            // Ichor removes it together with requestingSvc
-            auto connection = GetThreadLocalManager().template createServiceManagerFor<NetworkType, NetworkInterfaceType>(requestingSvc->getServiceId(), std::move(properties), requestingSvc->getServicePriority());
-            _connections.emplace(count, Connection{.requester = requestingSvc->getServiceId(), .service = connection->getServiceId()});
-            return count;
-        }
-
-        void removeConnection(NeverNull<IService*> requestingSvc, ConnectionIdType connectionId) final {
-            ICHOR_LOG_TRACE(_logger, "Removing connection {}", connectionId.value);
-            auto const connection = _connections.find(connectionId);
-
-            if(connection == end(_connections) || connection->second.requester != requestingSvc->getServiceId()) {
-                ICHOR_LOG_TRACE(_logger, "Connection {} not found", connectionId.value);
-                return;
-            }
-
-            GetThreadLocalEventQueue().template pushEvent<StopServiceEvent>(AdvancedService<ClientFactory<NetworkType, NetworkInterfaceType>>::getServiceId(), connection->second.service, true);
-            _connections.erase(connection);
-        }
-
     private:
         Task<tl::expected<void, Ichor::StartError>> start() final {
             _factoryRegistration = GetThreadLocalManager().template registerFactory<NetworkInterfaceType>(this, this);
@@ -120,17 +94,6 @@ namespace Ichor::v1 {
             return GetThreadLocalManager().template createServiceManager<NetworkType, NetworkInterfaceType>(std::move(newProps), req.priority)->getServiceId();
         }
 
-        /// Ichor removes the connections of createNewConnection() together with their requester, forget those every now and then
-        void pruneRemovedConnections() {
-            if(_connections.size() < _pruneAt) {
-                return;
-            }
-            std::erase_if(_connections, [](auto const &connection) {
-                return !GetThreadLocalManager().getImplementationNameFor(connection.second.service).has_value();
-            });
-            _pruneAt = std::max<std::size_t>(16, 2 * _connections.size());
-        }
-
         void addDependencyInstance(Ichor::ScopedServiceProxy<ILogger*> logger, IService &) {
             _logger = std::move(logger);
 
@@ -163,15 +126,7 @@ namespace Ichor::v1 {
         friend DependencyRegister;
         friend DependencyManager;
 
-        struct Connection final {
-            ServiceIdType requester;
-            ServiceIdType service;
-        };
-
         Ichor::ScopedServiceProxy<ILogger*> _logger {};
-        ConnectionIdType _connectionCounter{};
-        unordered_map<ConnectionIdType, Connection, ConnectionIdHash> _connections{}; // those of createNewConnection()
-        std::size_t _pruneAt{16};
         unordered_map<ServiceIdType, std::weak_ptr<Detail::ConnectionState<NetworkInterfaceType>>, ServiceIdHash> _owned{}; // those of connect()
         DependencyTrackerRegistration _factoryRegistration{};
     };

@@ -21,6 +21,7 @@ public:
     struct Reply {
         std::string data;
         std::chrono::milliseconds delay{};
+        bool close{}; // the connection afterwards
     };
 
     explicit LateServer(std::function<Reply(std::string_view)> onRequest) : _onRequest(std::move(onRequest)), _fd(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
@@ -77,7 +78,7 @@ private:
                     _late = true;
                     std::this_thread::sleep_for(reply.delay);
                 }
-                if(::send(client, reply.data.data(), reply.data.size(), MSG_NOSIGNAL) < 0) {
+                if(::send(client, reply.data.data(), reply.data.size(), MSG_NOSIGNAL) < 0 || reply.close) {
                     break;
                 }
             }

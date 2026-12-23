@@ -40,7 +40,12 @@ struct ConnectionServiceMock : public T, public AdvancedService<ConnectionServic
         }
     }
 
+    void setCloseHandler(std::function<void()> handler) override {
+        closeHandler = std::move(handler);
+    }
+
     std::vector<std::vector<uint8_t>> sentMessages;
+    std::function<void()> closeHandler;
     std::function<void(std::span<uint8_t const>)> rcvHandler;
     std::string receivedBeforeHandler;
     bool sendShutdown{};

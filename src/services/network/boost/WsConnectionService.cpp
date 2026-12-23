@@ -441,11 +441,13 @@ void Ichor::Boost::v1::WsConnectionService<InterfaceT>::read(net::yield_context 
         }
 
         if(ec == websocket::error::closed) {
+            connectionLost();
             break;
         }
         if(ec) {
             _connected = false;
-            return fail(ec, "read");
+            fail(ec, "read");
+            return connectionLost();
         }
 
         if(_ws->got_text()) {
@@ -460,6 +462,25 @@ void Ichor::Boost::v1::WsConnectionService<InterfaceT>::read(net::yield_context 
 
     _connected = false;
     INTERNAL_DEBUG("read stopped WsConnectionService {}", AdvancedService<WsConnectionService<InterfaceT>>::getServiceId());
+}
+
+template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
+void Ichor::Boost::v1::WsConnectionService<InterfaceT>::setCloseHandler(std::function<void()> closeHandler) {
+    _closeHandler = std::move(closeHandler);
+
+    if(_lost && _closeHandler) {
+        _closeHandler();
+    }
+}
+
+template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
+void Ichor::Boost::v1::WsConnectionService<InterfaceT>::connectionLost() {
+    if(std::exchange(_lost, true)) {
+        return;
+    }
+    if(_closeHandler) {
+        _closeHandler();
+    }
 }
 
 template class Ichor::Boost::v1::WsConnectionService<Ichor::v1::IConnectionService>;

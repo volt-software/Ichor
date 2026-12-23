@@ -324,6 +324,7 @@ void Ichor::v1::TcpConnectionService<InterfaceT>::recvHandler() {
         // closed connection
         ICHOR_LOG_INFO(_logger, "[{}] peer closed connection", AdvancedService<TcpConnectionService>::getServiceId());
         GetThreadLocalEventQueue().pushEvent<StopServiceEvent>(AdvancedService<TcpConnectionService>::getServiceId(), AdvancedService<TcpConnectionService>::getServiceId(), true);
+        connectionLost();
         return;
     }
 
@@ -333,7 +334,27 @@ void Ichor::v1::TcpConnectionService<InterfaceT>::recvHandler() {
 		}
         ICHOR_LOG_ERROR(_logger, "[{}] Error receiving from socket: {}", AdvancedService<TcpConnectionService>::getServiceId(), errno);
         GetThreadLocalEventQueue().pushEvent<StopServiceEvent>(AdvancedService<TcpConnectionService>::getServiceId(), AdvancedService<TcpConnectionService>::getServiceId(), true);
+        connectionLost();
         return;
+    }
+}
+
+template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
+void Ichor::v1::TcpConnectionService<InterfaceT>::setCloseHandler(std::function<void()> closeHandler) {
+    _closeHandler = std::move(closeHandler);
+
+    if(_lost && _closeHandler) {
+        _closeHandler();
+    }
+}
+
+template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
+void Ichor::v1::TcpConnectionService<InterfaceT>::connectionLost() {
+    if(std::exchange(_lost, true)) {
+        return;
+    }
+    if(_closeHandler) {
+        _closeHandler();
     }
 }
 

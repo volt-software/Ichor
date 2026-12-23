@@ -60,6 +60,9 @@ namespace Ichor::v1 {
             AsyncReturningManualResetEvent<tl::expected<HttpResponse, HttpParseError>> evt;
         };
 
+        /// No response will arrive anymore for the requests waiting for one
+        void failPendingRequests();
+
         friend DependencyRegister;
 
         uint64_t _priority{INTERNAL_EVENT_PRIORITY};
@@ -67,6 +70,7 @@ namespace Ichor::v1 {
         Ichor::ScopedServiceProxy<ILogger*> _logger {};
         Ichor::ScopedServiceProxy<IEventQueue*> _queue {};
         Ichor::ScopedServiceProxy<IClientConnectionService*> _connection {};
+        bool _connectionLost{}; // _connection is still there, but on its way out
         std::deque<PendingResponse> _events;
         std::string _buffer;
         std::string const *_address{};
