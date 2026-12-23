@@ -87,7 +87,7 @@ foreach(filename ${PROJECT_TEST_SOURCES})
         continue()
     endif()
 
-    if(${testname} MATCHES "^Ws" AND (NOT ICHOR_USE_BOOST_BEAST OR (ICHOR_SKIP_EXTERNAL_TESTS AND ICHOR_AARCH64)))
+    if(${testname} MATCHES "^Ws" AND (WIN32 OR APPLE OR NOT ICHOR_USE_BOOST_BEAST OR (ICHOR_SKIP_EXTERNAL_TESTS AND ICHOR_AARCH64)))
         continue()
     endif()
 

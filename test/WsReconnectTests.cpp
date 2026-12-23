@@ -1,6 +1,7 @@
 // ClientFactory giving a service that requires a websocket connection a new one, over real sockets. Only built with ICHOR_USE_BOOST_BEAST.
 #include "Common.h"
 #include "Support/FreePort.h"
+#include "Support/TcpRelay.h"
 #include <atomic>
 #include <functional>
 #include <ichor/event_queues/BoostAsioQueue.h>
@@ -56,67 +57,122 @@ namespace {
             REQUIRE(std::chrono::steady_clock::now() - start < 15s);
         }
     }
+
+    struct Program {
+        IEventQueue &queue;
+        DependencyManager &dm;
+        Counts &counts;
+        Properties const &clientAddress;
+        std::function<void()> startHost;
+        std::function<void()> stopHost;
+    };
+
+    [[nodiscard]] Properties addressOf(uint16_t port) {
+        return Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(port)}};
+    }
+
+    /// Runs a ConnectedService that connects to clientPort, calls fn on the test's thread and quits
+    void withConnectedService(uint16_t clientPort, uint16_t hostPort, std::function<void(Program &)> const &fn) {
+        using ConnectionFactory = ClientFactory<Ichor::Boost::v1::WsConnectionService<IClientConnectionService>, IClientConnectionService>;
+
+        Properties const clientAddress = addressOf(clientPort);
+        Counts counts{};
+        ServiceIdType hostId{0}; // only used on the queue's thread
+        auto queue = std::make_unique<BoostAsioQueue>();
+        auto &dm = queue->getManager();
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+            dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
+            dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();
+            dm.createServiceManager<TimerFactoryFactory>();
+            dm.createServiceManager<ConnectionFactory, IClientFactory<IClientConnectionService>>();
+            dm.createServiceManager<ConnectedService>(ConnectedService::Config{.counts = &counts}, Properties{clientAddress});
+            queue->start(CaptureSigInt);
+        });
+        waitForRunning(dm);
+
+        Program program{
+            .queue = *queue,
+            .dm = dm,
+            .counts = counts,
+            .clientAddress = clientAddress,
+            .startHost = [&]() {
+                queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+                    hostId = dm.createServiceManager<Ichor::Boost::v1::WsHostService, IHostService>(addressOf(hostPort))->getServiceId();
+                });
+            },
+            .stopHost = [&]() {
+                queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
+                    queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, hostId, true);
+                });
+            },
+        };
+        fn(program);
+
+        queue->pushEvent<QuitEvent>(ServiceIdType{0});
+        waitUntil("the queue to stop", [&]() { return !queue->is_running(); });
+        t.join();
+    }
 }
 
 TEST_CASE("WsReconnectTests: a service requiring a websocket connection gets a new one") {
-    using ConnectionFactory = ClientFactory<Ichor::Boost::v1::WsConnectionService<IClientConnectionService>, IClientConnectionService>;
-
-    Properties const address{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(freeTcpPort())}};
-    Counts counts{};
-    std::atomic<bool> connectionFailed{};
-    ServiceIdType hostId{0}; // only used on the queue's thread
-    auto queue = std::make_unique<BoostAsioQueue>();
-    auto &dm = queue->getManager();
-    Ichor::v1::Detail::_local_dm = nullptr;
-
-    auto const startHost = [&]() {
-        queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
-            hostId = dm.createServiceManager<Ichor::Boost::v1::WsHostService, IHostService>(Properties{address})->getServiceId();
-        });
-    };
-
-    std::thread t([&]() {
-        Ichor::v1::Detail::_local_dm = &dm;
-        dm.createServiceManager<CoutFrameworkLogger, IFrameworkLogger>();
-        dm.createServiceManager<LoggerFactory<NullLogger>, ILoggerFactory>();
-        dm.createServiceManager<TimerFactoryFactory>();
-        dm.createServiceManager<ConnectionFactory, IClientFactory<IClientConnectionService>>();
-        dm.createServiceManager<ConnectedService>(ConnectedService::Config{.counts = &counts}, Properties{address});
-        queue->start(CaptureSigInt);
-    });
-    waitForRunning(dm);
+    auto const hostPort = freeTcpPort();
 
     SECTION("when nothing is listening at first") {
-        // One that isn't replaced, and that keeps trying as long as the first one of the service does
-        queue->pushEvent<RunFunctionEventAsync>(ServiceIdType{0}, [&]() -> AsyncGenerator<IchorBehaviour> {
-            auto const connection = dm.createServiceManager<Ichor::Boost::v1::WsConnectionService<IClientConnectionService>, IConnectionService>(Properties{address})->getServiceId();
-            auto const started = co_await dm.waitForServiceStarted(connection);
-            connectionFailed = !started;
-            co_return {};
+        withConnectedService(hostPort, hostPort, [](Program &program) {
+            // One that isn't replaced, and that keeps trying as long as the first one of the service does
+            std::atomic<bool> connectionFailed{};
+            program.queue.pushEvent<RunFunctionEventAsync>(ServiceIdType{0}, [&]() -> AsyncGenerator<IchorBehaviour> {
+                auto const connection = program.dm.createServiceManager<Ichor::Boost::v1::WsConnectionService<IClientConnectionService>, IConnectionService>(Properties{program.clientAddress})->getServiceId();
+                auto const started = co_await program.dm.waitForServiceStarted(connection);
+                connectionFailed = !started;
+                co_return {};
+            });
+            waitUntil("connecting to fail", [&]() { return connectionFailed.load(); });
+            std::this_thread::sleep_for(100ms);
+            REQUIRE(program.counts.started == 0);
+            program.startHost();
+            waitUntil("a connection", [&]() { return program.counts.started == 1; });
+            REQUIRE(program.counts.stopped == 0);
         });
-        waitUntil("connecting to fail", [&]() { return connectionFailed.load(); });
-        std::this_thread::sleep_for(100ms);
-        REQUIRE(counts.started == 0);
-        startHost();
-        waitUntil("a connection", [&]() { return counts.started == 1; });
-        REQUIRE(counts.stopped == 0);
     }
 
     SECTION("when the server closes it") {
-        startHost();
-        // Twice, also after a new one worked
-        for(uint32_t i = 1; i <= 2; i++) {
-            waitUntil("a connection", [&]() { return counts.started == i; });
-            queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
-                queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, hostId, true);
-            });
-            waitUntil("the connection to be lost", [&]() { return counts.stopped == i; });
-            startHost();
-        }
-        waitUntil("the last connection", [&]() { return counts.started == 3; });
+        withConnectedService(hostPort, hostPort, [](Program &program) {
+            program.startHost();
+            // Twice, also after a new one worked
+            for(uint32_t i = 1; i <= 2; i++) {
+                waitUntil("a connection", [&]() { return program.counts.started == i; });
+                program.stopHost();
+                waitUntil("the connection to be lost", [&]() { return program.counts.stopped == i; });
+                program.startHost();
+            }
+            waitUntil("the last connection", [&]() { return program.counts.started == 3; });
+        });
     }
 
-    queue->pushEvent<QuitEvent>(ServiceIdType{0});
-    waitUntil("the queue to stop", [&]() { return !queue->is_running(); });
-    t.join();
+    // Without a websocket close, like a server that crashed
+    auto const breakConnections = [hostPort](TcpRelay::Break how) {
+        TcpRelay relay{hostPort};
+        REQUIRE(relay.port() != 0);
+        withConnectedService(relay.port(), hostPort, [&](Program &program) {
+            program.startHost();
+            for(uint32_t i = 1; i <= 2; i++) {
+                waitUntil("a connection", [&]() { return program.counts.started == i; });
+                relay.breakConnection(how);
+                waitUntil("the connection to be lost", [&]() { return program.counts.stopped == i; });
+            }
+            waitUntil("the last connection", [&]() { return program.counts.started == 3; });
+        });
+    };
+
+    SECTION("when it ends without a close") {
+        breakConnections(TcpRelay::Break::END);
+    }
+
+    SECTION("when it is reset") {
+        breakConnections(TcpRelay::Break::RESET);
+    }
 }

@@ -1,0 +1,108 @@
+#pragma once
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <thread>
+
+/// Listens on 127.0.0.1 and passes on what is sent between one client at a time and a server on another port, until told to break the connection
+class TcpRelay final {
+public:
+    enum class Break : uint_fast16_t {
+        NONE,
+        END, // what the operating system does with the connections of a process that crashed
+        RESET // or when it still had something to read, or doesn't know the connection (anymore)
+    };
+
+    explicit TcpRelay(uint16_t serverPort) : _serverPort(serverPort), _fd(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)) {
+        sockaddr_in addr = localAddress(0);
+        socklen_t len = sizeof(addr);
+        if(_fd >= 0 && ::bind(_fd, reinterpret_cast<sockaddr *>(&addr), len) == 0 && ::listen(_fd, 16) == 0 && ::getsockname(_fd, reinterpret_cast<sockaddr *>(&addr), &len) == 0) {
+            _port = ntohs(addr.sin_port);
+        }
+        _thread = std::thread([this]() { run(); });
+    }
+    ~TcpRelay() {
+        _quit = true;
+        _thread.join();
+        ::close(_fd);
+    }
+    TcpRelay(TcpRelay const &) = delete;
+    TcpRelay(TcpRelay &&) = delete;
+    TcpRelay &operator=(TcpRelay const &) = delete;
+    TcpRelay &operator=(TcpRelay &&) = delete;
+
+    /// 0 if it couldn't listen
+    [[nodiscard]] uint16_t port() const noexcept {
+        return _port;
+    }
+    /// Breaks the current connection, on both sides. The next one works again.
+    void breakConnection(Break how) noexcept {
+        _break = how;
+    }
+
+private:
+    [[nodiscard]] static sockaddr_in localAddress(uint16_t port) noexcept {
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(port);
+        return addr;
+    }
+
+    /// \return false if from closed or to doesn't take it
+    [[nodiscard]] static bool pass(int from, int to) noexcept {
+        std::array<char, 4096> data{};
+        auto const received = ::recv(from, data.data(), data.size(), 0);
+        return received > 0 && ::send(to, data.data(), static_cast<size_t>(received), MSG_NOSIGNAL) == received;
+    }
+
+    void run() {
+        while(!_quit) {
+            pollfd listening{.fd = _fd, .events = POLLIN, .revents = 0};
+            if(::poll(&listening, 1, 10) != 1) {
+                continue;
+            }
+            int const client = ::accept(_fd, nullptr, nullptr);
+            int const server = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            sockaddr_in const addr = localAddress(_serverPort);
+            if(::connect(server, reinterpret_cast<sockaddr const *>(&addr), sizeof(addr)) == 0) {
+                relay(client, server);
+            }
+            ::close(client);
+            ::close(server);
+        }
+    }
+
+    void relay(int client, int server) {
+        while(!_quit) {
+            if(auto const how = _break.exchange(Break::NONE); how != Break::NONE) {
+                if(how == Break::RESET) {
+                    linger const discard{.l_onoff = 1, .l_linger = 0};
+                    ::setsockopt(client, SOL_SOCKET, SO_LINGER, &discard, sizeof(discard));
+                    ::setsockopt(server, SOL_SOCKET, SO_LINGER, &discard, sizeof(discard));
+                }
+                return;
+            }
+            std::array<pollfd, 2> fds{pollfd{.fd = client, .events = POLLIN, .revents = 0}, pollfd{.fd = server, .events = POLLIN, .revents = 0}};
+            if(::poll(fds.data(), fds.size(), 10) < 1) {
+                continue;
+            }
+            if((fds[0].revents != 0 && !pass(client, server)) || (fds[1].revents != 0 && !pass(server, client))) {
+                return;
+            }
+        }
+    }
+
+    uint16_t _serverPort;
+    int _fd;
+    uint16_t _port{};
+    std::atomic<Break> _break{Break::NONE};
+    std::atomic<bool> _quit{};
+    std::thread _thread;
+};
