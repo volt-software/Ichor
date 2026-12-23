@@ -2,6 +2,8 @@
 
 #include <ichor/Assert.h>
 #include <ichor/DependencyManager.h>
+#include "SilentPeer.h"
+#include <ichor/PropertyAccess.h>
 #include <ichor/services/network/tcp/TcpConnectionService.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/ScopeGuard.h>
@@ -138,6 +140,11 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::TcpConnectionServi
         // NOLINTNEXTLINE(hicpp-signed-bitwise,bugprone-signed-bitwise): fcntl defines its flags as int
         ::fcntl(_socket, F_SETFL, flags & ~O_NONBLOCK);
         ICHOR_LOG_DEBUG(_logger, "[{}] Starting TCP connection for {}:{}", AdvancedService<TcpConnectionService>::getServiceId(), ip, ::ntohs(address.sin_port));
+    }
+
+    auto const *idleTimeout = findProperty<uint64_t>(AdvancedService<TcpConnectionService>::getProperties(), "IdleTimeoutMs");
+    if(!Detail::detectSilentPeer(_socket, idleTimeout != nullptr ? *idleTimeout : 300'000)) {
+        ICHOR_LOG_WARN(_logger, "[{}] Couldn't make the socket detect a silent peer: errno = {}", AdvancedService<TcpConnectionService>::getServiceId(), errno);
     }
 
     _timer = _timerFactory->createTimer();

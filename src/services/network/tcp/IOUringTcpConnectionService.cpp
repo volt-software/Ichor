@@ -1,5 +1,7 @@
 #include <ichor/DependencyManager.h>
 #include <ichor/event_queues/IIOUringQueue.h>
+#include "SilentPeer.h"
+#include <ichor/PropertyAccess.h>
 #include <ichor/services/network/tcp/IOUringTcpConnectionService.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <arpa/inet.h>
@@ -201,6 +203,11 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTcpConnecti
         }
 
         ICHOR_LOG_TRACE(_logger, "[{}] Starting TCP connection for {}:{}", AdvancedService<IOUringTcpConnectionService>::getServiceId(), Ichor::v1::any_cast<std::string const &>(addrIt->second), Ichor::v1::any_cast<uint16_t>(portIt->second));
+    }
+
+    auto const *idleTimeout = findProperty<uint64_t>(AdvancedService<IOUringTcpConnectionService>::getProperties(), "IdleTimeoutMs");
+    if(!Detail::detectSilentPeer(_socket, idleTimeout != nullptr ? *idleTimeout : 300'000)) {
+        ICHOR_LOG_WARN(_logger, "[{}] Couldn't make the socket detect a silent peer: errno = {}", AdvancedService<IOUringTcpConnectionService>::getServiceId(), errno);
     }
 
     bool armedMultishot{};

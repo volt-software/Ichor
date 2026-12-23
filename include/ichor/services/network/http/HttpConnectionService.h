@@ -24,6 +24,7 @@ namespace Ichor::v1 {
      * - "RootCA" std::string - If ConnectOverSsl is true and this property is set, trust the given RootCA (default: not set)
      * - "TryConnectIntervalMs" uint64_t - with which interval in milliseconds to try (re)connecting (default: 100 ms)
      * - "TimeoutMs" uint64_t - with which interval in milliseconds to timeout for (re)connecting, after which the service stops itself (default: 10'000 ms)
+     * - "IdleTimeoutMs" uint64_t - After how long a server that went silent is noticed, see TcpConnectionService (default: 300'000 ms)
      * - "Debug" bool - Enable verbose logging of requests and responses (default: false)
      */
     class HttpConnectionService final : public IHttpConnectionService, public AdvancedService<HttpConnectionService> {

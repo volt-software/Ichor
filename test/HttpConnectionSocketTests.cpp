@@ -1,6 +1,7 @@
 // HttpConnectionService over real sockets, with a raw socket as server: what depends on when its responses arrive.
 #include "Common.h"
 #include "Support/LateServer.h"
+#include "Support/TcpRelay.h"
 #include <atomic>
 #include <functional>
 #include <ichor/event_queues/PriorityQueue.h>
@@ -78,7 +79,7 @@ namespace {
     }
 
     /// \param quitWhen when to quit
-    void sendRequests(uint16_t port, Outcome &outcome, uint32_t requests, std::function<bool()> const &quitWhen, bool again = false) {
+    void sendRequests(uint16_t port, Outcome &outcome, uint32_t requests, std::function<bool()> const &quitWhen, bool again = false, uint64_t idleTimeoutMs = 300'000) {
         REQUIRE(port != 0);
 #ifdef TEST_URING
         auto queue = std::make_unique<IOUringQueue>(500, 100'000'000);
@@ -98,7 +99,7 @@ namespace {
             dm.createServiceManager<TimerFactoryFactory>();
             dm.createServiceManager<ClientFactory<CONNIMPL<IClientConnectionService>, IClientConnectionService>, IClientFactory<IClientConnectionService>>();
             dm.createServiceManager<ClientFactory<HttpConnectionService, IHttpConnectionService>, IClientFactory<IHttpConnectionService>>();
-            dm.createServiceManager<RequestingService>(RequestingService::Config{.outcome = &outcome, .requests = requests, .again = again}, Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(port)}});
+            dm.createServiceManager<RequestingService>(RequestingService::Config{.outcome = &outcome, .requests = requests, .again = again}, Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(port)}, {"IdleTimeoutMs", Ichor::v1::make_any<uint64_t>(idleTimeoutMs)}});
             queue->start(CaptureSigInt);
         });
 
@@ -213,6 +214,57 @@ TEST_CASE("HttpConnectionSocketTests: a service requiring a connection gets a ne
 }
 
 #ifdef __linux__
+TEST_CASE("HttpConnectionSocketTests: a connection that goes silent is replaced") {
+    if(!isSupported()) {
+        SKIP("pushing events from other threads requires kernel 5.18");
+    }
+    Outcome outcome{};
+    std::atomic<uint32_t> requests{};
+    std::chrono::milliseconds firstDelay{};
+    LateServer const server{[&](std::string_view) {
+        return LateServer::Reply{.data = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi", .delay = requests++ == 0 ? firstDelay : 0ms};
+    }};
+    TcpRelay relay{server.port()};
+    REQUIRE(relay.port() != 0);
+    bool broken{};
+
+    SECTION("while it isn't used") {
+        tl::optional<std::chrono::steady_clock::time_point> answered{};
+        sendRequests(relay.port(), outcome, 1, [&]() {
+            if(!answered && outcome.succeeded == 1) {
+                answered = std::chrono::steady_clock::now();
+            }
+            // It stays when it isn't used but still works
+            if(answered && !broken && std::chrono::steady_clock::now() - *answered > 3s) {
+                REQUIRE(outcome.succeeded == 1);
+                relay.breakConnection(TcpRelay::Break::SILENCE);
+                broken = true;
+            }
+            return outcome.succeeded == 2;
+        }, true, 1'000);
+        REQUIRE(outcome.failed == 0);
+    }
+
+    SECTION("while waiting for a response") {
+        firstDelay = 200ms;
+        sendRequests(relay.port(), outcome, 1, [&]() {
+            if(!broken && server.isLate()) {
+                relay.breakConnection(TcpRelay::Break::SILENCE);
+                broken = true;
+            }
+            return outcome.succeeded == 1;
+        }, true, 1'000);
+        REQUIRE(outcome.failed == 1);
+    }
+
+    SECTION("before sending a request") {
+        relay.breakConnection(TcpRelay::Break::SILENCE_WITH_ANSWER);
+        // One that succeeds and one that fails, and then two over the new connection
+        sendRequests(relay.port(), outcome, 2, [&]() { return outcome.succeeded == 3; }, true, 1'000);
+        REQUIRE(outcome.failed == 1);
+    }
+}
+
 TEST_CASE("HttpConnectionSocketTests: connecting to a host that doesn't answer doesn't block the queue") {
     if(!isSupported()) {
         SKIP("pushing events from other threads requires kernel 5.18");

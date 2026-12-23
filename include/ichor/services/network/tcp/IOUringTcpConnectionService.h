@@ -26,6 +26,8 @@ namespace Ichor::v1 {
      * - "RecvBufferSize" size_t - Size of receive buffer (default 2048, only if kernel version is < 6.0.0)
      * - "TimeoutSendUs" int64_t - Timeout in microseconds for send calls (default 250'000)
      * - "TimeoutRecvUs" int64_t - Timeout in microseconds for recv calls (default 250'000)
+     * - "IdleTimeoutMs" uint64_t - The connection is lost if nothing arrives from the peer for this long, not even its operating system answering
+     *   that it is still there. Also if it doesn't accept data for this long. 0 to never notice that (default 300'000, at least about 2'000)
      * - "BufferEntries" uint32_t - If kernel supports multishot, how many buffers to create for recv (default 8)
      * - "BufferEntrySize" uint32_t - If kernel supports multishot, how big one entry is for the allocated buffers (default 16'384)
      */

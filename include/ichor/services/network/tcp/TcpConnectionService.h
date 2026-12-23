@@ -22,6 +22,8 @@ namespace Ichor::v1 {
      * - "Socket" int - An existing socket to manage (required if Address/Port are not present)
      * - "Priority" uint64_t - Which priority to use for inserted events (default INTERNAL_EVENT_PRIORITY)
      * - "TimeoutSendUs" int64_t - Timeout in microseconds for send calls (default 250'000)
+     * - "IdleTimeoutMs" uint64_t - The connection is lost if nothing arrives from the peer for this long, not even its operating system answering
+     *   that it is still there. Also if it doesn't accept data for this long. 0 to never notice that (default 300'000, at least about 2'000)
      */
     template <typename InterfaceT> requires DerivedAny<InterfaceT, IConnectionService, IHostConnectionService, IClientConnectionService>
     class TcpConnectionService final : public InterfaceT, public AdvancedService<TcpConnectionService<InterfaceT>> {
