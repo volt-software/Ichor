@@ -1028,12 +1028,15 @@ namespace Ichor::v1::Detail {
     }
 
     bool IOUringQueueBase::shouldEnterKernel() const noexcept {
-        if(_submitSoon || _eventsSinceSubmit >= MAX_EVENTS_BETWEEN_SUBMITS || kernelHasCompletions()) {
+        if(_submitSoon || kernelHasCompletions()) {
             return true;
         }
         // Without the flag there is no way to know whether there are completions to get
         bool const mustPoll = (_eventQueuePtr->flags & IORING_SETUP_TASKRUN_FLAG) == 0;
-        return (mustPoll || io_uring_sq_ready(_eventQueuePtr) > 0) && std::chrono::steady_clock::now() - _lastSubmit >= MAX_TIME_BETWEEN_SUBMITS;
+        if(!mustPoll && io_uring_sq_ready(_eventQueuePtr) == 0) {
+            return false;
+        }
+        return _eventsSinceSubmit >= MAX_EVENTS_BETWEEN_SUBMITS || std::chrono::steady_clock::now() - _lastSubmit >= MAX_TIME_BETWEEN_SUBMITS;
     }
 
     bool IOUringQueueBase::hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
