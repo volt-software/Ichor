@@ -96,6 +96,7 @@ namespace {
 
         io_uring_sqe* getSqeWithData(IService *self, RelativeDeadline, UringCallback fun) noexcept final { return getSqeWithData(self->getServiceId(), std::move(fun)); }
         io_uring_sqe* getSqeWithData(ServiceIdType serviceId, RelativeDeadline, UringCallback fun) noexcept final { return getSqeWithData(serviceId, std::move(fun)); }
+        void setRequestDeadline(uint64_t, RelativeDeadline) noexcept final {}
         io_uring_sqe* getSqeWithImmediateCallback(ServiceIdType serviceId, UringCallback fun) noexcept final { return _queue.getSqeWithImmediateCallback(serviceId, std::move(fun)); }
 
         [[nodiscard]] v1::NeverNull<io_uring*> getRing() noexcept final { return _queue.getRing(); }

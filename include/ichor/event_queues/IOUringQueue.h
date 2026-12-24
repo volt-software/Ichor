@@ -81,6 +81,8 @@ namespace Ichor {
             io_uring_sqe* getSqeWithData(ServiceIdType serviceId, RelativeDeadline deadline, UringCallback fun) noexcept final;
             io_uring_sqe* getSqeWithImmediateCallback(ServiceIdType serviceId, UringCallback fun) noexcept final;
 
+            void setRequestDeadline(uint64_t userData, RelativeDeadline deadline) noexcept final;
+
             void submitIfNeeded() final;
             void forceSubmit() final;
             void submitAndWait(uint32_t waitNr) final;

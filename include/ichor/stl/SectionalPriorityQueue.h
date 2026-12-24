@@ -58,6 +58,15 @@ namespace Ichor::v1 {
             return t;
         }
 
+        /// Calls fn for every element, which can change how it is ordered. Takes linear time.
+        template <typename Fn>
+        constexpr void update(Fn &&fn) {
+            for(auto &t : c) {
+                fn(t);
+            }
+            std::make_heap(c.begin(), c.end(), comp);
+        }
+
         constexpr void reserve(typename std::vector<T>::size_type size) {
             c.reserve(size);
         }

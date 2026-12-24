@@ -78,6 +78,10 @@ namespace Ichor {
         /// Calls fun as soon as the queue sees a completion, before events that are more urgent. Only for a little bookkeeping, such as pushing an
         /// event with a deadline: anything else keeps those events waiting.
         virtual io_uring_sqe* getSqeWithImmediateCallback(ServiceIdType serviceId, UringCallback fun) noexcept = 0;
+        /// Changes the deadline of a request made with getSqeWithData(), also for completions that already wait to be handled if that makes them
+        /// more urgent. They are still handled in the order they happened. Takes longer with more completions waiting.
+        /// \param userData user_data of the entry. The last completion of the request can't have been handled yet.
+        virtual void setRequestDeadline(uint64_t userData, RelativeDeadline deadline) noexcept = 0;
         [[nodiscard]] virtual v1::Version getKernelVersion() const noexcept = 0;
         ///
         /// \param entries no. of entries in the to-be-created buffer. Cannot be 0, cannot be larger than 32768 and has to be a power of two

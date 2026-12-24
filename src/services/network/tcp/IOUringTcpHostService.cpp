@@ -138,6 +138,10 @@ Ichor::Task<tl::expected<void, Ichor::StartError>> Ichor::v1::IOUringTcpHostServ
 Ichor::Task<void> Ichor::v1::IOUringTcpHostService::stop() {
     _quit = true;
     INTERNAL_IO_DEBUG("quit");
+    if(_acceptRequest != 0) {
+        // Waited for below, which has nothing to do with how urgent new connections were
+        _q->setRequestDeadline(_acceptRequest, INTERNAL_DEPENDENCY_DEADLINE);
+    }
 
     if(_socket >= 0) {
         if(_q->getKernelVersion() >= Version{.major=5, .minor=19, .patch=0}) {
@@ -214,10 +218,8 @@ void Ichor::v1::IOUringTcpHostService::setDeadline(RelativeDeadline deadline) {
         return;
     }
     _deadline = deadline;
-    // Requests keep the deadline that they were made with. An accept that isn't multishot is made again after every completion.
-    if(_acceptRequest != 0 && !_quit && _q->getKernelVersion() >= Version{.major=5, .minor=19, .patch=0}) {
-        auto *sqe = _q->getSqeWithImmediateCallback(getServiceId(), [](io_uring_cqe *) {});
-        io_uring_prep_cancel64(sqe, _acceptRequest, 0);
+    if(_acceptRequest != 0 && !_quit) {
+        _q->setRequestDeadline(_acceptRequest, _deadline);
     }
 }
 
@@ -254,12 +256,6 @@ Ichor::UringCallback Ichor::v1::IOUringTcpHostService::createAcceptHandler() noe
             if(isLast) {
                 _quitEvt.set();
             }
-            return;
-        }
-
-        if(cqe->res == -ECANCELED) {
-            // By setDeadline()
-            armAccept();
             return;
         }
 

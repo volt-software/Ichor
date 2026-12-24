@@ -1520,6 +1520,47 @@ TEST_CASE("QueueTests: requests inherit the deadline of what made them") {
     REQUIRE(handled == expected);
 }
 
+TEST_CASE("QueueTests: changing the deadline of a request") {
+    std::string handled{};
+    onIOUringQueue(100ms, [&](IOUringQueue &queue) {
+        auto const now = std::chrono::steady_clock::now();
+        auto const push = [&](RelativeDeadline deadline, char name) {
+            queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, Deadline::after(now, deadline), [&handled, name]() { handled += name; });
+        };
+        // Completes more than once
+        static __kernel_timespec ts{.tv_sec = 0, .tv_nsec = 1'000'000};
+        auto *multishot = queue.getSqeWithData(ServiceIdType{0}, 1min, [&](io_uring_cqe *cqe) {
+            // In the order that they happened: the last one is the only one without IORING_CQE_F_MORE
+            handled += (cqe->flags & IORING_CQE_F_MORE) == IORING_CQE_F_MORE ? 'm' : 'l';
+        });
+        io_uring_prep_timeout(multishot, &ts, 3, IORING_TIMEOUT_MULTISHOT);
+        auto const multishotData = multishot->user_data;
+        auto *other = queue.getSqeWithData(ServiceIdType{0}, 1min, [&](io_uring_cqe *) { handled += 'o'; });
+        io_uring_prep_nop(other);
+        auto *later = queue.getSqeWithData(ServiceIdType{0}, 1s, [&](io_uring_cqe *) { handled += 'L'; });
+        io_uring_prep_nop(later);
+        // Before it completes
+        queue.setRequestDeadline(later->user_data, 40s);
+        queue.forceSubmit();
+
+        push(20s, '2');
+        push(30s, '3');
+        push(50s, '5');
+        // The queue takes the completions in between these, but has more urgent things to do
+        for(int i = 0; i < 5; i++) {
+            queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1s, []() { std::this_thread::sleep_for(3ms); });
+        }
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10s, [&, multishotData]() {
+            handled += '1';
+            // While its completions already wait
+            queue.setRequestDeadline(multishotData, 15s);
+        });
+        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 10min);
+    });
+
+    REQUIRE(handled == "1mml23L5o");
+}
+
 TEST_CASE("QueueTests: the IOUringQueue releases completions that aren't handled anymore when it stops") {
     constexpr int REQUESTS = 5;
     auto const captured = std::make_shared<int>(0);

@@ -911,6 +911,22 @@ namespace Ichor::v1::Detail {
         return getSqeFor(serviceId, tl::nullopt, std::move(fun));
     }
 
+    void IOUringQueueBase::setRequestDeadline(uint64_t userData, RelativeDeadline deadline) noexcept {
+        auto *request = reinterpret_cast<UringResponseEvent*>(userData);
+        ICHOR_ASSERT(request != nullptr && request->fun, "setRequestDeadline() for a request that doesn't exist (anymore)");
+        ICHOR_ASSERT(request->completionDeadline, "setRequestDeadline() for a request with an immediate callback");
+        request->completionDeadline = CompletionDeadline::afterCompletion(deadline);
+
+        // Never later than those that still have to happen, which keeps them in order
+        auto const latest = Deadline::fromNow(deadline);
+        _completions.update([request, &latest](std::chrono::steady_clock::time_point &at, Completion &completion) {
+            if(completion.request == request && at > latest.at) {
+                at = latest.at;
+                completion.deadline = latest;
+            }
+        });
+    }
+
     void IOUringQueueBase::submitIfNeeded() {
         auto space = io_uring_sq_space_left(_eventQueuePtr);
         if(space == 0) {

@@ -718,16 +718,68 @@ TEST_CASE("TcpTests_uring: received data has the deadline of the connection") {
                 return;
             }
             conn->first->setDeadline(20s);
-            // A receive that was already waiting keeps its deadline if it can't be cancelled
-            send("0");
-            afterAWhile(30s, [&]() { checkOrder(); });
+            // Also for the receive that was already waiting
+            checkOrder();
         });
         queue->start(CaptureSigInt);
     });
     t.join();
     ::close(sockets[1]);
 
-    REQUIRE(order == (changed ? "01r2" : "1r2"));
+    REQUIRE(order == "1r2");
+}
+
+TEST_CASE("TcpTests_uring: stopping doesn't wait for the deadline of a connection or host") {
+    auto version = Ichor::v1::kernelVersion();
+    REQUIRE(version);
+    if(version < v1::Version{.major=5, .minor=18, .patch=0}) {
+        SKIP("Kernel version too old to run test.");
+    }
+    bool const oldKernel = GENERATE(false, true);
+    INFO("old kernel " << oldKernel);
+
+    std::array<int, 2> sockets{};
+    REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()) == 0);
+    auto const port = freeTcpPort();
+    bool started{};
+    bool stopped{};
+    std::thread t([&]() {
+        auto queue = std::make_unique<QIMPL>(500, 1'000'000, oldKernel ? v1::Version{.major=5, .minor=18, .patch=0} : tl::optional<v1::Version>{});
+        REQUIRE(queue->createEventLoop());
+        auto &dm = queue->getManager();
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
+        dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_WARN)}});
+        auto const connId = dm.createServiceManager<CONNIMPL<IConnectionService>, IConnectionService>(Properties{{"Socket", Ichor::v1::make_any<int>(sockets[0])},
+            {"Deadline", Ichor::v1::make_any<RelativeDeadline>(1min)}})->getServiceId();
+        auto const hostId = dm.createServiceManager<HOSTIMPL, IHostService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(port)},
+            {"Deadline", Ichor::v1::make_any<RelativeDeadline>(1min)}})->getServiceId();
+
+        // Always something to do that is more urgent than what they receive
+        std::chrono::steady_clock::time_point start{};
+        std::function<void()> const busy = [&]() {
+            stopped = !dm.getIService(connId) && !dm.getIService(hostId);
+            if(stopped || std::chrono::steady_clock::now() - start > 5s) {
+                queue->pushEvent<QuitEvent>(ServiceIdType{0});
+                return;
+            }
+            std::this_thread::sleep_for(50us);
+            queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1s, [&]() { busy(); });
+        };
+        queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1s, [&]() {
+            started = !dm.getStartedServices<IConnectionService>().empty() && !dm.getStartedServices<IHostService>().empty();
+            start = std::chrono::steady_clock::now();
+            queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, connId, true);
+            queue->pushEvent<StopServiceEvent>(ServiceIdType{0}, hostId, true);
+            busy();
+        });
+        queue->start(CaptureSigInt);
+    });
+    t.join();
+    ::close(sockets[1]);
+
+    REQUIRE(started);
+    REQUIRE(stopped);
 }
 
 TEST_CASE("TcpTests_uring: receiving more than fits in the buffers while busy") {

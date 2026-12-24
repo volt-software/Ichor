@@ -220,6 +220,10 @@ template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1:
 Ichor::Task<void> Ichor::v1::IOUringTcpConnectionService<InterfaceT>::stop() {
     _quit = true;
     INTERNAL_IO_DEBUG("quit");
+    if(_recvRequest != 0) {
+        // Waited for below, which has nothing to do with how urgent received data was
+        _q->setRequestDeadline(_recvRequest, INTERNAL_DEPENDENCY_DEADLINE);
+    }
 
     if(_socket >= 0) {
         if(_q->getKernelVersion() >= Version{.major=5, .minor=19, .patch=0}) {
@@ -327,9 +331,9 @@ Ichor::UringCallback Ichor::v1::IOUringTcpConnectionService<InterfaceT>::createR
             return;
         }
 
-        // Ended by setDeadline(), or everything that was received waited to be handled at the same time. The latter has been handled by now, as
-        // completions of a request are handled in order, so there are buffers again.
-        if(_buffer && (cqe->res == -ECANCELED || cqe->res == -ENOBUFS)) {
+        // Everything that was received waited to be handled at the same time. That has been handled by now, as completions of a request are
+        // handled in order, so there are buffers again.
+        if(_buffer && cqe->res == -ENOBUFS) {
             armRecv();
             return;
         }
@@ -483,10 +487,8 @@ void Ichor::v1::IOUringTcpConnectionService<InterfaceT>::setDeadline(RelativeDea
         return;
     }
     _deadline = deadline;
-    // Requests keep the deadline that they were made with. A recv without provided buffers is made again after every completion.
-    if(_buffer && _recvRequest != 0 && !_quit) {
-        auto *sqe = _q->getSqeWithImmediateCallback(this->getServiceId(), [](io_uring_cqe *) {});
-        io_uring_prep_cancel64(sqe, _recvRequest, 0);
+    if(_recvRequest != 0 && !_quit) {
+        _q->setRequestDeadline(_recvRequest, _deadline);
     }
 }
 

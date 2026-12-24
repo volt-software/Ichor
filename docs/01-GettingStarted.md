@@ -599,6 +599,7 @@ The `IOUringQueue` handles completed requests by deadline as well, in between th
 
 * A request made with `getSqeWithData(service, callback)` inherits the deadline of the event that made it, so a coroutine that waits for I/O keeps its place. If it completes after that deadline, it is due the relative deadline of the event after completing.
 * `getSqeWithData(service, relativeDeadline, callback)` counts from when the request completes. Use it for requests that complete more than once or that wait for something from outside. The TCP services use it with their `"Deadline"` property to accept connections and receive data.
+* `setRequestDeadline(sqe->user_data, relativeDeadline)` changes it afterwards, also for completions that already wait to be handled. The TCP services do this in `setDeadline()` and when they stop.
 * `getSqeWithImmediateCallback(serviceId, callback)` doesn't wait for more urgent events. Only use it for a little bookkeeping: the timers use it to push an event with their own deadline.
 
 While it is busy, it submits requests together: after at most 16 events, or after the first event that ends more than 50 µs since the last time.
