@@ -1,4 +1,6 @@
 #include <ichor/DependencyManager.h>
+#include <algorithm>
+#include <iterator>
 
 // Getting services from what they are to what they should be, see Lifecycle.h and docs/10-ServiceLifecycle.md
 
@@ -361,6 +363,7 @@ void Ichor::DependencyManager::quitServices() {
         return;
     }
     _quitEventReceived = true;
+    _lastQuitProgress = std::chrono::steady_clock::now();
 
     for(auto const &[key, svc] : _services) {
         // INSTALLED in a transition: its start() or stop() is done, but that still has to be handled
@@ -371,7 +374,7 @@ void Ichor::DependencyManager::quitServices() {
         group.ids.push_back(svc->serviceId());
         group.notStopped++;
     }
-    quitNextServices();
+    quitNextServices(false);
 
     // Nothing that others wait for has to happen anymore
     std::vector<ServiceIdType> waitedFor{};
@@ -385,22 +388,44 @@ void Ichor::DependencyManager::quitServices() {
     }
 }
 
-void Ichor::DependencyManager::quitNextServices() {
+void Ichor::DependencyManager::quitNextServices(bool stalled) {
     // Only the order of the deadlines matters here. Leaving it to the queue isn't enough: a stop() can take longer than the time in between them.
-    while(!_quitGroups.empty() && _quitGroups.begin()->second.notStopped == 0) {
-        _quitGroups.erase(_quitGroups.begin());
+    auto next = _quitGroups.begin();
+    while(next != _quitGroups.end() && (next->second.notStopped == 0 || (stalled && next->second.asked))) {
+        next = next->second.notStopped == 0 ? _quitGroups.erase(next) : std::next(next);
     }
-    if(_quitGroups.empty() || _quitGroups.begin()->second.asked) {
+    if(next == _quitGroups.end() || next->second.asked) {
         return;
     }
 
-    auto &[deadline, group] = *_quitGroups.begin();
+    auto &[deadline, group] = *next;
     group.asked = true;
     for(auto const svcId : group.ids) {
         if(auto const svcIt = _services.find(svcId); svcIt != _services.end()) {
             markDirty(*svcIt->second, deadline);
         }
     }
+}
+
+void Ichor::DependencyManager::continueStalledQuit() {
+    auto const now = std::chrono::steady_clock::now();
+    if(now - _lastQuitProgress < QUIT_STALL_TIMEOUT) {
+        return;
+    }
+    _lastQuitProgress = now;
+    if(std::ranges::all_of(_quitGroups, [](auto const &group) { return group.second.asked; })) {
+        return;
+    }
+
+    for(auto const &[deadline, group] : _quitGroups) {
+        for(auto const svcId : group.ids) {
+            auto const svcIt = _services.find(svcId);
+            if(group.asked && svcIt != _services.end() && svcIt->second->getServiceState() != ServiceState::INSTALLED) {
+                ICHOR_LOG_WARN(_logger, "service {}:{} is still {} while quitting, asking services with a later deadline to stop as well", svcId, svcIt->second->implementationName(), svcIt->second->getServiceState());
+            }
+        }
+    }
+    quitNextServices(true);
 }
 
 void Ichor::DependencyManager::countStopped(ILifecycleManager const &svc) {
@@ -412,7 +437,8 @@ void Ichor::DependencyManager::countStopped(ILifecycleManager const &svc) {
     auto const group = _quitGroups.find(quitDeadlineOf(svc));
     ICHOR_ASSERT(group != _quitGroups.end() && group->second.notStopped > 0, "service {}:{} stopped while quitting but wasn't running", svc.serviceId(), svc.implementationName());
     group->second.notStopped--;
-    quitNextServices();
+    _lastQuitProgress = std::chrono::steady_clock::now();
+    quitNextServices(false);
 }
 
 void Ichor::DependencyManager::finishStateWaiters(ServiceIdType svcId, bool started, tl::optional<WaitError> error) {

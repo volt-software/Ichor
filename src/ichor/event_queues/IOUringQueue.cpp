@@ -725,6 +725,7 @@ namespace Ichor::v1::Detail {
                 takeCrossThreadEvents();
             }
             shouldAddQuitEvent();
+            continueQuit();
 
             // One at a time: something more urgent can have come in while handling it
             if(_completions.goesBefore(_events.byDeadline())) {

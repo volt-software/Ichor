@@ -41,6 +41,10 @@ namespace Ichor {
         _dm.stop();
     }
 
+    void BaseEventQueue::continueQuit() {
+        _dm.continueQuit();
+    }
+
     void BaseEventQueue::addInternalServiceManager(std::unique_ptr<ILifecycleManager> svc) {
         _dm.addInternalServiceManager(std::move(svc));
     }

@@ -1137,8 +1137,17 @@ namespace Ichor {
         void forgetDependenciesOfRemovedService(ILifecycleManager &svc, RelativeDeadline deadline);
         /// Every service should be removed from now on
         void quitServices();
-        /// Asks the services with the earliest deadline that haven't been asked yet to stop, once all those with an earlier one have stopped
-        void quitNextServices();
+        /// Asks the services with the earliest deadline that haven't been asked yet to stop, once all those with an earlier one have stopped.
+        /// Doesn't wait for the latter if stalled.
+        void quitNextServices(bool stalled);
+        /// Called regularly by the queue, also when there are no events. A stop() can wait for something that only a service with a later deadline
+        /// does when it stops, which would otherwise never be asked to.
+        void continueQuit() {
+            if(!_quitGroups.empty()) [[unlikely]] {
+                continueStalledQuit();
+            }
+        }
+        void continueStalledQuit();
         /// svc doesn't count as started anymore: its start() failed or its stop() is done
         void countStopped(ILifecycleManager const &svc);
         /// See waitForServiceStarted() and waitForServiceStopped()
@@ -1298,6 +1307,9 @@ namespace Ichor {
             bool asked{};
         };
         std::map<RelativeDeadline, QuitGroup> _quitGroups{}; // those that haven't stopped yet
+        /// How long nothing has to have stopped before services with a later deadline are asked to stop as well
+        static constexpr std::chrono::seconds QUIT_STALL_TIMEOUT{1};
+        std::chrono::steady_clock::time_point _lastQuitProgress{};
         uint64_t _servicesNotInstalled{}; // starting, running or stopping, without the internal ones
         IEventQueue &_eventQueue;
         IFrameworkLogger *_logger{};

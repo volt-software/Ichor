@@ -124,6 +124,8 @@ namespace Ichor {
         void startDm();
         void processEvent(std::unique_ptr<Event> &evt);
         void stopDm();
+        /// Has to be called at least every second or so while running, also without events
+        void continueQuit();
         /// Whether there is something to handle that is due before at, or that the event loop has to look at to know. Queues that share _events with
         /// other threads or that have more than _events have to override this.
         [[nodiscard]] virtual bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept;

@@ -76,7 +76,13 @@ They return an error if it won't happen: its `start()` failed (`START_FAILED`), 
 
 A QuitEvent makes every service one that should be removed. Services with a later deadline are asked once all services with an earlier one have stopped, unless something they require stops earlier. With such a deadline a logger can stay around for services that don't depend on it. Deadlines up to INTERNAL_DEPENDENCY_DEADLINE count as the same. Nothing is started anymore. The event loop ends when all services have stopped and all coroutines have finished.
 
-A service can use what it requires until it has stopped, its timers included: they keep expiring and it can still create new ones, also in `stop()`. Quitting therefore takes as long as the longest wait of a coroutine. End a long one in `onStopRequested()`, and give waits for something outside of the program a timeout: a server that never answers otherwise keeps it from quitting.
+Because of that order, a `stop()` shouldn't wait for something that a service with a later deadline only does when it stops: that service hasn't been asked to stop yet. To not wait forever, the services with the next deadline are asked anyway when no service has stopped for a second, and the framework logger gets a warning with the services that are still stopping. This is the same for all queues. It means that:
+
+* Every such wait makes quitting take at least a second longer. Give both services the same deadline, or let the later one require the one that waits, which makes it stop first.
+* The order isn't guaranteed for a service that takes longer than a second to stop.
+* Waiting in `stop()` for a service that it requires to stop never ends, as that one waits until it isn't used anymore.
+
+A service can use what it requires until it has stopped, its timers included: they keep expiring and it can still create new ones, also in `stop()`. Quitting therefore takes as long as the longest wait of a coroutine. End a long one in `onStopRequested()`, and give waits for something outside of the program a timeout: a server that never answers otherwise keeps it from quitting. With the exception of ctrl+c: a queue that captures it gives up after its quit timeout, 5 seconds by default, and then destroys services that are still stopping and coroutines that are still waiting.
 
 If the callback given to `setCallbackAsync()` takes longer than the interval of its timer, its runs overlap. Once the service has to stop, a run is skipped when the previous one isn't done yet, as there would otherwise always be a coroutine left to wait for.
 

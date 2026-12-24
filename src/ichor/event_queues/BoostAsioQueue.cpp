@@ -159,6 +159,7 @@ bool Ichor::BoostAsioQueue::start(bool captureSigInt) {
             t.expires_after(std::chrono::milliseconds(10));
             t.async_wait(yield);
             shouldAddQuitEvent();
+            continueQuit();
         }
         fmt::println("quitting boost");
     }ASIO_SPAWN_COMPLETION_TOKEN);

@@ -197,6 +197,8 @@ void Ichor::DependencyManager::stop() {
             continue;
         }
 
+        // stop() is only for services that aren't used by others anymore. There is no time to ask those.
+        [[maybe_unused]] bool const uninjected = manager->setUninjected();
         auto stopGen = manager->stop();
         auto _ = stopGen.begin();
     }

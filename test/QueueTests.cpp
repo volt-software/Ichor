@@ -936,6 +936,120 @@ TEST_CASE("QueueTests: event handlers keep the deadline of the event they handle
     });
 }
 
+namespace {
+    /// Its stop() waits for another service
+    struct WaitingToStopService final : public AdvancedService<WaitingToStopService> {
+        struct Config final {
+            AsyncManualResetEvent *evt{};
+            std::vector<std::string_view> *stopped{};
+        };
+        WaitingToStopService(DependencyRegister &, Properties props, Config config) : AdvancedService(std::move(props)), _config(config) {}
+        ~WaitingToStopService() final = default;
+        Task<void> stop() final {
+            co_await *_config.evt;
+            _config.stopped->push_back("waiting");
+            co_return;
+        }
+        Config _config;
+    };
+
+    struct StopsLaterService final : public AdvancedService<StopsLaterService> {
+        struct Config final {
+            AsyncManualResetEvent *evt{};
+            std::vector<std::string_view> *stopped{};
+        };
+        StopsLaterService(DependencyRegister &, Properties props, Config config) : AdvancedService(std::move(props)), _config(config) {}
+        ~StopsLaterService() final = default;
+        Task<void> stop() final {
+            _config.stopped->push_back("later");
+            if(_config.evt != nullptr) {
+                _config.evt->set();
+            }
+            co_return;
+        }
+        Config _config;
+    };
+}
+
+TEST_CASE("QueueTests: quitting continues when a service waits for one with a later deadline") {
+    forEveryQueue([](IEventQueue &queue) {
+        AsyncManualResetEvent evt{};
+        std::vector<std::string_view> stopped{};
+        auto &dm = queue.getManager();
+        dm.createServiceManager<WaitingToStopService>(WaitingToStopService::Config{.evt = &evt, .stopped = &stopped});
+        dm.createServiceManager<StopsLaterService>(StopsLaterService::Config{.evt = &evt, .stopped = &stopped}, Properties{}, DEFAULT_DEADLINE * 2);
+        queue.pushEvent<QuitEvent>(ServiceIdType{0});
+        // Fails instead of hanging. There is nothing to handle until then, which shouldn't keep it from quitting either.
+        std::atomic<bool> done{};
+        std::atomic<bool> gaveUp{};
+        std::thread watchdog([&]() {
+            auto const start = std::chrono::steady_clock::now();
+            while(!done && std::chrono::steady_clock::now() - start < 10s) {
+                std::this_thread::sleep_for(1ms);
+            }
+            if(!done) {
+                gaveUp = true;
+                queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() { evt.set(); });
+            }
+        });
+        runQueue(queue);
+        done = true;
+        watchdog.join();
+
+        REQUIRE_FALSE(gaveUp);
+        REQUIRE(stopped == std::vector<std::string_view>{"later", "waiting"});
+    });
+}
+
+TEST_CASE("QueueTests: giving up on services after a signal still stops the others") {
+    // Never set nor destroyed, neither is allowed after giving up on the coroutine that waits for it
+    static auto *evt = new AsyncManualResetEvent();
+    std::vector<std::string_view> stopped{};
+    ScopeGuard const reset{[]() noexcept { Ichor::v1::Detail::sigintQuit = false; }};
+    auto const check = [&](IEventQueue &queue) {
+        stopped.clear();
+        auto &dm = queue.getManager();
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<WaitingToStopService>(WaitingToStopService::Config{.evt = evt, .stopped = &stopped});
+        dm.createServiceManager<StopsLaterService>(StopsLaterService::Config{.evt = nullptr, .stopped = &stopped}, Properties{}, DEFAULT_DEADLINE * 2);
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1s, []() { Ichor::v1::Detail::sigintQuit = true; });
+        runQueue(queue);
+        Ichor::v1::Detail::sigintQuit = false;
+        REQUIRE(stopped == std::vector<std::string_view>{"later"});
+    };
+    // Shorter than it takes to ask the ones with a later deadline
+    constexpr uint64_t quitTimeoutMs = 50;
+    auto const onOwnThread = [](std::function<void()> const &fn) {
+        std::thread t([&]() {
+            fn();
+            Ichor::v1::Detail::_local_dm = nullptr;
+        });
+        t.join();
+    };
+
+    onOwnThread([&]() {
+        INFO("CondVarQueue");
+        CondVarQueue queue{quitTimeoutMs};
+        check(queue);
+    });
+#ifdef TEST_IOURING
+    onOwnThread([&]() {
+        INFO("IOUringQueue");
+        auto queue = std::make_unique<IOUringQueue>(quitTimeoutMs, 10'000);
+        REQUIRE(queue->createEventLoop());
+        check(*queue);
+    });
+#endif
+#ifdef ICHOR_USE_SDEVENT
+    onOwnThread([&]() {
+        INFO("SdeventQueue");
+        auto queue = std::make_unique<SdeventQueue>(quitTimeoutMs);
+        REQUIRE(queue->createEventLoop() != nullptr);
+        check(*queue);
+    });
+#endif
+}
+
 TEST_CASE("QueueTests: yieldIfUrgent only gives way to events with an earlier deadline") {
     forEveryQueue([](IEventQueue &queue) {
         std::vector<int> handled{};

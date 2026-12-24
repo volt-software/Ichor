@@ -121,6 +121,7 @@ namespace Ichor {
                 takeOtherThreadEvents();
             }
             shouldAddQuitEvent();
+            continueQuit();
 
             if(_events.empty()) {
                 waitForOtherThreads();

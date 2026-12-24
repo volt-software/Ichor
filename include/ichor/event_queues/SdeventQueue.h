@@ -44,8 +44,8 @@ namespace Ichor {
         void handleNextEvent();
         /// Moves the events of other threads to _events
         void takeOtherThreadEvents();
-        /// Starts quitting after SIGINT, and stops waiting for it when that takes too long
-        void checkForSignal();
+        /// Starts quitting after SIGINT, stops waiting for it when that takes too long and keeps quitting going
+        void checkQuit();
         [[nodiscard]] bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept final;
 
         v1::RealtimeMutex _otherThreadEventsMutex{};

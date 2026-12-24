@@ -191,7 +191,7 @@ namespace Ichor {
             (_quitEventSent && std::chrono::steady_clock::now() - _whenQuitEventWasSent >= std::chrono::milliseconds(_quitTimeoutMs));
     }
 
-    void SdeventQueue::checkForSignal() {
+    void SdeventQueue::checkQuit() {
         if(v1::Detail::sigintQuit.load(std::memory_order_acquire) && !_quitEventSent) [[unlikely]] {
             _quitEventSent = true;
             _whenQuitEventWasSent = std::chrono::steady_clock::now();
@@ -200,6 +200,8 @@ namespace Ichor {
 
         if(shouldQuit()) [[unlikely]] {
             quit();
+        } else {
+            continueQuit();
         }
     }
 
@@ -265,7 +267,7 @@ namespace Ichor {
         int ret = sd_event_add_time(_eventQueue, &_timerSource, CLOCK_MONOTONIC, 0, 0,
                                   [](sd_event_source *s, uint64_t, void *userdata) {
                                       auto *q = reinterpret_cast<SdeventQueue*>(userdata);
-                                      q->checkForSignal();
+                                      q->checkQuit();
                                       // From now: the first time was 0, long ago
                                       sd_event_source_set_time_relative(s, delayUs);
                                       // Time sources only go off once by default
@@ -316,7 +318,7 @@ namespace Ichor {
         // Called for the eventfd, there can still be one that wasn't dispatched yet
         _eventsSource = sd_event_source_unref(_eventsSource);
 
-        checkForSignal();
+        checkQuit();
         // Not left to the eventfd: these can be more urgent, and other threads that keep pushing would keep the event loop busy with only that
         if(_hasOtherThreadEvents.load(std::memory_order_acquire)) {
             takeOtherThreadEvents();
