@@ -91,7 +91,7 @@ void Ichor::BoostAsioQueue::pushEventInternal(std::unique_ptr<Event> &&event) {
 //    fmt::println("pushing {}:{}", event->id, event->get_name());
     {
         std::scoped_lock const l{_eventsMutex};
-        _events.push(std::move(event));
+        addEvent(std::move(event));
     }
     // Posted once for every event, but handles the most urgent one at the time it runs
     net::post(_context, [this]() {

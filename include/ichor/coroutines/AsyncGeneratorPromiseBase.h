@@ -115,10 +115,6 @@ namespace Ichor::v1::Detail {
             return _id;
         }
 
-        [[nodiscard]] constexpr Deadline get_deadline() const noexcept {
-            return _deadline;
-        }
-
         /// Also what continuing the coroutine has as deadline: waiting for something doesn't make what it does less urgent
         constexpr void set_deadline(Deadline deadline) noexcept {
             _deadline = deadline;

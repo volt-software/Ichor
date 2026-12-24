@@ -18,6 +18,12 @@ namespace Ichor {
         _events.reserve(amount);
     }
 
+    void BaseEventQueue::addEvent(std::unique_ptr<Event> &&event) {
+        auto const at = event->deadline.at;
+        auto const id = event->id;
+        _events.push(at, id, std::move(event));
+    }
+
     void BaseEventQueue::startDm() {
         _dm.start();
     }

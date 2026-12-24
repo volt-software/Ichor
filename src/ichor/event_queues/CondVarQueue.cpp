@@ -52,7 +52,7 @@ namespace Ichor {
         _pendingEvents.fetch_add(1, std::memory_order_acq_rel);
 
         if(std::this_thread::get_id() == _threadId.load(std::memory_order_relaxed)) {
-            _events.push(std::move(event));
+            addEvent(std::move(event));
             return;
         }
 
@@ -77,7 +77,7 @@ namespace Ichor {
         }
 
         for(auto &event : _otherThreadEventsTaken) {
-            _events.push(std::move(event));
+            addEvent(std::move(event));
         }
         _otherThreadEventsTaken.clear();
     }
@@ -89,7 +89,7 @@ namespace Ichor {
     }
 
     bool CondVarQueue::empty() const noexcept {
-        return _pendingEvents.load(std::memory_order_acquire) == 0;
+        return size() == 0;
     }
 
     uint64_t CondVarQueue::size() const noexcept {

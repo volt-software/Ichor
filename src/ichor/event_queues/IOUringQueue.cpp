@@ -537,7 +537,7 @@ namespace Ichor::v1::Detail {
             }
             io_uring_cqe_seen(&tempQueue.ring, cqe);
         } else {
-            _events.push(std::move(event));
+            addEvent(std::move(event));
         }
     }
 
@@ -549,12 +549,7 @@ namespace Ichor::v1::Detail {
     }
 
     bool IOUringQueueBase::empty() const {
-        if(!_initializedQueue.load(std::memory_order_acquire)) [[unlikely]] {
-            fmt::println("IOUringQueue not initialized. Call createEventLoop or useEventLoop first.");
-            std::terminate();
-        }
-
-        return _pendingEvents.load(std::memory_order_acquire) == 0;
+        return size() == 0;
     }
 
     uint64_t IOUringQueueBase::size() const {
@@ -735,7 +730,7 @@ namespace Ichor::v1::Detail {
             continueQuit();
 
             // One at a time: something more urgent can have come in while handling it
-            if(_completions.goesBefore(_events.byDeadline())) {
+            if(_completions.goesBefore(_events)) {
                 auto const completion = _completions.pop();
                 _currentDeadline = completion.deadline;
                 handleCompletion(completion);
@@ -1042,7 +1037,7 @@ namespace Ichor::v1::Detail {
         }
 
         for(auto &evt : _crossThreadEventsTaken) {
-            _events.push(std::move(evt));
+            addEvent(std::move(evt));
         }
         _crossThreadEventsTaken.clear();
     }

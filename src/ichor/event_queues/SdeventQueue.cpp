@@ -91,7 +91,7 @@ namespace Ichor {
             return;
         }
 
-        _events.push(std::move(event));
+        addEvent(std::move(event));
         scheduleNextEvent();
     }
 
@@ -102,16 +102,7 @@ namespace Ichor {
     }
 
     bool SdeventQueue::empty() const {
-        if(!_initializedSdevent.load(std::memory_order_acquire)) [[unlikely]] {
-#if ICHOR_EXCEPTIONS_ENABLED
-            throw std::runtime_error("sdevent not initialized. Call createEventLoop or useEventLoop first.");
-#else
-            fmt::println("sdevent not initialized. Call createEventLoop or useEventLoop first.");
-            std::terminate();
-#endif
-        }
-
-        return _pendingEvents.load(std::memory_order_acquire) == 0;
+        return size() == 0;
     }
 
     uint64_t SdeventQueue::size() const {
@@ -295,7 +286,7 @@ namespace Ichor {
         }
 
         for(auto &event : _otherThreadEventsTaken) {
-            _events.push(std::move(event));
+            addEvent(std::move(event));
         }
         _otherThreadEventsTaken.clear();
     }

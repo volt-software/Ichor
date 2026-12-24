@@ -81,46 +81,6 @@ namespace Ichor {
 
             v1::SectionalPriorityQueue<Entry, IsLater> _heap{};
         };
-
-        class EventsByDeadline final {
-        public:
-            void push(std::unique_ptr<Event> &&event) {
-                auto const at = event->deadline.at;
-                auto const id = event->id;
-                _events.push(at, id, std::move(event));
-            }
-
-            [[nodiscard]] std::unique_ptr<Event> pop() {
-                return _events.pop();
-            }
-
-            [[nodiscard]] bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
-                return _events.hasBefore(at);
-            }
-
-            [[nodiscard]] bool empty() const noexcept {
-                return _events.empty();
-            }
-
-            [[nodiscard]] uint64_t size() const noexcept {
-                return _events.size();
-            }
-
-            void reserve(uint64_t amount) {
-                _events.reserve(amount);
-            }
-
-            void clear() noexcept {
-                _events.clear();
-            }
-
-            [[nodiscard]] ByDeadline<std::unique_ptr<Event>> const &byDeadline() const noexcept {
-                return _events;
-            }
-
-        private:
-            ByDeadline<std::unique_ptr<Event>> _events{};
-        };
     }
 
     /// What all queues have in common: the order in which they handle events, earliest deadline first. The queues themselves only differ in how
@@ -148,11 +108,13 @@ namespace Ichor {
         /// Whether there is something to handle that is due before at, or that the event loop has to look at to know. Queues that share _events with
         /// other threads or that have more than _events have to override this.
         [[nodiscard]] virtual bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept;
+        /// Adds it to _events
+        void addEvent(std::unique_ptr<Event> &&event);
         void addInternalServiceManager(std::unique_ptr<ILifecycleManager> svc);
 
         DependencyManager _dm;
         /// The events to handle. Not thread-safe, queues have to synchronize access themselves.
-        v1::Detail::EventsByDeadline _events{};
+        v1::Detail::ByDeadline<std::unique_ptr<Event>> _events{};
         /// Of what is being handled now, if anything
         tl::optional<Deadline> _currentDeadline{};
     };

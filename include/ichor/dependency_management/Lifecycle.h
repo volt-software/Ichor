@@ -5,7 +5,6 @@
 #include <ichor/Deadline.h>
 #include <tl/optional.h>
 #include <cstdint>
-#include <limits>
 #include <vector>
 
 // How the DependencyManager decides what has to happen to a service: it compares what a service should be with what it is, instead of reacting
