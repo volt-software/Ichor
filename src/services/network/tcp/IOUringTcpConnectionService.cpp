@@ -357,28 +357,26 @@ Ichor::UringCallback Ichor::v1::IOUringTcpConnectionService<InterfaceT>::createR
 
             auto entry = cqe->flags >> IORING_CQE_BUFFER_SHIFT;
             auto entryData = _buffer->readMemory(entry);
-            auto data = std::span<uint8_t const>{reinterpret_cast<uint8_t const*>(entryData.data()), std::min(entryData.size(), static_cast<decltype(entryData.size())>(cqe->res))};
 //            fmt::println("received {} len, entry {}, {} {}", cqe->res, entry, _bufferEntries, _bufferEntrySize);
-            if(_recvHandler) {
-                _recvHandler(data);
-            } else {
-                auto &copy = _queuedMessages.emplace_back();
-                copy.assign(data.begin(), data.end());
-            }
+            deliver({reinterpret_cast<uint8_t const*>(entryData.data()), std::min(entryData.size(), static_cast<size_t>(cqe->res))});
             _buffer->markEntryAvailableAgain(static_cast<unsigned short>(entry));
             if(isLast) {
                 armRecv();
             }
         } else {
-            if(_recvHandler) {
-                _recvHandler(std::span<uint8_t const>{_recvBuf.begin(), _recvBuf.begin() + cqe->res});
-            } else {
-                _queuedMessages.emplace_back(_recvBuf.begin(), _recvBuf.begin() + cqe->res);
-            }
-
+            deliver({_recvBuf.data(), static_cast<size_t>(cqe->res)});
             armRecv();
         }
     };
+}
+
+template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>
+void Ichor::v1::IOUringTcpConnectionService<InterfaceT>::deliver(std::span<uint8_t const> data) {
+    if(_recvHandler) {
+        _recvHandler(data);
+    } else {
+        _queuedMessages.emplace_back(data.begin(), data.end());
+    }
 }
 
 template <typename InterfaceT> requires Ichor::DerivedAny<InterfaceT, Ichor::v1::IConnectionService, Ichor::v1::IHostConnectionService, Ichor::v1::IClientConnectionService>

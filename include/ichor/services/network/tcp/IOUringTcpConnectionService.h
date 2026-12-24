@@ -58,6 +58,8 @@ namespace Ichor::v1 {
 
         void armRecv();
         UringCallback createRecvHandler() noexcept;
+        /// To the handler, or keeps a copy until there is one
+        void deliver(std::span<uint8_t const> data);
 
         friend DependencyRegister;
 
