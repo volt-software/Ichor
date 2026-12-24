@@ -1,6 +1,7 @@
 #include <ichor/Assert.h>
 #include <ichor/services/timer/IOUringTimer.h>
 #include <ichor/events/RunFunctionEvent.h>
+#include <utility>
 
 
 using namespace std::chrono_literals;
@@ -45,6 +46,9 @@ bool Ichor::v1::IOUringTimer::startTimer(bool fireImmediately) {
 
     if(fireImmediately) {
         dispatchCallback();
+        if(_state == TimerState::STOPPED) {
+            finishStopping();
+        }
     }
     return true;
 }
@@ -63,6 +67,11 @@ bool Ichor::v1::IOUringTimer::stopTimer(std::function<void()> cb) {
         return true;
     }
     if(cb) {
+        if(_pendingQuitCbs && !_pendingQuitCbs->ran) {
+            // The last expiry or the callbacks of the last stop can still have to run, this one goes after them.
+            _pendingQuitCbs->cbs.emplace_back(std::move(cb));
+            return false;
+        }
         cb();
     }
     return false;
@@ -216,20 +225,27 @@ void Ichor::v1::IOUringTimer::submitUpdate() {
 void Ichor::v1::IOUringTimer::dispatchCallback() {
     // Through the queue like Timer does, so that it is dropped when the requesting service isn't active anymore and so that
     // the callback can freely stop, restart or reconfigure the timer.
+    _lastExpiry = Deadline::fromNow(_deadline);
     if(_fnAsync) {
-        _q->pushEventWithDeadline<RunFunctionEventAsync>(_requestingServiceId, getDeadline(), _fnAsync, _suspendedRuns);
+        _q->pushEventWithDeadline<RunFunctionEventAsync>(_requestingServiceId, _lastExpiry, _fnAsync, _suspendedRuns);
     } else {
-        _q->pushEventWithDeadline<RunFunctionEvent>(_requestingServiceId, getDeadline(), _fn);
+        _q->pushEventWithDeadline<RunFunctionEvent>(_requestingServiceId, _lastExpiry, _fn);
     }
 }
 
 void Ichor::v1::IOUringTimer::finishStopping() {
-    auto quitCbs = std::move(_quitCbs);
-    _quitCbs.clear();
+    // From an event, because an expiry that was pushed before may not have been handled yet. The callback isn't called anymore after these.
+    auto pending = std::make_shared<QuitCallbacks>();
+    pending->cbs = std::exchange(_quitCbs, {});
+    _pendingQuitCbs = pending;
     _state = TimerState::STOPPED;
     // From here on the timer can be destroyed, handlers of requests still in flight check this before touching it.
     *_runFinished = true;
-    for(auto &cb : quitCbs) {
-        cb();
-    }
+    _q->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, Deadline::fromNow(_deadline).notBefore(_lastExpiry), [pending = std::move(pending)]() {
+        pending->ran = true;
+        auto const quitCbs = std::exchange(pending->cbs, {});
+        for(auto &cb : quitCbs) {
+            cb();
+        }
+    });
 }

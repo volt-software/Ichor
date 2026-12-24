@@ -633,4 +633,89 @@ TEST_CASE(SERVICES_TESTS_NAME ": timer lifetimes") {
 
         t.join();
     }
+
+    SECTION("Timers don't call their callback anymore after their stop callback") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+        using TimerType = IOUringTimer;
+        using QueueType = IIOUringQueue;
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+        using TimerType = Timer;
+        using QueueType = IEventQueue;
+#endif
+        auto &dm = queue->getManager();
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            // only used on this thread
+            std::unique_ptr<TimerType> timer = std::make_unique<TimerType>(ScopedServiceProxy<QueueType*>{queue.get(), ServiceIdType{0}}, 1, ServiceIdType{0});
+            std::string order{};
+            timer->setCallback([&order]() { order += 'e'; });
+            timer->setDeadline(1s);
+            auto const push = [&queue](RelativeDeadline deadline, std::function<void()> fn) {
+                queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, deadline, std::move(fn));
+            };
+            // The expiries are still waiting to be handled, and the stop callback is more urgent than they were
+            auto const stop = [&](std::function<void()> next) {
+                REQUIRE(order.empty());
+                timer->setDeadline(1ms);
+                timer->stopTimer([&order, &push, next = std::move(next)]() {
+                    order += 's';
+                    // After the expiries that would still be waiting
+                    push(2s, next);
+                });
+            };
+
+            // One that has nothing to wait for. A Timer can also be stopped before its thread gets to it.
+            auto const stopRightAfterStarting = [&]() {
+                REQUIRE(order.size() >= 2);
+                REQUIRE(order.find('s') == order.size() - 1);
+                order.clear();
+                timer->setFireOnce(true);
+                timer->setDeadline(1s);
+                REQUIRE(timer->startTimer(true));
+                stop([&]() {
+#if defined(TEST_URING)
+                    REQUIRE(order == "es");
+#else
+                    REQUIRE((order == "es" || order == "s"));
+#endif
+                    timer.reset();
+                    queue->pushEvent<QuitEvent>(ServiceIdType{0});
+                });
+            };
+
+            // One that expires, given a few turns of the event loop to do so
+            uint32_t turns{};
+            std::function<void()> const waitUntilExpired = [&]() {
+                std::this_thread::sleep_for(3ms);
+                if(++turns < 5) {
+                    push(100ms, waitUntilExpired);
+                } else {
+                    stop(stopRightAfterStarting);
+                }
+            };
+            push(100ms, [&]() {
+                timer->setChronoInterval(2ms);
+                REQUIRE(timer->startTimer());
+                waitUntilExpired();
+            });
+
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+        });
+
+        t.join();
+    }
 }

@@ -154,7 +154,7 @@ void Ichor::v1::Timer::insertEventLoop(bool fireImmediately) {
         pending->cbs = std::move(_quitCbs);
         _quitCbs.clear();
         _pendingQuitCbs = pending;
-        _queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, _deadline, [pending = std::move(pending)](){
+        _queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, Deadline::fromNow(_deadline).notBefore(_lastExpiry), [pending = std::move(pending)](){
             std::vector<std::function<void()>> quitCbs;
             {
                 std::unique_lock pl{pending->m};
@@ -200,11 +200,12 @@ void Ichor::v1::Timer::insertEventLoop(bool fireImmediately) {
         fireNow = false;
 
         INTERNAL_IO_DEBUG("timer {} for {} pushing event", _timerId, _requestingServiceId);
+        _lastExpiry = Deadline::fromNow(_deadline);
         // Make copy of function, in case setCallback() gets called during async stuff.
         if(_fnAsync) {
-            _queue->pushEventWithDeadline<RunFunctionEventAsync>(_requestingServiceId, _deadline, _fnAsync, _suspendedRuns);
+            _queue->pushEventWithDeadline<RunFunctionEventAsync>(_requestingServiceId, _lastExpiry, _fnAsync, _suspendedRuns);
         } else {
-            _queue->pushEventWithDeadline<RunFunctionEvent>(_requestingServiceId, _deadline, _fn);
+            _queue->pushEventWithDeadline<RunFunctionEvent>(_requestingServiceId, _lastExpiry, _fn);
         }
 
         if(_fireOnce) {

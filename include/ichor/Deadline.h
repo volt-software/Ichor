@@ -16,6 +16,11 @@ namespace Ichor {
 
         [[nodiscard]] constexpr bool operator==(Deadline const &) const noexcept = default;
 
+        /// This one, or the same time as other if that is later. An event pushed with it is handled after an earlier pushed one with deadline other.
+        [[nodiscard]] constexpr Deadline notBefore(Deadline const &other) const noexcept {
+            return Deadline{.at = at < other.at ? other.at : at, .relative = relative};
+        }
+
         /// Doesn't overflow: NO_DEADLINE stays later than all others
         [[nodiscard]] static constexpr Deadline after(std::chrono::steady_clock::time_point from, RelativeDeadline relative) noexcept {
             constexpr auto latest = std::chrono::steady_clock::time_point::max();

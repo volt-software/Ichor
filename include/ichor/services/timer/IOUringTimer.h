@@ -71,7 +71,7 @@ namespace Ichor::v1 {
         UringCallback createNewHandler() noexcept;
         UringCallback createNewStopHandler() noexcept;
         UringCallback createNewUpdateHandler() noexcept;
-        /// Calls the callbacks given to stopTimer and marks the timer as stopped.
+        /// Marks the timer as stopped and pushes an event that calls the callbacks given to stopTimer.
         void finishStopping();
 
         template <typename TIMER, typename QUEUE>
@@ -87,9 +87,17 @@ namespace Ichor::v1 {
         std::shared_ptr<uint64_t> _suspendedRuns{std::make_shared<uint64_t>(0)}; // of _fnAsync, see RunFunctionEventAsync
         std::function<void()> _fn{};
         RelativeDeadline _deadline{DEFAULT_DEADLINE};
+        Deadline _lastExpiry{}; // of the last callback that was pushed, the callbacks given to stopTimer go after it
         ServiceIdType _requestingServiceId{};
         uint64_t _uringTimerId{};
+        /// The callbacks given to stopTimer for one run, called from an event
+        struct QuitCallbacks final {
+            bool ran{};
+            std::vector<std::function<void()>> cbs{};
+        };
         std::vector<std::function<void()>> _quitCbs;
+        // The callbacks of the last run, until their event ran. Shared with that event, which can run after the timer is destroyed.
+        std::shared_ptr<QuitCallbacks> _pendingQuitCbs{};
         // Shared with the handlers of in-flight requests, which can outlive the timer. Set when the timer stops, after which
         // it can be destroyed. Every startTimer() creates a new one, so handlers of a previous run never touch the timer.
         ReferenceCountedPointer<bool> _runFinished{make_reference_counted<bool>(true)};

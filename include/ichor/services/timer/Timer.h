@@ -87,6 +87,7 @@ namespace Ichor::v1 {
         std::shared_ptr<uint64_t> _suspendedRuns{std::make_shared<uint64_t>(0)}; // of _fnAsync, see RunFunctionEventAsync
         std::function<void()> _fn{};
         RelativeDeadline _deadline{DEFAULT_DEADLINE};
+        Deadline _lastExpiry{}; // of the last callback that was pushed, the callbacks given to stopTimer go after it
         ServiceIdType _requestingServiceId{};
         std::vector<std::function<void()>> _quitCbs;
         // The callbacks of the last run, until their event ran. Shared with that event, which can run after the timer is destroyed.
