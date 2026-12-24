@@ -823,26 +823,35 @@ TEST_CASE("STL regression tests: ConditionVariable can be destroyed right after 
     uint64_t round{};
     uint64_t waiting{};
     bool go{};
+    // A thread wasn't woken up, stop instead of waiting forever
+    bool stuck{};
     std::vector<std::thread> threads;
     threads.reserve(WAITERS);
     for(uint64_t i = 0; i < WAITERS; i++) {
         threads.emplace_back([&]() {
             for(uint64_t r = 1; r <= ROUNDS; r++) {
                 std::unique_lock lock(m);
-                while(round != r) {
+                while(round != r && !stuck) {
                     lock.unlock();
                     std::this_thread::yield();
                     lock.lock();
                 }
+                if(stuck) {
+                    return;
+                }
                 waiting++;
-                cv->wait(lock, [&]() { return go; });
+                auto const start = std::chrono::steady_clock::now();
+                cv->wait_for(lock, 10s, [&]() { return go; });
                 waiting--;
+                if(std::chrono::steady_clock::now() - start >= 10s) {
+                    stuck = true;
+                }
             }
         });
     }
     auto const waitForWaiting = [&](uint64_t count) {
         std::unique_lock lock(m);
-        while(waiting != count) {
+        while(waiting != count && !stuck) {
             lock.unlock();
             std::this_thread::yield();
             lock.lock();
@@ -852,6 +861,9 @@ TEST_CASE("STL regression tests: ConditionVariable can be destroyed right after 
     for(uint64_t r = 1; r <= ROUNDS; r++) {
         {
             std::scoped_lock const lock(m);
+            if(stuck) {
+                break;
+            }
             cv = std::make_unique<ConditionVariable>();
             go = false;
             round = r;
@@ -868,6 +880,7 @@ TEST_CASE("STL regression tests: ConditionVariable can be destroyed right after 
         t.join();
     }
 
+    REQUIRE_FALSE(stuck);
     REQUIRE(waiting == 0);
 }
 

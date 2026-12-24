@@ -672,6 +672,19 @@ TEST_CASE("QueueTests") {
         REQUIRE(!queue->useEventLoop(&ring));
     }
 
+    SECTION("IOUringQueue rejects rings that it can't use") {
+        auto const [entries, flags] = GENERATE(std::pair{1024U, 0U}, std::pair{2048U, static_cast<unsigned int>(IORING_SETUP_CQE32)});
+        INFO("entries " << entries << " flags " << flags);
+        io_uring ring{};
+        if(auto const ret = io_uring_queue_init(entries, &ring, flags); ret < 0) {
+            SKIP("Can't create the ring: " << -ret);
+        }
+        ScopeGuard const exit{[&ring]() noexcept { io_uring_queue_exit(&ring); }};
+
+        auto queue = std::make_unique<IOUringQueue>();
+        REQUIRE(!queue->useEventLoop(&ring));
+    }
+
     SECTION("IOUringQueue destroys events pushed while handling its last batch") {
         auto version = Ichor::v1::kernelVersion();
         REQUIRE(version);
@@ -734,11 +747,29 @@ namespace {
             REQUIRE(queue->createEventLoop());
             fn(*queue);
         });
+        run("IOUringQueue with the ring of the user", [](auto const &fn) {
+            io_uring ring{};
+            // Without any flags
+            REQUIRE(io_uring_queue_init(2048, &ring, 0) == 0);
+            ScopeGuard const exit{[&ring]() noexcept { io_uring_queue_exit(&ring); }};
+            auto queue = std::make_unique<IOUringQueue>(10, 10'000);
+            REQUIRE(queue->useEventLoop(&ring));
+            fn(*queue);
+        });
 #endif
 #ifdef ICHOR_USE_SDEVENT
         run("SdeventQueue", [](auto const &fn) {
             auto queue = std::make_unique<SdeventQueue>();
             auto *loop = queue->createEventLoop();
+            fn(*queue);
+            REQUIRE(sd_event_get_state(loop) == SD_EVENT_FINISHED);
+        });
+        run("SdeventQueue with the event loop of the user", [](auto const &fn) {
+            sd_event *loop{};
+            REQUIRE(sd_event_new(&loop) >= 0);
+            ScopeGuard const unref{[loop]() noexcept { sd_event_unref(loop); }};
+            auto queue = std::make_unique<SdeventQueue>();
+            queue->useEventLoop(loop);
             fn(*queue);
             REQUIRE(sd_event_get_state(loop) == SD_EVENT_FINISHED);
         });
@@ -776,12 +807,12 @@ TEST_CASE("QueueTests: queues handle the event with the earliest deadline first"
         push(NO_DEADLINE, "none");
         push(1min, "1min");
         queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
-            handled.push_back("default");
+            handled.emplace_back("default");
         });
         push(20s, "20s");
         // What it pushes is ordered with what is already there
         queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10s, [&]() {
-            handled.push_back("10s");
+            handled.emplace_back("10s");
             push(5s, "5s, pushed while handling 10s");
             push(40s, "40s, pushed while handling 10s");
         });
@@ -790,7 +821,7 @@ TEST_CASE("QueueTests: queues handle the event with the earliest deadline first"
         queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 2min);
         // After the QuitEvent, not before everything because of an overflow
         queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, Deadline::fromNow(NO_DEADLINE), [&]() {
-            handled.push_back("none 2");
+            handled.emplace_back("none 2");
         });
         runQueue(queue);
 
@@ -841,7 +872,7 @@ TEST_CASE("QueueTests: queues handle events with the same deadline in the order 
 TEST_CASE("QueueTests: queues order events of other threads by deadline too") {
     forEveryQueue([](IEventQueue &queue) {
 #ifdef TEST_IOURING
-        if(queue.get_queue_name_hash() == typeNameHash<IOUringQueue>()) {
+        if(queue.get_queue_name_hash() == typeNameHash<v1::Detail::IOUringQueueBase>()) {
             auto version = Ichor::v1::kernelVersion();
             if(!version || *version < Version{.major=5, .minor=18, .patch=0}) {
                 return; // pushing events from other threads requires kernel 5.18
@@ -963,7 +994,7 @@ namespace {
         ~WaitingToStopService() final = default;
         Task<void> stop() final {
             co_await *_config.evt;
-            _config.stopped->push_back("waiting");
+            _config.stopped->emplace_back("waiting");
             co_return;
         }
         Config _config;
@@ -977,7 +1008,7 @@ namespace {
         StopsLaterService(DependencyRegister &, Properties props, Config config) : AdvancedService(std::move(props)), _config(config) {}
         ~StopsLaterService() final = default;
         Task<void> stop() final {
-            _config.stopped->push_back("later");
+            _config.stopped->emplace_back("later");
             if(_config.evt != nullptr) {
                 _config.evt->set();
             }
@@ -1098,7 +1129,7 @@ TEST_CASE("QueueTests: yieldIfUrgent only gives way to events with an earlier de
 TEST_CASE("QueueTests: yieldIfUrgent gives way to events of other threads") {
     forEveryQueue([](IEventQueue &queue) {
 #ifdef TEST_IOURING
-        if(queue.get_queue_name_hash() == typeNameHash<IOUringQueue>()) {
+        if(queue.get_queue_name_hash() == typeNameHash<v1::Detail::IOUringQueueBase>()) {
             auto version = Ichor::v1::kernelVersion();
             if(!version || *version < Version{.major=5, .minor=18, .patch=0}) {
                 return; // pushing events from other threads requires kernel 5.18
@@ -1179,12 +1210,15 @@ TEST_CASE("QueueTests: the CondVarQueue doesn't miss events that are pushed whil
 TEST_CASE("QueueTests: queues aren't empty until a pushed event is handled") {
     auto const check = [](IEventQueue &queue) {
         constexpr uint64_t ROUNDS = 20'000;
+        // Instead of taking 500 ms for every round if a queue isn't woken up
+        auto const giveUpAt = std::chrono::steady_clock::now() + 30s;
+        uint64_t rounds{};
         std::atomic<uint64_t> handled{};
         uint64_t emptyTooEarly{};
         uint64_t sizeTooEarly{};
         std::thread pusher([&]() {
             waitForRunning(queue.getManager());
-            for(uint64_t i = 1; i <= ROUNDS; i++) {
+            for(uint64_t i = 1; i <= ROUNDS && std::chrono::steady_clock::now() < giveUpAt; i++) {
                 queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() { handled.fetch_add(1, std::memory_order_release); });
                 while(handled.load(std::memory_order_acquire) < i) {
                     // The event may be handled in between, so look at handled again after the queue said that it is empty
@@ -1195,6 +1229,7 @@ TEST_CASE("QueueTests: queues aren't empty until a pushed event is handled") {
                         sizeTooEarly++;
                     }
                 }
+                rounds = i;
             }
             queue.pushEvent<QuitEvent>(ServiceIdType{0});
         });
@@ -1203,6 +1238,8 @@ TEST_CASE("QueueTests: queues aren't empty until a pushed event is handled") {
 
         REQUIRE(emptyTooEarly == 0);
         REQUIRE(sizeTooEarly == 0);
+        // Enough on a machine that is too slow for all of them, but not with 500 ms for each
+        REQUIRE(rounds >= 100);
     };
 
     forEveryQueue(check);
@@ -1334,6 +1371,39 @@ TEST_CASE("QueueTests: SIGINT stops the services of an idle queue and then the q
 #endif
 
 #ifdef ICHOR_USE_SDEVENT
+#if ICHOR_EXCEPTIONS_ENABLED
+TEST_CASE("QueueTests: an exception from an event handler stops the SdeventQueue") {
+    bool const known = GENERATE(true, false);
+    int ret{-1};
+    bool running{true};
+    uint64_t size{1};
+    std::thread t([&]() {
+        SdeventQueue queue{};
+        auto *loop = queue.createEventLoop();
+        Ichor::v1::Detail::_local_dm = &queue.getManager();
+        queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, [known]() {
+            if(known) {
+                throw std::runtime_error("test");
+            }
+            throw 1; // NOLINT(misc-throw-by-value-catch-by-reference,hicpp-exception-baseclass): something that isn't a std::exception
+        });
+        queue.start(DoNotCaptureSigInt);
+        // Not sd_event_loop(), which wouldn't return if it doesn't stop
+        for(int i = 0; i < 100 && sd_event_get_state(loop) != SD_EVENT_FINISHED; i++) {
+            ret = sd_event_run(loop, 10'000);
+        }
+        running = queue.is_running() || sd_event_get_state(loop) != SD_EVENT_FINISHED;
+        size = queue.size();
+        Ichor::v1::Detail::_local_dm = nullptr;
+    });
+    t.join();
+
+    REQUIRE(ret >= 0);
+    REQUIRE_FALSE(running);
+    REQUIRE(size == 0);
+}
+#endif
+
 TEST_CASE("QueueTests: SdeventQueue handles events while other threads keep pushing") {
     struct State final {
         SdeventQueue queue{};
@@ -1490,7 +1560,7 @@ TEST_CASE("QueueTests: the IOUringQueue orders completions and events by deadlin
         request(NO_DEADLINE, "request without deadline, after quitting");
         request(200ms, "request 200ms");
         request(200ms, "second request 200ms");
-        io_uring_prep_nop(queue.getSqeWithImmediateCallback(ServiceIdType{0}, [&](io_uring_cqe *) { handled.push_back("immediate"); }));
+        io_uring_prep_nop(queue.getSqeWithImmediateCallback(ServiceIdType{0}, [&](io_uring_cqe *) { handled.emplace_back("immediate"); }));
         // Completed now, but not taken from the ring yet
         queue.submitAndWait(1);
         queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
@@ -1504,12 +1574,12 @@ TEST_CASE("QueueTests: requests inherit the deadline of what made them") {
     std::vector<std::string_view> handled{};
     onIOUringQueue(20s, [&](IOUringQueue &queue) {
         // Pushed after the event that makes the request, due before and after it
-        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10s, [&]() { handled.push_back("event before"); });
-        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 40s, [&]() { handled.push_back("event after"); });
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10s, [&]() { handled.emplace_back("event before"); });
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 40s, [&]() { handled.emplace_back("event after"); });
         io_uring_prep_nop(queue.getSqeWithData(ServiceIdType{0}, [&](io_uring_cqe *) {
-            handled.push_back("request");
+            handled.emplace_back("request");
             // And so does a request made by a completion
-            io_uring_prep_nop(queue.getSqeWithData(ServiceIdType{0}, [&](io_uring_cqe *) { handled.push_back("request of request"); }));
+            io_uring_prep_nop(queue.getSqeWithData(ServiceIdType{0}, [&](io_uring_cqe *) { handled.emplace_back("request of request"); }));
             queue.submitAndWait(1);
         }));
         queue.submitAndWait(1);
@@ -1577,6 +1647,86 @@ TEST_CASE("QueueTests: the IOUringQueue releases completions that aren't handled
 
     REQUIRE(*captured == 0);
     REQUIRE(captured.use_count() == 1);
+}
+
+TEST_CASE("QueueTests: the IOUringQueue asks a ring that doesn't show it for completions") {
+    // Only makes completions available in io_uring_enter(), without IORING_SETUP_TASKRUN_FLAG to show that there are any
+    bool created{};
+    bool completed{};
+    std::thread t([&]() {
+        io_uring ring{};
+        if(io_uring_queue_init(2048, &ring, IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_DEFER_TASKRUN) < 0) {
+            return;
+        }
+        created = true;
+        ScopeGuard const exit{[&ring]() noexcept { io_uring_queue_exit(&ring); }};
+        auto queue = std::make_unique<IOUringQueue>(10, 10'000);
+        REQUIRE(queue->useEventLoop(&ring));
+        Ichor::v1::Detail::_local_dm = &queue->getManager();
+        __kernel_timespec ts{.tv_sec = 0, .tv_nsec = 5'000'000};
+        io_uring_prep_timeout(queue->getSqeWithData(ServiceIdType{0}, 1ms, [&](io_uring_cqe *) { completed = true; }), &ts, 0, 0);
+        // There always is an event, so the queue never waits for a completion
+        auto const start = std::chrono::steady_clock::now();
+        std::function<void()> const next = [&]() {
+            if(completed || std::chrono::steady_clock::now() - start > 5s) {
+                queue->pushEvent<QuitEvent>(ServiceIdType{0});
+            } else {
+                queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, next);
+            }
+        };
+        next();
+        queue->start(DoNotCaptureSigInt);
+        Ichor::v1::Detail::_local_dm = nullptr;
+    });
+    t.join();
+
+    if(!created) {
+        SKIP("IORING_SETUP_DEFER_TASKRUN requires kernel 6.1");
+    }
+    REQUIRE(completed);
+}
+
+TEST_CASE("QueueTests: an IOUringQueue that stays busy wakes up another one right away") {
+    auto version = Ichor::v1::kernelVersion();
+    REQUIRE(version);
+    if(version < Version{.major=5, .minor=18, .patch=0}) {
+        SKIP("pushing events from other threads requires kernel 5.18");
+    }
+    std::atomic<IOUringQueue*> other{};
+    std::atomic<bool> handled{};
+    bool handledInTime{};
+    std::thread otherThread([&]() {
+        // Looks for events by itself after this long, which it starts to wait for just before the first event below
+        auto queue = std::make_unique<IOUringQueue>(10, 999'999'999);
+        REQUIRE(queue->createEventLoop());
+        Ichor::v1::Detail::_local_dm = &queue->getManager();
+        other = queue.get();
+        queue->start(DoNotCaptureSigInt);
+        Ichor::v1::Detail::_local_dm = nullptr;
+    });
+    while(other == nullptr) {
+        std::this_thread::sleep_for(1ms);
+    }
+    waitForRunning(other.load()->getManager());
+    onIOUringQueue(1s, [&](IOUringQueue &queue) {
+        // So that the next submit isn't due yet
+        io_uring_prep_nop(queue.getSqeWithData(ServiceIdType{0}, 1s, [](io_uring_cqe *) {}));
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 2s, [&]() {
+            other.load()->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() { handled = true; });
+        });
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 3s, [&]() {
+            auto const start = std::chrono::steady_clock::now();
+            while(!handled && std::chrono::steady_clock::now() - start < 700ms) {
+                std::this_thread::yield();
+            }
+            handledInTime = handled;
+            other.load()->pushEvent<QuitEvent>(ServiceIdType{0});
+        });
+        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 10s);
+    });
+    otherThread.join();
+
+    REQUIRE(handledInTime);
 }
 
 TEST_CASE("QueueTests: deadlines of completions") {

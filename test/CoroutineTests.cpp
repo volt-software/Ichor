@@ -704,7 +704,7 @@ TEST_CASE("CoroutineTests") {
             REQUIRE(dm.getStartedServices<IUselessService>().size() == 1);
             dm.getEventQueue().pushEvent<QuitEvent>(ServiceIdType{0});
             // After the stops that the QuitEvent causes, which find the coroutines still waiting
-            dm.getEventQueue().pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, DEFAULT_DEADLINE + std::chrono::milliseconds(10), []() {
+            dm.getEventQueue().pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, std::chrono::minutes(1), []() {
                 testEvt->set();
             });
         });

@@ -709,6 +709,10 @@ TEST_CASE("TcpTests_uring: received data has the deadline of the connection") {
             queue->pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
             afterAWhile(10s, [&]() { order += '1'; });
         };
+        if(changed) {
+            // Received before there is a handler
+            send("q");
+        }
         afterAWhile(1s, [&]() {
             auto conn = dm.getService<IConnectionService>(connId);
             REQUIRE(conn);
@@ -726,7 +730,7 @@ TEST_CASE("TcpTests_uring: received data has the deadline of the connection") {
     t.join();
     ::close(sockets[1]);
 
-    REQUIRE(order == "1r2");
+    REQUIRE(order == (changed ? "q1r2" : "1r2"));
 }
 
 TEST_CASE("TcpTests_uring: stopping doesn't wait for the deadline of a connection or host") {
