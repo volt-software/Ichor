@@ -1,6 +1,5 @@
 #if (!defined(WIN32) && !defined(_WIN32) && !defined(__WIN32) && !defined(__APPLE__)) || defined(__CYGWIN__)
 
-#include <fmt/chrono.h>
 #include <ichor/DependencyManager.h>
 #include <ichor/services/network/IConnectionService.h>
 #include <ichor/services/network/tcp/TcpHostService.h>

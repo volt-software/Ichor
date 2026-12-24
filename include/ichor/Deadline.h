@@ -1,6 +1,8 @@
 #pragma once
 
 #include <chrono>
+// So that a RelativeDeadline can be a property: make_any() requires a formatter
+#include <fmt/chrono.h>
 
 namespace Ichor {
     /// How soon something should be handled, counting from when it happened: an event was pushed, a timer expired, a connection received something.

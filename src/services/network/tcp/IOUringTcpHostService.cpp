@@ -1,4 +1,3 @@
-#include <fmt/chrono.h>
 #include <ichor/DependencyManager.h>
 #include <ichor/services/network/tcp/IOUringTcpHostService.h>
 #include <ichor/services/network/tcp/IOUringTcpConnectionService.h>
