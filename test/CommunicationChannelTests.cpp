@@ -97,4 +97,87 @@ TEST_CASE("CommunicationChannelTests") {
         REQUIRE(received[1] == std::vector<std::string>{str});
         REQUIRE(received[2] == std::vector<std::string>{str});
     }
+
+    SECTION("sendEventTo only reaches the given manager") {
+        CommunicationChannel channel{};
+        RecordingQueue queue;
+        channel.addManager(&queue.getManager());
+        auto const id = queue.getManager().getId();
+        channel.sendEventTo<BroadcastStringEvent>(id, ServiceIdType{1}, "a");
+        REQUIRE(queue.events.size() == 1);
+        REQUIRE(static_cast<BroadcastStringEvent const &>(*queue.events[0]).str == "a");
+#if ICHOR_EXCEPTIONS_ENABLED
+        REQUIRE_THROWS(channel.sendEventTo<BroadcastStringEvent>(id + 1, ServiceIdType{1}, "b"));
+        REQUIRE_THROWS(channel.sendEventTo<BroadcastStringEvent>(id - 1, ServiceIdType{1}, "b"));
+        channel.removeManager(&queue.getManager());
+        REQUIRE_THROWS(channel.sendEventTo<BroadcastStringEvent>(id, ServiceIdType{1}, "b"));
+#endif
+        REQUIRE(queue.events.size() == 1);
+    }
+
+    SECTION("a manager doesn't get events anymore once it is removed") {
+        CommunicationChannel channel{};
+        std::atomic<bool> stop{};
+        std::atomic<uint64_t> pushed{};
+        std::atomic<bool> pushedAfterRemoval{};
+        struct GuardedQueue final : public BaseEventQueue {
+            [[nodiscard]] bool empty() const final { return true; }
+            [[nodiscard]] uint64_t size() const final { return 0; }
+            [[nodiscard]] bool is_running() const noexcept final { return false; }
+            [[nodiscard]] NameHashType get_queue_name_hash() const noexcept final { return typeNameHash<GuardedQueue>(); }
+            bool start(bool) final { return false; }
+            [[nodiscard]] bool shouldQuit() final { return false; }
+            void quit() final {}
+            void pushEventInternal(std::unique_ptr<Event> &&) final {
+                // Long enough for the manager to be removed while pushing
+                std::this_thread::sleep_for(200us);
+                if(removed.load(std::memory_order_acquire)) {
+                    *pushedAfterRemoval = true;
+                }
+                pushed->fetch_add(1, std::memory_order_relaxed);
+            }
+            std::atomic<bool> removed{};
+            std::atomic<uint64_t> *pushed{};
+            std::atomic<bool> *pushedAfterRemoval{};
+        };
+
+        // The one that broadcasts
+        RecordingQueue origin;
+        channel.addManager(&origin.getManager());
+        // More than there are slots
+        std::vector<std::thread> pushers;
+        for(int i = 0; i < 10; i++) {
+            pushers.emplace_back([&]() {
+                while(!stop) {
+                    channel.broadcastEvent<BroadcastStringEvent>(origin.getManager(), ServiceIdType{1}, "a");
+                }
+            });
+        }
+        std::thread owner([&]() {
+            for(int i = 0; i < 50; i++) {
+                GuardedQueue queue;
+                queue.pushed = &pushed;
+                queue.pushedAfterRemoval = &pushedAfterRemoval;
+                auto const before = pushed.load();
+                channel.addManager(&queue.getManager());
+                auto const start = std::chrono::steady_clock::now();
+                while(pushed.load() < before + 10 && std::chrono::steady_clock::now() - start < 10s) {
+                    std::this_thread::yield();
+                }
+                channel.removeManager(&queue.getManager());
+                queue.removed.store(true, std::memory_order_release);
+                // So that one that is still pushing finds out, instead of using a destroyed queue
+                std::this_thread::sleep_for(1ms);
+                Ichor::v1::Detail::_local_dm = nullptr;
+            }
+        });
+        owner.join();
+        stop = true;
+        for(auto &t : pushers) {
+            t.join();
+        }
+
+        REQUIRE(pushed > 50 * 10);
+        REQUIRE_FALSE(pushedAfterRemoval);
+    }
 }
