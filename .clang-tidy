@@ -17,7 +17,7 @@
 #   narrowing-conversions (bugprone-narrowing-conversions), noexcept-destructor,
 #   noexcept-move-operations and noexcept-swap (performance-noexcept-*) and use-default-member-init
 #   (modernize-use-default-member-init).
-# - cppcoreguidelines-avoid-magic-numbers: ports, sizes, priorities and test data. Naming each of
+# - cppcoreguidelines-avoid-magic-numbers: ports, sizes, deadlines and test data. Naming each of
 #   them makes the code longer, not clearer.
 # - cppcoreguidelines-pro-bounds-*, -owning-memory: written for the Guidelines Support Library
 #   (gsl::at, gsl::span, gsl::owner), which Ichor doesn't use. It wraps C APIs (io_uring, sockets,

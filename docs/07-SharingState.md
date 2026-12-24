@@ -20,9 +20,19 @@ The other common pattern out there in programs today is where there are multiple
 
 ## What patterns Ichor offers
 
-### Bog-standard `std::mutex`
+### A mutex, preferably `RealtimeMutex`
 
-It is definitely possible to use a `std::mutex` in combination with Ichor. If the mutex is just guarding some data without needing to do I/O, this will work fine and is unlikely to cause bottlenecks. However, if your code is waiting on I/O to complete, the entire thread is blocked until the mutex stops blocking. This can result in 
+It is definitely possible to use a mutex in combination with Ichor. If the mutex is just guarding some data without needing to do I/O, this will work fine and is unlikely to cause bottlenecks. However, if your code is waiting on I/O to complete while it has the mutex, every thread that wants it is blocked until then, including all other events on those threads. Never `co_await` or `co_yield` while having one: another coroutine on the same thread that wants it too would wait forever.
+
+Use `Ichor::v1::RealtimeMutex` together with `Ichor::v1::ConditionVariable` instead of the ones in `std`, certainly if some of the threads have a real-time priority. It has priority inheritance: a thread with a low priority that has the mutex gets the priority of the most important one waiting for it. With a `std::mutex`, a thread with a priority in between can keep both of them waiting for as long as it likes. See "Real-time" in the [README](../README.md).
+
+```c++
+#include <ichor/stl/RealtimeMutex.h>
+
+Ichor::v1::RealtimeMutex mutex;
+
+std::scoped_lock const lock{mutex};
+```
 
 ### Ownership per thread combined with queues, a.k.a. Rust's Channels
 

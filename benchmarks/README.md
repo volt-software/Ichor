@@ -4,6 +4,8 @@ These benchmarks are mainly used to identify bottlenecks, not to showcase the pe
 Setup: AMD 7950X, 6000MHz@CL38 RAM, ubuntu 26.04, gcc 15.2 & clang 23.
 Listed numbers are for the multi-threaded runs where contention is likely.
 
+These numbers are from before the queues handled events by deadline and have to be measured again.
+
 | Compile Options        |     coroutines      |                 events |                  start |          start & stop |
 |------------------------|:-------------------:|-----------------------:|-----------------------:|----------------------:|
 | std alloc              | 348,087 µs<br/>5MB  | 621,682 µs<br/>2474MB |   927,359 µs<br/>268MB | 1,147,240 µs<br/> 5MB |

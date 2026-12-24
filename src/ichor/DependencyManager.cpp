@@ -493,7 +493,7 @@ void Ichor::DependencyManager::removeBoundService(Binding &binding, ServiceIdTyp
 }
 
 void Ichor::DependencyManager::handleFactoryRequest(DependencyTrackerInfo const &tracker, ServiceIdType requester, RelativeDeadline deadline, Dependency const &dependency, tl::optional<v1::NeverNull<Properties const *>> properties) {
-    // The requester can still be on its way to being inserted: the IOUringQueue doesn't always handle events in the order they were pushed
+    // The requester can still be on its way to being inserted: events are handled by deadline, not in the order they were pushed
     if(_quitEventReceived) {
         return;
     }

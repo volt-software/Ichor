@@ -912,6 +912,7 @@ namespace Ichor::v1::Detail {
     }
 
     void IOUringQueueBase::setRequestDeadline(uint64_t userData, RelativeDeadline deadline) noexcept {
+        // NOLINTNEXTLINE(performance-no-int-to-ptr): getSqeFor() made it from this pointer, user_data can only be an integer
         auto *request = reinterpret_cast<UringResponseEvent*>(userData);
         ICHOR_ASSERT(request != nullptr && request->fun, "setRequestDeadline() for a request that doesn't exist (anymore)");
         ICHOR_ASSERT(request->completionDeadline, "setRequestDeadline() for a request with an immediate callback");
@@ -1198,7 +1199,7 @@ namespace Ichor::v1::Detail {
         }
 
         // Does not fit in size_t on 32-bit platforms
-        size_t const pageSize = static_cast<size_t>(_pageSize);
+        auto const pageSize = static_cast<size_t>(_pageSize);
         if(entryBufferSize > (std::numeric_limits<size_t>::max() - pageSize) / entries) {
             return tl::unexpected(v1::IOError::MESSAGE_SIZE_TOO_BIG);
         }

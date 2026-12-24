@@ -5,8 +5,8 @@
 #include <cassert>
 #include <utility>
 
-// The SectionalPriorityQueue is specialized for one purpose only: an ordered, vector-mapped queue for unique_ptr's, which only gets pushed/popped to.
-// This ensures that the compare function never gets un-set unique_ptrs. (except when they get pushed, which this queue considers a user-mistake, for performance reasons)
+// A binary heap like std::priority_queue. Differs in that pop() returns the element, so that move-only types such as unique_ptr can be taken out, and in
+// having reserve() and update(). The compare function never gets elements that were moved from.
 
 namespace Ichor::v1 {
     template <typename T, typename Compare>

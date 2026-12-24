@@ -11,7 +11,7 @@ namespace Ichor {
         explicit YieldIfUrgentOperation(IEventQueue &queue) noexcept : _queue(queue) {
         }
 
-        [[nodiscard]] bool await_ready() const {
+        [[nodiscard]] bool await_ready() const noexcept {
             return !_queue.shouldYield();
         }
 

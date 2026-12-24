@@ -112,10 +112,10 @@ namespace Ichor {
             void enterKernel(bool wait);
             /// A copy of a completion, to give its place in the completion queue back to the kernel before handling it
             struct Completion final {
-                UringResponseEvent *request;
-                int32_t res;
-                uint32_t flags;
-                Deadline deadline; // empty if it is handled immediately
+                UringResponseEvent *request{};
+                int32_t res{};
+                uint32_t flags{};
+                Deadline deadline{}; // empty if it is handled immediately
             };
             /// Takes the completions there are from the ring and adds them to _completions, or calls their callback if that is immediate
             void takeCompletions();

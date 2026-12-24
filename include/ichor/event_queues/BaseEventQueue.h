@@ -67,7 +67,7 @@ namespace Ichor {
             struct Entry final {
                 // Copied from the event, comparing would otherwise mostly be waiting for the memory of the events
                 std::chrono::steady_clock::time_point at;
-                uint64_t id;
+                uint64_t id{};
                 T value;
             };
             [[nodiscard]] static bool isLater(auto const &lhs, auto const &rhs) noexcept {
