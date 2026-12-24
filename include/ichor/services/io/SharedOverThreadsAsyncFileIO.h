@@ -4,6 +4,7 @@
 #include <ichor/coroutines/AsyncManualResetEvent.h>
 #include <ichor/dependency_management/AdvancedService.h>
 #include <ichor/stl/ErrnoUtils.h>
+#include <ichor/stl/RealtimeMutex.h>
 #include <queue>
 #include <mutex>
 #include <thread>
@@ -31,7 +32,7 @@ namespace Ichor::v1 {
         Task<void> stop() final;
 
         static std::atomic<bool> _initialized;
-        static std::mutex _io_mutex;
+        static RealtimeMutex _io_mutex;
         static std::queue<std::shared_ptr<io_operation_submission>> _evts;
         std::atomic<bool> _should_stop{};
         tl::optional<std::thread> _io_thread;

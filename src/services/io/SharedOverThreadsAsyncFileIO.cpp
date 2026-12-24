@@ -22,7 +22,7 @@
 using namespace std::chrono_literals;
 
 std::atomic<bool> Ichor::v1::SharedOverThreadsAsyncFileIO::_initialized;
-std::mutex Ichor::v1::SharedOverThreadsAsyncFileIO::_io_mutex;
+Ichor::v1::RealtimeMutex Ichor::v1::SharedOverThreadsAsyncFileIO::_io_mutex;
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization): only allocation failure can throw, which terminates
 std::queue<std::shared_ptr<Ichor::v1::io_operation_submission>> Ichor::v1::SharedOverThreadsAsyncFileIO::_evts;
 

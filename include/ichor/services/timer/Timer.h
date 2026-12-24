@@ -1,10 +1,10 @@
 #pragma once
 
 #include <thread>
-#include <condition_variable>
 #include <memory>
 #include <ichor/services/timer/ITimer.h>
 #include <ichor/event_queues/IEventQueue.h>
+#include <ichor/stl/ConditionVariable.h>
 #include <ichor/stl/RealtimeMutex.h>
 
 namespace Ichor::v1 {
@@ -93,6 +93,6 @@ namespace Ichor::v1 {
         std::shared_ptr<Detail::TimerQuitCallbacks> _pendingQuitCbs;
         mutable RealtimeMutex _m;
         // Wakes up the thread when the timer stops or its interval changes
-        std::condition_variable_any _wakeup;
+        ConditionVariable _wakeup;
     };
 }

@@ -87,11 +87,11 @@ Documentation can be found in the [docs directory](docs).
 
 Ichor is meant to be usable with real-time thread priorities (e.g. `SCHED_FIFO` on a `PREEMPT_RT` kernel). An important requirement for that is priority inheritance: without it, a low priority thread that holds a lock can be kept from running by threads with a priority in between, while a high priority thread waits for that lock for an unbounded time (priority inversion).
 
-* Locks shared between threads use [RealtimeMutex](include/ichor/stl/RealtimeMutex.h), which has priority inheritance where the platform supports it, with [ConditionVariable](include/ichor/stl/ConditionVariable.h) to wait. This includes the locks of all event queues.
+* Locks shared between threads use [RealtimeMutex](include/ichor/stl/RealtimeMutex.h), which has priority inheritance where the platform supports it, with [ConditionVariable](include/ichor/stl/ConditionVariable.h) to wait. This includes the locks of all event queues. `RealtimeMutex` first tries to get the lock a bounded number of times, which avoids the kernel when the lock is only held for a few instructions. After that it blocks, and the thread that has the lock inherits its priority.
 * `std::mutex`, `std::shared_mutex` and spinlocks don't have priority inheritance, and are not a replacement. Not even if they are faster in a benchmark: a bounded worst case is more important than throughput.
 * Read/write locks don't have priority inheritance on Linux either, which includes [RealtimeReadWriteMutex](include/ichor/stl/RealtimeReadWriteMutex.h). That one only prevents readers from starving writers.
 
-Not everything is there yet: `CommunicationChannel` uses a `RealtimeReadWriteMutex`, `SharedOverThreadsAsyncFileIO` a `std::mutex`, and `Timer` a `std::condition_variable_any`, which has a `std::mutex` inside.
+Known exceptions are inside condition variables: the one of glibc has an internal lock without priority inheritance, which it holds for a few instructions. On Windows, macOS and musl, `ConditionVariable` is a `std::condition_variable_any`, which has a `std::mutex` inside.
 
 See the [realtime example](examples/realtime_example/main.cpp) for how to set up a thread with a real-time priority.
 

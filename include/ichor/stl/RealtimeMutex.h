@@ -12,6 +12,17 @@
 
 // Differs from std::mutex by setting some extra properties when creating the mutex (priority inheritance, adaptive spinning)
 namespace Ichor::v1 {
+    namespace Detail {
+        /// Tells the CPU that this is a spin loop.
+        inline void cpuRelax() noexcept {
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
+            __builtin_ia32_pause();
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(__aarch64__)
+            __asm__ __volatile__("yield");
+#endif
+        }
+    }
+
     class RealtimeMutex final {
     public:
 #if (defined(WIN32) || defined(_WIN32) || defined(__WIN32)) && !defined(__CYGWIN__)
@@ -20,9 +31,13 @@ namespace Ichor::v1 {
         using native_handle_type = pthread_mutex_t;
 #endif
 
+        /// How often lock() tries to get the mutex before it blocks. Bounded, because the thread that has the mutex only inherits the priority of
+        /// this thread once this one blocks.
+        static constexpr int SPIN_COUNT = 100;
+
         RealtimeMutex() noexcept {
 #if (defined(WIN32) || defined(_WIN32) || defined(__WIN32)) && !defined(__CYGWIN__)
-            ::InitializeCriticalSectionAndSpinCount(native_handle(), 100);
+            ::InitializeCriticalSectionAndSpinCount(native_handle(), SPIN_COUNT);
 #else
             ::pthread_mutexattr_t attr;
             if(::pthread_mutexattr_init(&attr) != 0) [[unlikely]] {
@@ -60,6 +75,15 @@ namespace Ichor::v1 {
 #if (defined(WIN32) || defined(_WIN32) || defined(__WIN32)) && !defined(__CYGWIN__)
             ::EnterCriticalSection(native_handle());
 #else
+            // PTHREAD_MUTEX_ADAPTIVE_NP doesn't spin for mutexes with priority inheritance. Without spinning, every contended lock and unlock goes
+            // through the kernel, which takes far longer than the few instructions that the mutex is usually held.
+            for(int i = 0; i < SPIN_COUNT; ++i) {
+                if(::pthread_mutex_trylock(native_handle()) == 0) {
+                    return;
+                }
+                Detail::cpuRelax();
+            }
+
             [[maybe_unused]] auto const ret = ::pthread_mutex_lock(native_handle());
             if constexpr (DO_HARDENING) {
                 if(ret != 0) [[unlikely]] {

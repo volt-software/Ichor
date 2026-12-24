@@ -8,8 +8,22 @@
 #include <ichor/stl/SectionalPriorityQueue.h>
 #include <ichor/stl/StrongTypedef.h>
 #include <ichor/stl/Spans.h>
+#include <atomic>
+#include <chrono>
+#include <fstream>
 #include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
 #include <string_view>
+#include <thread>
+#include <vector>
+#if defined(__linux__) && !defined(ICHOR_MUSL)
+#include <pthread.h>
+#include <sched.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 #include "TestServices/UselessService.h"
 
 using namespace Ichor;
@@ -317,6 +331,74 @@ TEST_CASE("StlTests: RealTimeMutex basics") {
 
     m.unlock();
 }
+
+TEST_CASE("StlTests: RealtimeMutex excludes other threads") {
+    constexpr uint64_t threadCount = 4;
+    constexpr uint64_t rounds = 20'000;
+    RealtimeMutex m;
+    uint64_t counter{}; // not atomic, loses increments if two threads have the mutex
+    std::vector<std::thread> threads;
+    threads.reserve(threadCount);
+    for(uint64_t t = 0; t < threadCount; ++t) {
+        threads.emplace_back([&m, &counter]() {
+            for(uint64_t i = 0; i < rounds; ++i) {
+                std::scoped_lock const l{m};
+                ++counter;
+            }
+        });
+    }
+    for(auto &t : threads) {
+        t.join();
+    }
+
+    REQUIRE(counter == threadCount * rounds);
+}
+
+#if defined(__linux__) && !defined(ICHOR_MUSL)
+TEST_CASE("StlTests: RealtimeMutex has priority inheritance") {
+    // Field 18 of /proc/self/task/<tid>/stat: the priority used by the scheduler, including an inherited one. -1 - rtprio for real-time.
+    auto const getPriority = [](long tid) {
+        std::ifstream file{"/proc/self/task/" + std::to_string(tid) + "/stat"};
+        std::string line;
+        std::getline(file, line);
+        std::istringstream fields{line.substr(line.rfind(')') + 1)};
+        std::string field;
+        for(int i = 3; i <= 18; ++i) {
+            fields >> field;
+        }
+        return field;
+    };
+
+    RealtimeMutex m;
+    std::atomic<bool> permitted{true};
+    std::string boosted;
+    std::string const before = getPriority(::syscall(SYS_gettid));
+
+    m.lock();
+    std::thread waiter{[&]() {
+        sched_param const param{.sched_priority = 10};
+        if(::pthread_setschedparam(::pthread_self(), SCHED_FIFO, &param) != 0) {
+            permitted = false;
+            return;
+        }
+        m.lock();
+        m.unlock();
+    }};
+    auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while(permitted && boosted != "-11" && std::chrono::steady_clock::now() < end) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        boosted = getPriority(::syscall(SYS_gettid));
+    }
+    m.unlock();
+    waiter.join();
+
+    if(!permitted) {
+        SKIP("not allowed to use real-time priorities");
+    }
+    REQUIRE(boosted == "-11");
+    REQUIRE(getPriority(::syscall(SYS_gettid)) == before);
+}
+#endif
 
 TEST_CASE("StlTests: RealtimeReadWriteMutex basics") {
     RealtimeReadWriteMutex m;

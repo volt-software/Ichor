@@ -2,8 +2,7 @@
 
 #include <ichor/Assert.h>
 #include <ichor/DependencyManager.h>
-#include <ichor/stl/RealtimeReadWriteMutex.h>
-#include <shared_mutex>
+#include <ichor/stl/RealtimeMutex.h>
 #include <mutex>
 
 #ifdef DEBUG_CHANNEL
@@ -28,7 +27,7 @@ namespace Ichor {
         template <typename EventT, typename... Args>
         requires Derived<EventT, Event>
         void broadcastEvent(DependencyManager &originatingManager, Args&&... args) {
-            std::shared_lock l(_mutex);
+            std::unique_lock l(_mutex);
             for(auto &[key, manager] : _managers) {
                 if(manager->getId() == originatingManager.getId()) {
                     continue;
@@ -48,7 +47,7 @@ namespace Ichor {
         template <typename EventT, typename... Args>
         requires Derived<EventT, Event>
         void sendEventTo(uint64_t id, Args&&... args) {
-            std::shared_lock l(_mutex);
+            std::unique_lock l(_mutex);
             auto manager = _managers.find(id);
 
             if(manager == end(_managers)) {
@@ -63,6 +62,6 @@ namespace Ichor {
         }
     private:
         unordered_map<uint64_t, DependencyManager*> _managers{};
-        v1::RealtimeReadWriteMutex _mutex{};
+        v1::RealtimeMutex _mutex{}; // guards _managers
     };
 }
