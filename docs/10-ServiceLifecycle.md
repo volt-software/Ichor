@@ -74,7 +74,7 @@ They return an error if it won't happen: its `start()` failed (`START_FAILED`), 
 
 ## Quitting
 
-A QuitEvent makes every service one that should be removed. Services with a later deadline are asked later, unless something they require stops earlier. Nothing is started anymore. The event loop ends when all services have stopped and all coroutines have finished.
+A QuitEvent makes every service one that should be removed. Services with a later deadline are asked once all services with an earlier one have stopped, unless something they require stops earlier. With such a deadline a logger can stay around for services that don't depend on it. Deadlines up to INTERNAL_DEPENDENCY_DEADLINE count as the same. Nothing is started anymore. The event loop ends when all services have stopped and all coroutines have finished.
 
 A service can use what it requires until it has stopped, its timers included: they keep expiring and it can still create new ones, also in `stop()`. Quitting therefore takes as long as the longest wait of a coroutine. End a long one in `onStopRequested()`, and give waits for something outside of the program a timeout: a server that never answers otherwise keeps it from quitting.
 

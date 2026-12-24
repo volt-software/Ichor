@@ -23,7 +23,7 @@ namespace {
     }
 }
 
-void Ichor::DependencyManager::markDirty(ILifecycleManager &svc, RelativeDeadline deadline, tl::optional<std::chrono::steady_clock::time_point> since) {
+void Ichor::DependencyManager::markDirty(ILifecycleManager &svc, RelativeDeadline deadline) {
     if(svc._lifecycle.dirtyDeadline == deadline) {
         return;
     }
@@ -41,7 +41,7 @@ void Ichor::DependencyManager::markDirty(ILifecycleManager &svc, RelativeDeadlin
     queue->ids.push_back(svc.serviceId());
     if(!queue->eventQueued) {
         queue->eventQueued = true;
-        _eventQueue.pushEventWithDeadline<ReconcileEvent>(ServiceIdType{0}, since ? Deadline::after(*since, deadline) : Deadline::fromNow(deadline));
+        _eventQueue.pushEventWithDeadline<ReconcileEvent>(ServiceIdType{0}, deadline);
     }
 }
 
@@ -49,8 +49,7 @@ void Ichor::DependencyManager::markDirty(ILifecycleManager &svc) {
     markDirty(svc, reconcileDeadlineOf(svc));
 }
 
-void Ichor::DependencyManager::reconcileDirtyServices(Deadline current) {
-    auto const deadline = current.relative;
+void Ichor::DependencyManager::reconcileDirtyServices(RelativeDeadline deadline) {
     // Looked up again for every service: reconciling one can mark others
     auto const findQueue = [this, deadline]() {
         return std::ranges::find_if(_dirtyServices, [deadline](DirtyServices const &dirty) { return dirty.eventQueued && dirty.deadline == deadline; });
@@ -85,9 +84,8 @@ void Ichor::DependencyManager::reconcileDirtyServices(Deadline current) {
         reconcile(svc, deadline);
     }
 
-    // When quitting, all of these have to stop before the services with a later deadline, however long that takes. Otherwise this makes room for
-    // events that were pushed since.
-    _eventQueue.pushEventWithDeadline<ReconcileEvent>(ServiceIdType{0}, _quitEventReceived ? current : Deadline::fromNow(deadline));
+    // The rest later, which makes room for events that were pushed since
+    _eventQueue.pushEventWithDeadline<ReconcileEvent>(ServiceIdType{0}, deadline);
 }
 
 void Ichor::DependencyManager::reconcile(ILifecycleManager &svc, RelativeDeadline deadline) {
@@ -237,7 +235,7 @@ void Ichor::DependencyManager::finishStartingService(ILifecycleManager &svc) {
     ICHOR_ASSERT(svc.getServiceState() == ServiceState::INSTALLED, "service {}:{} is {} after its start() finished", svc.serviceId(), svc.implementationName(), svc.getServiceState());
     INTERNAL_DEBUG("start() of {}:{} failed", svc.serviceId(), svc.implementationName());
     svc._lifecycle.startFailed = true;
-    _servicesNotInstalled--;
+    countStopped(svc);
     finishStateWaiters(svc.serviceId(), true, WaitError::START_FAILED);
 }
 
@@ -313,7 +311,7 @@ void Ichor::DependencyManager::finishStoppingService(ILifecycleManager &svc) {
     ICHOR_ASSERT_ALWAYS(svc.getServiceState() == ServiceState::INSTALLED, "service {}:{} is {} instead of INSTALLED after its stop() finished", svc.serviceId(), svc.implementationName(), svc.getServiceState());
     ICHOR_ASSERT(svc.getDependees().empty(), "service {}:{} is stopped but still used by {}", svc.serviceId(), svc.implementationName(), fmt::join(svc.getDependees(), ", "));
 
-    _servicesNotInstalled--;
+    countStopped(svc);
     clearServiceRegistrations(svc.serviceId());
     finishStateWaiters(svc.serviceId(), false, {});
 }
@@ -359,16 +357,21 @@ void Ichor::DependencyManager::forgetDependenciesOfRemovedService(ILifecycleMana
 }
 
 void Ichor::DependencyManager::quitServices() {
+    if(_quitEventReceived) {
+        return;
+    }
     _quitEventReceived = true;
-    // The same for all, as their order depends on small differences between deadlines
-    auto const now = std::chrono::steady_clock::now();
 
     for(auto const &[key, svc] : _services) {
-        if(svc->isInternalManager() || svc->getServiceState() == ServiceState::INSTALLED) {
+        // INSTALLED in a transition: its start() or stop() is done, but that still has to be handled
+        if(svc->isInternalManager() || (svc->getServiceState() == ServiceState::INSTALLED && svc->_lifecycle.transition == LifecycleTransition::NONE)) {
             continue;
         }
-        markDirty(*svc, quitDeadlineOf(*svc), now);
+        auto &group = _quitGroups[quitDeadlineOf(*svc)];
+        group.ids.push_back(svc->serviceId());
+        group.notStopped++;
     }
+    quitNextServices();
 
     // Nothing that others wait for has to happen anymore
     std::vector<ServiceIdType> waitedFor{};
@@ -380,6 +383,36 @@ void Ichor::DependencyManager::quitServices() {
         finishStateWaiters(svcId, true, WaitError::QUITTING);
         finishStateWaiters(svcId, false, WaitError::QUITTING);
     }
+}
+
+void Ichor::DependencyManager::quitNextServices() {
+    // Only the order of the deadlines matters here. Leaving it to the queue isn't enough: a stop() can take longer than the time in between them.
+    while(!_quitGroups.empty() && _quitGroups.begin()->second.notStopped == 0) {
+        _quitGroups.erase(_quitGroups.begin());
+    }
+    if(_quitGroups.empty() || _quitGroups.begin()->second.asked) {
+        return;
+    }
+
+    auto &[deadline, group] = *_quitGroups.begin();
+    group.asked = true;
+    for(auto const svcId : group.ids) {
+        if(auto const svcIt = _services.find(svcId); svcIt != _services.end()) {
+            markDirty(*svcIt->second, deadline);
+        }
+    }
+}
+
+void Ichor::DependencyManager::countStopped(ILifecycleManager const &svc) {
+    _servicesNotInstalled--;
+    if(!_quitEventReceived) {
+        return;
+    }
+    // Services are never started anymore, so this was one of them
+    auto const group = _quitGroups.find(quitDeadlineOf(svc));
+    ICHOR_ASSERT(group != _quitGroups.end() && group->second.notStopped > 0, "service {}:{} stopped while quitting but wasn't running", svc.serviceId(), svc.implementationName());
+    group->second.notStopped--;
+    quitNextServices();
 }
 
 void Ichor::DependencyManager::finishStateWaiters(ServiceIdType svcId, bool started, tl::optional<WaitError> error) {

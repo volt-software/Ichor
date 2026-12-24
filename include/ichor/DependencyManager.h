@@ -6,6 +6,7 @@
 #include <memory>
 #include <chrono>
 #include <atomic>
+#include <map>
 #include <span>
 #include <ichor/interfaces/IFrameworkLogger.h>
 #include <ichor/dependency_management/AdvancedService.h>
@@ -1106,11 +1107,11 @@ namespace Ichor {
         // Reconciling, see Lifecycle.h and src/ichor/dependency_management/Reconciler.cpp
 
         /// Something changed for svc: reconcile it in a ReconcileEvent with this deadline, by default its own (if earlier than
-        /// INTERNAL_DEPENDENCY_DEADLINE), counting from since or else now. Doesn't do anything else, so this can be called from anywhere.
+        /// INTERNAL_DEPENDENCY_DEADLINE). Doesn't do anything else, so this can be called from anywhere.
         void markDirty(ILifecycleManager &svc);
-        void markDirty(ILifecycleManager &svc, RelativeDeadline deadline, tl::optional<std::chrono::steady_clock::time_point> since = {});
-        /// Reconciles the services marked with the relative deadline of the current ReconcileEvent, or the first of them
-        void reconcileDirtyServices(Deadline current);
+        void markDirty(ILifecycleManager &svc, RelativeDeadline deadline);
+        /// Reconciles the services marked with this deadline, or the first of them
+        void reconcileDirtyServices(RelativeDeadline deadline);
         /// Takes the steps svc can take now towards what it should be. Can remove svc. deadline: of the event being handled.
         void reconcile(ILifecycleManager &svc, RelativeDeadline deadline);
         /// Gives back the providers of svc that want to stop, as far as svc can do without them in its state
@@ -1136,6 +1137,10 @@ namespace Ichor {
         void forgetDependenciesOfRemovedService(ILifecycleManager &svc, RelativeDeadline deadline);
         /// Every service should be removed from now on
         void quitServices();
+        /// Asks the services with the earliest deadline that haven't been asked yet to stop, once all those with an earlier one have stopped
+        void quitNextServices();
+        /// svc doesn't count as started anymore: its start() failed or its stop() is done
+        void countStopped(ILifecycleManager const &svc);
         /// See waitForServiceStarted() and waitForServiceStopped()
         [[nodiscard]] Task<tl::expected<void, WaitError>> waitForState(ServiceIdType svcId, bool started);
         /// Resumes the coroutines waiting for svcId to start (or stop), with an error if that isn't going to happen
@@ -1286,6 +1291,13 @@ namespace Ichor {
         };
         bool _hasRanks{}; // whether any service has had a rank, see ServiceMeta::rank()
         std::vector<DirtyServices> _dirtyServices{};
+        /// Services that stop at the same time when quitting
+        struct QuitGroup final {
+            std::vector<ServiceIdType> ids{};
+            uint64_t notStopped{};
+            bool asked{};
+        };
+        std::map<RelativeDeadline, QuitGroup> _quitGroups{}; // those that haven't stopped yet
         uint64_t _servicesNotInstalled{}; // starting, running or stopping, without the internal ones
         IEventQueue &_eventQueue;
         IFrameworkLogger *_logger{};

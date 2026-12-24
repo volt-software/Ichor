@@ -54,6 +54,7 @@ void Ichor::DependencyManager::start() {
     ICHOR_LOG_DEBUG(_logger, "starting dm {}", _id);
 
     _quitEventReceived = false;
+    _quitGroups.clear();
     // start() runs on the manager's thread, which may not be the thread setCoroutineStackTracesEnabled() was called on
     Ichor::v1::Detail::_captureCoroutineStackTraces = _coroutineStackTracesEnabled;
     _started.store(true, std::memory_order_release);

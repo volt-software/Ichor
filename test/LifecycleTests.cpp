@@ -564,3 +564,61 @@ TEST_CASE("LifecycleTests: starting many services lets more urgent events in bet
 
     f.quit();
 }
+
+TEST_CASE("LifecycleTests: quitting stops services in the order of their deadlines") {
+    std::vector<RelativeDeadline> stopped{};
+    struct Service final : public AdvancedService<Service> {
+        struct Config final {
+            std::vector<RelativeDeadline> *stopped{};
+            RelativeDeadline deadline{};
+            bool slow{};
+        };
+        Service(DependencyRegister &, Properties props, Config config) : AdvancedService(std::move(props)), _config(config) {}
+        ~Service() final = default;
+        Task<void> stop() final {
+            if(_config.slow) {
+                // Until long after the later deadlines, and lets the event loop handle other things in between
+                std::this_thread::sleep_for(60ms);
+                co_await GetThreadLocalManager().pushEventWithDeadlineAsync<RunFunctionEvent>(getServiceId(), 200ms, false, []() {});
+            }
+            _config.stopped->push_back(_config.deadline);
+            co_return;
+        }
+        Config _config;
+    };
+
+    std::vector<RelativeDeadline> expected{};
+    Fixture f{[&](Fixture &x) {
+        auto const add = [&](RelativeDeadline deadline, bool slow = false) {
+            x.dm.createServiceManager<Service>(Service::Config{.stopped = &stopped, .deadline = deadline, .slow = slow}, Properties{}, deadline);
+            expected.push_back(deadline);
+        };
+        add(NO_DEADLINE);
+        // Less apart than it takes to stop them
+        for(int i = 0; i < 20; i++) {
+            add(50ms + std::chrono::microseconds(i * 7 % 20));
+        }
+        add(20ms, true);
+        // More than one ReconcileEvent handles
+        for(int i = 0; i < 100; i++) {
+            add(30ms);
+        }
+    }};
+    f.quit();
+
+    std::ranges::sort(expected);
+    REQUIRE(stopped == expected);
+}
+
+TEST_CASE("LifecycleTests: services can be asked to quit more than once") {
+    AsyncManualResetEvent evt{};
+    Fixture f{[&](Fixture &x) {
+        x.add({.name = "a", .stopWaitsFor = &evt});
+        x.add({.name = "b"});
+    }};
+    f.queue->pushEvent<QuitEvent>(ServiceIdType{0});
+    f.run([&]() { f.queue->pushEvent<QuitEvent>(ServiceIdType{0}); });
+    f.run([&]() { evt.set(); });
+    f.thread.join();
+    REQUIRE(f.log == Log{"a start", "b start", "a stopping", "b stop", "a stop"});
+}
