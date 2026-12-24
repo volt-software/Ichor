@@ -5,7 +5,9 @@
 #include <ichor/events/RunFunctionEvent.h>
 #include <catch2/generators/catch_generators.hpp>
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <csignal>
 #include "TestEvents.h"
 #include "TestServices/UselessService.h"
 #include <ichor/event_queues/CondVarQueue.h>
@@ -30,7 +32,6 @@
 #include <ichor/ichor_liburing.h>
 #include <vector>
 #include <algorithm>
-#include <csignal>
 #include <sys/wait.h>
 
 namespace {
@@ -866,6 +867,7 @@ TEST_CASE("QueueTests: coroutines keep the deadline of the event they handle") {
 
 namespace Ichor::v1::Detail {
     extern std::atomic<bool> sigintQuit;
+    void on_sigint(int sig);
 }
 
 namespace {
@@ -1074,6 +1076,165 @@ TEST_CASE("QueueTests: yieldIfUrgent lets the event loop quit after a signal") {
     queue.start(DoNotCaptureSigInt);
     REQUIRE(yields);
 }
+
+#ifdef __linux__
+namespace {
+    /// Its stop() isn't done right away
+    struct SlowlyStoppingService final : public AdvancedService<SlowlyStoppingService> {
+        struct Config final {
+            std::atomic<bool> *stopped{};
+        };
+        SlowlyStoppingService(DependencyRegister &, Properties props, Config config) : AdvancedService(std::move(props)), _config(config) {}
+        ~SlowlyStoppingService() final = default;
+        Task<void> stop() final {
+            co_await GetThreadLocalManager().pushEventWithDeadlineAsync<RunFunctionEvent>(getServiceId(), DEFAULT_DEADLINE, false, []() {});
+            *_config.stopped = true;
+            co_return;
+        }
+        Config _config;
+    };
+}
+
+TEST_CASE("QueueTests: SIGINT stops the services of an idle queue and then the queue") {
+    ScopeGuard const reset{[]() noexcept {
+        ::signal(SIGINT, SIG_DFL);
+        Ichor::v1::Detail::sigintQuit = false;
+    }};
+
+    auto const check = [](IEventQueue &queue) {
+#ifdef ICHOR_USE_BOOST_BEAST
+        // Doesn't give services any time to stop after a signal
+        if(queue.get_queue_name_hash() == typeNameHash<BoostAsioQueue>()) {
+            return;
+        }
+#endif
+        Ichor::v1::Detail::sigintQuit = false;
+        // Not by the queue, which only does so for the first one of a process
+        REQUIRE(::signal(SIGINT, Ichor::v1::Detail::on_sigint) != SIG_ERR);
+        std::atomic<bool> stopped{};
+        queue.getManager().createServiceManager<SlowlyStoppingService>(SlowlyStoppingService::Config{.stopped = &stopped});
+
+        auto const queueThread = pthread_self();
+        auto const start = std::chrono::steady_clock::now();
+        std::thread t([&]() {
+            waitForRunning(queue.getManager());
+            // Long enough to be waiting for something to happen
+            std::this_thread::sleep_for(50ms);
+            pthread_kill(queueThread, SIGINT);
+        });
+        runQueue(queue);
+        t.join();
+
+        REQUIRE(stopped);
+        // Without having to give up on the services after the 5 seconds they get
+        REQUIRE(std::chrono::steady_clock::now() - start < 4s);
+    };
+
+    forEveryQueue(check);
+
+#ifdef ICHOR_USE_LIBURING
+    // With the default time to wait for completions, so that the signal interrupts that
+    std::thread t([&]() {
+        INFO("IOUringQueue with default settings");
+        auto queue = std::make_unique<IOUringQueue>();
+        REQUIRE(queue->createEventLoop());
+        Ichor::v1::Detail::_local_dm = &queue->getManager();
+        check(*queue);
+    });
+    t.join();
+#endif
+}
+#endif
+
+#ifdef ICHOR_USE_SDEVENT
+TEST_CASE("QueueTests: SdeventQueue handles events while other threads keep pushing") {
+    struct State final {
+        SdeventQueue queue{};
+        uint64_t pushed{};
+        uint64_t handled{};
+    } state{};
+    auto *loop = state.queue.createEventLoop();
+    Ichor::v1::Detail::_local_dm = &state.queue.getManager();
+    ScopeGuard const reset{[]() noexcept { Ichor::v1::Detail::_local_dm = nullptr; }};
+    state.queue.start(DoNotCaptureSigInt);
+
+    // Makes sure that there are new events from another thread in every iteration of the event loop
+    sd_event_source *source{};
+    REQUIRE(sd_event_add_defer(loop, &source, [](sd_event_source *, void *) { return 0; }, &state) >= 0);
+    REQUIRE(sd_event_source_set_enabled(source, SD_EVENT_ON) >= 0);
+    REQUIRE(sd_event_source_set_priority(source, SD_EVENT_PRIORITY_IDLE) >= 0);
+    REQUIRE(sd_event_source_set_prepare(source, [](sd_event_source *, void *userdata) {
+        auto &s = *static_cast<State*>(userdata);
+        std::thread([&s]() {
+            s.queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&s]() { s.handled++; });
+        }).join();
+        s.pushed++;
+        return 0;
+    }) >= 0);
+
+    for(int i = 0; i < 100; i++) {
+        REQUIRE(sd_event_run(loop, 0) >= 0);
+    }
+    sd_event_source_unref(source);
+
+    REQUIRE(state.pushed >= 50);
+    REQUIRE(state.handled >= 20);
+}
+
+TEST_CASE("QueueTests: other sources of an sd-event loop get their turn while there are always events") {
+    std::thread t([]() {
+        SdeventQueue queue{};
+        auto *loop = queue.createEventLoop();
+        Ichor::v1::Detail::_local_dm = &queue.getManager();
+        queue.start(DoNotCaptureSigInt);
+
+        struct Counts final {
+            int timer{};
+            int io{};
+            uint64_t events{};
+            std::array<int, 2> fds{};
+        } counts{};
+        REQUIRE(pipe(counts.fds.data()) == 0);
+        REQUIRE(write(counts.fds[1], "x", 1) == 1);
+
+        sd_event_source *timer{};
+        REQUIRE(sd_event_add_time_relative(loop, &timer, CLOCK_MONOTONIC, 1'000, 1, [](sd_event_source *source, uint64_t, void *userdata) {
+            static_cast<Counts*>(userdata)->timer++;
+            sd_event_source_set_time_relative(source, 1'000);
+            return sd_event_source_set_enabled(source, SD_EVENT_ON);
+        }, &counts) >= 0);
+        // Always readable, so also has to leave turns for the events
+        sd_event_source *io{};
+        REQUIRE(sd_event_add_io(loop, &io, counts.fds[0], EPOLLIN, [](sd_event_source *, int, uint32_t, void *userdata) {
+            static_cast<Counts*>(userdata)->io++;
+            return 0;
+        }, &counts) >= 0);
+
+        // There always is an event, until the others had enough turns or don't get any
+        auto const start = std::chrono::steady_clock::now();
+        std::function<void()> const next = [&]() {
+            counts.events++;
+            if((counts.timer >= 10 && counts.io >= 10 && counts.events >= 10) || std::chrono::steady_clock::now() - start > 5s) {
+                queue.pushEvent<QuitEvent>(ServiceIdType{0});
+            } else {
+                queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, next);
+            }
+        };
+        next();
+        sd_event_loop(loop);
+
+        sd_event_source_unref(timer);
+        sd_event_source_unref(io);
+        close(counts.fds[0]);
+        close(counts.fds[1]);
+        Ichor::v1::Detail::_local_dm = nullptr;
+        REQUIRE(counts.timer >= 10);
+        REQUIRE(counts.io >= 10);
+        REQUIRE(counts.events >= 10);
+    });
+    t.join();
+}
+#endif
 
 #ifdef ICHOR_USE_LIBURING
 TEST_CASE("QueueTests: yieldIfUrgent submits requests and gives way to their completions") {

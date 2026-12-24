@@ -3,6 +3,7 @@
 #include <utility>
 #include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/DependencyManager.h>
+#include <ichor/ScopeGuard.h>
 
 namespace Ichor::v1::Detail {
     extern std::atomic<bool> sigintQuit;
@@ -17,6 +18,11 @@ namespace Ichor {
 
     CondVarQueue::~CondVarQueue() {
         BaseEventQueue::stopDm();
+        // Destroying an event can push a new one
+        while(!_events.empty() || _hasOtherThreadEvents.load(std::memory_order_acquire)) {
+            _events.clear();
+            takeOtherThreadEvents();
+        }
 
         if(v1::Detail::registeredSignalHandler) {
             if (::signal(SIGINT, SIG_DFL) == SIG_ERR) {
@@ -42,10 +48,19 @@ namespace Ichor {
 //            }
 //#endif
 
+        // Before the event can be handled, which subtracts it again
+        _pendingEvents.fetch_add(1, std::memory_order_acq_rel);
+
+        if(std::this_thread::get_id() == _threadId.load(std::memory_order_relaxed)) {
+            _events.push(std::move(event));
+            return;
+        }
+
         bool wakeUp{};
         {
-            std::scoped_lock const l(_eventsMutex);
-            _events.push(std::move(event));
+            std::scoped_lock const l(_otherThreadEventsMutex);
+            _otherThreadEvents.push_back(std::move(event));
+            _hasOtherThreadEvents.store(true, std::memory_order_release);
             wakeUp = std::exchange(_waiting, false);
         }
         // Without holding the mutex, the woken up thread needs it right away
@@ -54,19 +69,30 @@ namespace Ichor {
         }
     }
 
+    void CondVarQueue::takeOtherThreadEvents() {
+        {
+            std::scoped_lock const l(_otherThreadEventsMutex);
+            _hasOtherThreadEvents.store(false, std::memory_order_relaxed);
+            std::swap(_otherThreadEvents, _otherThreadEventsTaken);
+        }
+
+        for(auto &event : _otherThreadEventsTaken) {
+            _events.push(std::move(event));
+        }
+        _otherThreadEventsTaken.clear();
+    }
+
     bool CondVarQueue::empty() const noexcept {
-        std::scoped_lock const l(_eventsMutex);
-        return _events.empty() && !_processingEvt.load(std::memory_order_acquire);
+        return _pendingEvents.load(std::memory_order_acquire) == 0;
     }
 
     uint64_t CondVarQueue::size() const noexcept {
-        std::scoped_lock const l(_eventsMutex);
-        return static_cast<uint64_t>(_events.size()) + _processingEvt.load(std::memory_order_acquire);
+        return _pendingEvents.load(std::memory_order_acquire);
     }
 
     bool CondVarQueue::hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
-        std::scoped_lock const l(_eventsMutex);
-        return _events.hasBefore(at);
+        // How urgent the events of other threads are is only known once the event loop takes them
+        return _events.hasBefore(at) || _hasOtherThreadEvents.load(std::memory_order_acquire);
     }
 
     bool CondVarQueue::is_running() const noexcept {
@@ -85,52 +111,49 @@ namespace Ichor {
             }
         }
 
+        _threadId.store(std::this_thread::get_id(), std::memory_order_relaxed);
+        ScopeGuard const stopped{[this]() noexcept { _threadId.store({}, std::memory_order_relaxed); }};
+
         startDm();
 
         while(!shouldQuit()) [[likely]] {
-            std::unique_lock l(_eventsMutex);
-            while(!shouldQuit() && _events.empty()) {
-                // Spinlock 10ms before going to sleep, improves latency in high workload cases at the expense of CPU usage
-                if(_spinlock) {
-                    l.unlock();
-                    auto start = std::chrono::steady_clock::now();
-                    while(std::chrono::steady_clock::now() < start + 10ms) {
-                        l.lock();
-                        if(!_events.empty()) {
-                            goto spinlockBreak;
-                        }
-                        l.unlock();
-                    }
-                    l.lock();
-                }
-                // Being woken up from another thread incurs a cost of ~0.4ms on my machine (see benchmarks/README.md for specs)
-                _wakeup.wait_for(l, 500ms, [this]() {
-                    shouldAddQuitEvent();
-                    // Still holding _eventsMutex until it is waiting, so a push either is seen here or sees this
-                    _waiting = !shouldQuit() && _events.empty();
-                    return !_waiting;
-                });
-                _waiting = false; // after a timeout
+            if(_hasOtherThreadEvents.load(std::memory_order_acquire)) {
+                takeOtherThreadEvents();
             }
-            spinlockBreak:
-
             shouldAddQuitEvent();
 
-            if(shouldQuit()) [[unlikely]] {
-                break;
+            if(_events.empty()) {
+                waitForOtherThreads();
+                continue;
             }
 
-            // Before the event leaves _events, otherwise empty() and size() on another thread can miss it in between
-            _processingEvt.store(true, std::memory_order_release);
             auto evt = _events.pop();
-            l.unlock();
             processEvent(evt);
-            _processingEvt.store(false, std::memory_order_release);
+            _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
         }
 
         stopDm();
 
         return true;
+    }
+
+    void CondVarQueue::waitForOtherThreads() {
+        // Spinlock 10ms before going to sleep, improves latency in high workload cases at the expense of CPU usage
+        if(_spinlock) {
+            auto const start = std::chrono::steady_clock::now();
+            while(std::chrono::steady_clock::now() < start + 10ms) {
+                if(_hasOtherThreadEvents.load(std::memory_order_acquire)) {
+                    return;
+                }
+            }
+        }
+
+        std::unique_lock l(_otherThreadEventsMutex);
+        // Still holding the mutex until it is waiting, so a push either is seen here or sees this
+        _waiting = _otherThreadEvents.empty();
+        // Being woken up from another thread incurs a cost of ~0.4ms on my machine (see benchmarks/README.md for specs)
+        _wakeup.wait_for(l, 500ms, [this]() { return !_otherThreadEvents.empty(); });
+        _waiting = false; // after a timeout
     }
 
     bool CondVarQueue::shouldQuit() {
@@ -148,8 +171,7 @@ namespace Ichor {
         bool const shouldQuit = v1::Detail::sigintQuit.load(std::memory_order_acquire);
 
         if(shouldQuit && !_quitEventSent) {
-            // assume _eventsMutex is locked
-            _events.push(std::make_unique<QuitEvent>(getNextEventId(), ServiceIdType{0}, Deadline::fromNow(DEFAULT_DEADLINE)));
+            pushEvent<QuitEvent>(ServiceIdType{0});
             _quitEventSent = true;
             _whenQuitEventWasSent = std::chrono::steady_clock::now();
         }

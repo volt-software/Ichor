@@ -16,7 +16,8 @@ namespace Ichor {
     class SdeventQueue final : public ISdeventQueue {
     public:
         SdeventQueue();
-        explicit SdeventQueue(uint64_t unused);
+        /// \param quitTimeoutMs how long services get to stop after SIGINT, before quitting without waiting for them
+        explicit SdeventQueue(uint64_t quitTimeoutMs);
         ~SdeventQueue() final;
 
         void pushEventInternal(std::unique_ptr<Event> &&event) final;
@@ -38,13 +39,19 @@ namespace Ichor {
     private:
         void registerEventFd();
         void registerTimer();
-        void registerEventsSource();
-        /// Makes the event loop handle the most urgent event
+        /// Makes the event loop handle the most urgent event, if there is one and it isn't going to already
+        void scheduleNextEvent();
+        void handleNextEvent();
+        /// Moves the events of other threads to _events
+        void takeOtherThreadEvents();
+        /// Starts quitting after SIGINT, and stops waiting for it when that takes too long
+        void checkForSignal();
         [[nodiscard]] bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept final;
-        void enableEventsSource();
 
-        mutable v1::RealtimeMutex _otherThreadEventsMutex{};
+        v1::RealtimeMutex _otherThreadEventsMutex{};
         std::vector<std::unique_ptr<Event>> _otherThreadEvents{}; // in the order they were pushed
+        std::vector<std::unique_ptr<Event>> _otherThreadEventsTaken{}; // empty in between, to reuse its memory
+        std::atomic<bool> _hasOtherThreadEvents{false}; // the eventfd was written to for them, only the first push after taking them does so
         sd_event* _eventQueue{};
         std::atomic<uint64_t> _pendingEvents{}; // pushed by any thread and not done being handled
         std::atomic<bool> _quit{false};
@@ -53,6 +60,10 @@ namespace Ichor {
         std::thread::id _threadId{};
         sd_event_source *_eventfdSource{};
         sd_event_source *_timerSource{};
-        sd_event_source *_eventsSource{}; // enabled while there is something in _events
+        sd_event_source *_eventsSource{}; // only there when an event is going to be handled
+        sd_event_source *_quitSource{}; // ends the event loop, once quit() was called
+        bool _quitEventSent{false};
+        std::chrono::steady_clock::time_point _whenQuitEventWasSent{};
+        uint64_t _quitTimeoutMs{5'000};
     };
 }

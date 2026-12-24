@@ -784,6 +784,9 @@ namespace Ichor::v1::Detail {
             bool stillInFlight{};
 
             auto ret = io_uring_wait_cqes(_eventQueuePtr, &cqe, 1, &ts, nullptr);
+            if(ret == -EINTR) {
+                continue;
+            }
             if(ret < 0 && ret != -ETIME) [[unlikely]] {
                 fmt::println("io_uring_wait_cqes() failed, ret {}", -ret);
                 std::terminate();
@@ -1062,7 +1065,8 @@ namespace Ichor::v1::Detail {
             ret = io_uring_submit_and_get_events(_eventQueuePtr);
         }
         _submitSoon = false;
-        if(ret < 0 && ret != -ETIME) [[unlikely]] {
+        // -EINTR: a signal ended the wait, the event loop looks at whether that was one to quit
+        if(ret < 0 && ret != -ETIME && ret != -EINTR) [[unlikely]] {
             if(ret == -EBADF) {
                 fmt::println("entering io_uring failed, ret {}. Did you create the event loop on the same thread as you started the queue?", -ret);
             } else {

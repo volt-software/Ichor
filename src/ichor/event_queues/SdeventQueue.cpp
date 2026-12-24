@@ -20,7 +20,7 @@ namespace Ichor {
         _threadId = std::this_thread::get_id(); // re-set in functions below, because adding events when the queue isn't running yet cannot be done from another thread.
     }
 
-    SdeventQueue::SdeventQueue(uint64_t unused) : _eventfd(eventfd(0, EFD_NONBLOCK)) {
+    SdeventQueue::SdeventQueue(uint64_t quitTimeoutMs) : _eventfd(eventfd(0, EFD_NONBLOCK)), _quitTimeoutMs(quitTimeoutMs) {
         _threadId = std::this_thread::get_id(); // re-set in functions below, because adding events when the queue isn't running yet cannot be done from another thread.
     }
 
@@ -32,6 +32,7 @@ namespace Ichor {
             sd_event_source_unref(_eventfdSource);
             sd_event_source_unref(_timerSource);
             sd_event_source_unref(_eventsSource);
+            sd_event_source_unref(_quitSource);
         } else {
             close(_eventfd);
         }
@@ -78,6 +79,9 @@ namespace Ichor {
                 std::scoped_lock const l(_otherThreadEventsMutex);
                 _otherThreadEvents.push_back(std::move(event));
             }
+            if(_hasOtherThreadEvents.exchange(true, std::memory_order_acq_rel)) {
+                return;
+            }
 
             uint64_t val = 1;
             if (write(_eventfd, &val, sizeof(val)) < 0) {
@@ -88,7 +92,7 @@ namespace Ichor {
         }
 
         _events.push(std::move(event));
-        enableEventsSource();
+        scheduleNextEvent();
     }
 
     bool SdeventQueue::empty() const {
@@ -118,12 +122,8 @@ namespace Ichor {
     }
 
     bool SdeventQueue::hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
-        if(_events.hasBefore(at)) {
-            return true;
-        }
-        // The event loop takes these before it handles the next event
-        std::scoped_lock const l(_otherThreadEventsMutex);
-        return !_otherThreadEvents.empty();
+        // How urgent the events of other threads are is only known once the event loop takes them, which it does before handling the next event
+        return _events.hasBefore(at) || _hasOtherThreadEvents.load(std::memory_order_acquire);
     }
 
     bool SdeventQueue::is_running() const noexcept {
@@ -145,7 +145,6 @@ namespace Ichor {
 
         registerEventFd();
         registerTimer();
-        registerEventsSource();
         _threadId = std::this_thread::get_id();
 
         _initializedSdevent.store(true, std::memory_order_release);
@@ -157,7 +156,6 @@ namespace Ichor {
         _eventQueue = event;
         registerEventFd();
         registerTimer();
-        registerEventsSource();
         _threadId = std::this_thread::get_id();
         _initializedSdevent.store(true, std::memory_order_release);
     }
@@ -173,7 +171,6 @@ namespace Ichor {
             std::terminate();
         }
 
-        // this capture currently has no way to wake all queues. Multimap f.e. polls sigintQuit, but with sdevent the
         if(captureSigInt && !Ichor::v1::Detail::registeredSignalHandler.exchange(true)) {
             if (::signal(SIGINT, Ichor::v1::Detail::on_sigint) == SIG_ERR) {
                 fmt::println("Couldn't set signal");
@@ -189,13 +186,21 @@ namespace Ichor {
     }
 
     bool SdeventQueue::shouldQuit() {
-        bool const shouldQuit = v1::Detail::sigintQuit.load(std::memory_order_acquire);
+        // Not stored in _quit: that is for quit(), which otherwise thinks that it was already called
+        return _quit.load(std::memory_order_acquire) ||
+            (_quitEventSent && std::chrono::steady_clock::now() - _whenQuitEventWasSent >= std::chrono::milliseconds(_quitTimeoutMs));
+    }
 
-        if (shouldQuit) [[unlikely]] {
-            _quit.store(true, std::memory_order_release);
+    void SdeventQueue::checkForSignal() {
+        if(v1::Detail::sigintQuit.load(std::memory_order_acquire) && !_quitEventSent) [[unlikely]] {
+            _quitEventSent = true;
+            _whenQuitEventWasSent = std::chrono::steady_clock::now();
+            pushEvent<QuitEvent>(ServiceIdType{0});
         }
 
-        return _quit.load(std::memory_order_acquire);
+        if(shouldQuit()) [[unlikely]] {
+            quit();
+        }
     }
 
     void SdeventQueue::quit() {
@@ -205,25 +210,20 @@ namespace Ichor {
             return; // already handled
         }
 
-        sd_event_source *src{};
-        int ret = sd_event_add_defer(_eventQueue, &src, [](sd_event_source *source, void *userdata) {
-            auto *q = reinterpret_cast<SdeventQueue*>(userdata);
+        int ret = sd_event_add_defer(_eventQueue, &_quitSource, [](sd_event_source *, void *userdata) {
+            auto *q = static_cast<SdeventQueue*>(userdata);
 
             sd_event_exit(q->_eventQueue, 0);
-            sd_event_source_unref(source);
-
             q->stopDm();
 
             return 0;
         }, this);
 
         if(ret < 0) [[unlikely]] {
-            // memory leak because event.release()
             fmt::println("sd_event_add_defer() failed, ret {}", -ret);
             std::terminate();
         }
-
-        sd_event_source_set_priority(src, std::numeric_limits<int64_t>::max());
+        // With the same priority as everything else: with a lower one, another source that is always ready would keep this from ever happening
     }
 
     void SdeventQueue::registerEventFd() {
@@ -240,15 +240,8 @@ namespace Ichor {
                                           }
                                       }
 
-                                      std::vector<std::unique_ptr<Event>> events{};
-                                      {
-                                          std::scoped_lock const l(q->_otherThreadEventsMutex);
-                                          events.swap(q->_otherThreadEvents);
-                                      }
-                                      for(auto &event : events) {
-                                          q->_events.push(std::move(event));
-                                          q->enableEventsSource();
-                                      }
+                                      // Not only takes the events: other threads that keep pushing would get every other turn of the event loop
+                                      q->handleNextEvent();
 
                                       return static_cast<int>(n);
                                   }, this);
@@ -264,27 +257,19 @@ namespace Ichor {
             fmt::println("sd_event_source_set_io_fd_own() failed, ret {}", -ret);
             std::terminate();
         }
-
-        // Before _eventsSource, which would otherwise first handle another event that can be less urgent than the ones from other threads
-        ret = sd_event_source_set_priority(_eventfdSource, SD_EVENT_PRIORITY_NORMAL - 1);
-
-        if (ret < 0) [[unlikely]] {
-            fmt::println("sd_event_source_set_priority() failed, ret {}", -ret);
-            std::terminate();
-        }
     }
 
     void SdeventQueue::registerTimer() {
         constexpr int delayUs = 500'000;
         // check if loop should quit every 500 ms
         int ret = sd_event_add_time(_eventQueue, &_timerSource, CLOCK_MONOTONIC, 0, 0,
-                                  [](sd_event_source *s, uint64_t usec, void *userdata) {
+                                  [](sd_event_source *s, uint64_t, void *userdata) {
                                       auto *q = reinterpret_cast<SdeventQueue*>(userdata);
-                                      if(q->shouldQuit()) {
-                                          q->quit();
-                                      }
-                                      sd_event_source_set_time(s, usec + delayUs);
-                                      return 0;
+                                      q->checkForSignal();
+                                      // From now: the first time was 0, long ago
+                                      sd_event_source_set_time_relative(s, delayUs);
+                                      // Time sources only go off once by default
+                                      return sd_event_source_set_enabled(s, SD_EVENT_ONESHOT);
                                   }, this);
 
         if (ret < 0) [[unlikely]] {
@@ -293,64 +278,70 @@ namespace Ichor {
         }
     }
 
-    void SdeventQueue::registerEventsSource() {
-        // Handles one event at a time, so that the other sources of the event loop get their turn in between and a more urgent event goes first
-        int ret = sd_event_add_defer(_eventQueue, &_eventsSource, [](sd_event_source *, void *userdata) {
-            auto *q = static_cast<SdeventQueue*>(userdata);
+    void SdeventQueue::takeOtherThreadEvents() {
+        // Cleared before taking the events: a push after this writes to the eventfd again, a push before it is taken below.
+        _hasOtherThreadEvents.store(false, std::memory_order_release);
+        {
+            std::scoped_lock const l(_otherThreadEventsMutex);
+            std::swap(_otherThreadEvents, _otherThreadEventsTaken);
+        }
 
-            if(q->shouldQuit()) [[unlikely]] {
-                q->quit();
-            }
+        for(auto &event : _otherThreadEventsTaken) {
+            _events.push(std::move(event));
+        }
+        _otherThreadEventsTaken.clear();
+    }
 
-            if(q->_events.empty()) {
-                return 0;
-            }
-            auto event = q->_events.pop();
-            if(!q->_events.empty()) {
-                q->enableEventsSource();
-            }
+    void SdeventQueue::scheduleNextEvent() {
+        if(_eventsSource != nullptr || _events.empty()) {
+            return;
+        }
 
-#if ICHOR_EXCEPTIONS_ENABLED
-            try {
-#endif
-                q->processEvent(event);
-
-#if ICHOR_EXCEPTIONS_ENABLED
-            } catch(const std::exception &ex) {
-                fmt::print("Encountered exception: \"{}\", quitting\n", ex.what());
-                q->quit();
-            } catch(...) {
-                fmt::print("Encountered unknown exception, quitting\n");
-                q->quit();
-            }
-#endif
-            q->_pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
-
+        // A new source for every event. The event loop dispatches the source that has been pending the longest, and a defer source that gets enabled
+        // again counts as pending since it was created: the other sources of the event loop would never get their turn.
+        int const ret = sd_event_add_defer(_eventQueue, &_eventsSource, [](sd_event_source *, void *userdata) {
+            static_cast<SdeventQueue*>(userdata)->handleNextEvent();
             return 0;
         }, this);
 
-        if (ret < 0) [[unlikely]] {
+        // -ESTALE: the event loop has finished and doesn't handle anything anymore
+        if (ret < 0 && ret != -ESTALE) [[unlikely]] {
             fmt::println("sd_event_add_defer() failed, ret {}", -ret);
-            std::terminate();
-        }
-
-        // sd_event_add_defer() enables it
-        ret = sd_event_source_set_enabled(_eventsSource, SD_EVENT_OFF);
-
-        if (ret < 0) [[unlikely]] {
-            fmt::println("sd_event_source_set_enabled() failed, ret {}", -ret);
             std::terminate();
         }
     }
 
-    void SdeventQueue::enableEventsSource() {
-        // After an exit was requested the loop doesn't handle anything anymore, and refuses this
-        int const ret = sd_event_source_set_enabled(_eventsSource, SD_EVENT_ONESHOT);
+    void SdeventQueue::handleNextEvent() {
+        // One event at a time, so that the other sources of the event loop get their turn in between and a more urgent event goes first
+        // Called for the eventfd, there can still be one that wasn't dispatched yet
+        _eventsSource = sd_event_source_unref(_eventsSource);
 
-        if (ret < 0 && ret != -ESTALE) [[unlikely]] {
-            fmt::println("sd_event_source_set_enabled() failed, ret {}", -ret);
-            std::terminate();
+        checkForSignal();
+        // Not left to the eventfd: these can be more urgent, and other threads that keep pushing would keep the event loop busy with only that
+        if(_hasOtherThreadEvents.load(std::memory_order_acquire)) {
+            takeOtherThreadEvents();
         }
+        if(_events.empty()) {
+            return;
+        }
+        auto event = _events.pop();
+        scheduleNextEvent();
+
+#if ICHOR_EXCEPTIONS_ENABLED
+        try {
+#endif
+            processEvent(event);
+
+#if ICHOR_EXCEPTIONS_ENABLED
+        } catch(const std::exception &ex) {
+            fmt::print("Encountered exception: \"{}\", quitting\n", ex.what());
+            quit();
+        } catch(...) {
+            fmt::print("Encountered unknown exception, quitting\n");
+            quit();
+        }
+#endif
+        _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
     }
 
     v1::NeverNull<sd_event *> SdeventQueue::getLoop() noexcept {
