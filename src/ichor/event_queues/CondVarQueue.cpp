@@ -120,9 +120,10 @@ namespace Ichor {
                 break;
             }
 
+            // Before the event leaves _events, otherwise empty() and size() on another thread can miss it in between
+            _processingEvt.store(true, std::memory_order_release);
             auto evt = _events.pop();
             l.unlock();
-            _processingEvt.store(true, std::memory_order_release);
             processEvent(evt);
             _processingEvt.store(false, std::memory_order_release);
         }

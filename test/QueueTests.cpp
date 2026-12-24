@@ -987,6 +987,38 @@ TEST_CASE("QueueTests: the CondVarQueue doesn't miss events that are pushed whil
     REQUIRE(handled == ROUNDS * 2);
 }
 
+TEST_CASE("QueueTests: the CondVarQueue isn't empty until a pushed event is handled") {
+    bool const spinlock = GENERATE(false, true);
+    CondVarQueue queue{5'000, spinlock};
+    Ichor::v1::Detail::_local_dm = nullptr; // This thread doesn't run the queue
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &queue.getManager();
+        queue.start(DoNotCaptureSigInt);
+    });
+
+    constexpr uint64_t ROUNDS = 20'000;
+    std::atomic<uint64_t> handled{};
+    uint64_t emptyTooEarly{};
+    uint64_t sizeTooEarly{};
+    for(uint64_t i = 1; i <= ROUNDS; i++) {
+        queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() { handled.fetch_add(1, std::memory_order_release); });
+        while(handled.load(std::memory_order_acquire) < i) {
+            // The event may be handled in between, so look at handled again after the queue said that it is empty
+            if(queue.empty() && handled.load(std::memory_order_acquire) < i) {
+                emptyTooEarly++;
+            }
+            if(queue.size() == 0 && handled.load(std::memory_order_acquire) < i) {
+                sizeTooEarly++;
+            }
+        }
+    }
+    queue.pushEvent<QuitEvent>(ServiceIdType{0});
+    t.join();
+
+    REQUIRE(emptyTooEarly == 0);
+    REQUIRE(sizeTooEarly == 0);
+}
+
 TEST_CASE("QueueTests: yieldIfUrgent lets the event loop quit after a signal") {
     CondVarQueue queue{};
     Ichor::v1::Detail::_local_dm = &queue.getManager();
