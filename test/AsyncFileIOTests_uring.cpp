@@ -67,13 +67,13 @@ namespace {
         explicit ReversingQueue(IIOUringQueue &queue) : _queue(queue) {}
         ~ReversingQueue() final = default;
 
-        io_uring_sqe* getSqeWithData(IService *self, UringCallback fun) noexcept final {
-            return getSqeWithData(self->getServiceId(), std::move(fun));
-        }
-        io_uring_sqe* getSqeWithData(ServiceIdType serviceId, UringCallback fun) noexcept final {
+        io_uring_sqe* getSqeFor(ServiceIdType serviceId, tl::optional<CompletionDeadline> deadline, UringCallback &&fun) noexcept final {
+            if(!deadline) {
+                return _queue.getSqeFor(serviceId, deadline, std::move(fun));
+            }
             _callbacks.emplace_back(std::make_unique<UringCallback>(std::move(fun)));
             _outstanding++;
-            return _queue.getSqeWithData(serviceId, [this, callback = _callbacks.back().get()](io_uring_cqe *cqe) {
+            return _queue.getSqeFor(serviceId, deadline, [this, callback = _callbacks.back().get()](io_uring_cqe *cqe) {
                 if(_outstanding > 2) {
                     _reversing = true;
                 }
@@ -94,10 +94,7 @@ namespace {
             });
         }
 
-        io_uring_sqe* getSqeWithData(IService *self, RelativeDeadline, UringCallback fun) noexcept final { return getSqeWithData(self->getServiceId(), std::move(fun)); }
-        io_uring_sqe* getSqeWithData(ServiceIdType serviceId, RelativeDeadline, UringCallback fun) noexcept final { return getSqeWithData(serviceId, std::move(fun)); }
         void setRequestDeadline(uint64_t, RelativeDeadline) noexcept final {}
-        io_uring_sqe* getSqeWithImmediateCallback(ServiceIdType serviceId, UringCallback fun) noexcept final { return _queue.getSqeWithImmediateCallback(serviceId, std::move(fun)); }
 
         [[nodiscard]] v1::NeverNull<io_uring*> getRing() noexcept final { return _queue.getRing(); }
         [[nodiscard]] unsigned int getMaxEntriesCount() const noexcept final { return _queue.getMaxEntriesCount(); }

@@ -70,14 +70,27 @@ namespace Ichor {
         /// that is the one of the event (or completion) that is being handled now, see CompletionDeadline::inherit(). Requests with more than one
         /// completion or that can take long, such as waiting for data, should be given one.
         /// The completions of one request are handled in the order they happened. Between requests that is only so if their deadlines are the same.
-        virtual io_uring_sqe* getSqeWithData(IService *self, UringCallback fun) noexcept = 0;
-        virtual io_uring_sqe* getSqeWithData(ServiceIdType serviceId, UringCallback fun) noexcept = 0;
+        io_uring_sqe* getSqeWithData(IService *self, UringCallback fun) noexcept {
+            return getSqeFor(self->getServiceId(), getRequestDeadline(), std::move(fun));
+        }
+        io_uring_sqe* getSqeWithData(ServiceIdType serviceId, UringCallback fun) noexcept {
+            return getSqeFor(serviceId, getRequestDeadline(), std::move(fun));
+        }
         /// \param deadline how long after a completion happened it should be handled
-        virtual io_uring_sqe* getSqeWithData(IService *self, RelativeDeadline deadline, UringCallback fun) noexcept = 0;
-        virtual io_uring_sqe* getSqeWithData(ServiceIdType serviceId, RelativeDeadline deadline, UringCallback fun) noexcept = 0;
+        io_uring_sqe* getSqeWithData(IService *self, RelativeDeadline deadline, UringCallback fun) noexcept {
+            return getSqeFor(self->getServiceId(), CompletionDeadline::afterCompletion(deadline), std::move(fun));
+        }
+        io_uring_sqe* getSqeWithData(ServiceIdType serviceId, RelativeDeadline deadline, UringCallback fun) noexcept {
+            return getSqeFor(serviceId, CompletionDeadline::afterCompletion(deadline), std::move(fun));
+        }
         /// Calls fun as soon as the queue sees a completion, before events that are more urgent. Only for a little bookkeeping, such as pushing an
         /// event with a deadline: anything else keeps those events waiting.
-        virtual io_uring_sqe* getSqeWithImmediateCallback(ServiceIdType serviceId, UringCallback fun) noexcept = 0;
+        io_uring_sqe* getSqeWithImmediateCallback(ServiceIdType serviceId, UringCallback fun) noexcept {
+            return getSqeFor(serviceId, tl::nullopt, std::move(fun));
+        }
+        /// What the functions above use.
+        /// \param deadline of the completions, none to call fun immediately
+        virtual io_uring_sqe* getSqeFor(ServiceIdType serviceId, tl::optional<CompletionDeadline> deadline, UringCallback &&fun) noexcept = 0;
         /// Changes the deadline of a request made with getSqeWithData(), also for completions that already wait to be handled if that makes them
         /// more urgent. They are still handled in the order they happened. Takes longer with more completions waiting.
         /// \param userData user_data of the entry. The last completion of the request can't have been handled yet.
@@ -87,5 +100,11 @@ namespace Ichor {
         /// \param entries no. of entries in the to-be-created buffer. Cannot be 0, cannot be larger than 32768 and has to be a power of two
         /// \return
         [[nodiscard]] virtual tl::expected<IOUringBuf, v1::IOError> createProvidedBuffer(unsigned short entries, unsigned int entryBufferSize) noexcept = 0;
+
+    private:
+        /// For a request that isn't given one
+        [[nodiscard]] CompletionDeadline getRequestDeadline() const noexcept {
+            return _currentDeadline ? CompletionDeadline::inherit(*_currentDeadline) : CompletionDeadline::afterCompletion(DEFAULT_DEADLINE);
+        }
     };
 }

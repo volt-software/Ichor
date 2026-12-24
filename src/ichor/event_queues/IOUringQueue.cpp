@@ -199,8 +199,8 @@ struct fmt::formatter<io_uring_op> {
 };
 
 #ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING
-static inline std::vector<std::pair<io_uring_op, Ichor::Event*>> getToBeSubmittedOpcodes(io_uring *ring) {
-    std::vector<std::pair<io_uring_op, Ichor::Event*>> ret;
+static inline std::vector<std::pair<io_uring_op, uint64_t>> getToBeSubmittedOpcodes(io_uring *ring) {
+    std::vector<std::pair<io_uring_op, uint64_t>> ret;
     struct io_uring_sq *sq = &ring->sq;
     int shift = 0;
     unsigned int head;
@@ -218,7 +218,7 @@ static inline std::vector<std::pair<io_uring_op, Ichor::Event*>> getToBeSubmitte
     struct io_uring_sqe *sqe;
     while(head != tail) {
         sqe = &sq->sqes[(head & sq->ring_mask) << shift];
-        ret.emplace_back((io_uring_op)sqe->opcode, reinterpret_cast<Ichor::Event*>(sqe->user_data));
+        ret.emplace_back((io_uring_op)sqe->opcode, sqe->user_data);
         head++;
     }
     return ret;
@@ -332,7 +332,7 @@ namespace Ichor {
 namespace Ichor::v1::Detail {
     namespace {
         constexpr unsigned int CROSS_THREAD_RING_ENTRIES = 64;
-        // user_data of the IORING_OP_MSG_RING completions that wake up a queue for events pushed from other threads. Never a valid Event*.
+        // user_data of the IORING_OP_MSG_RING completions that wake up a queue for events pushed from other threads. Never a pointer to a request.
         constexpr uint64_t CROSS_THREAD_WAKEUP_DATA = 1;
         // While there are events to handle, requests are submitted together after at most this many events or this long: a syscall for every event
         // would cost more than most events do.
@@ -390,9 +390,9 @@ namespace Ichor::v1::Detail {
         }
     }
 
-    IOUringQueueBase::IOUringQueueBase(std::span<UringResponseEvent> responseEvents, uint64_t quitTimeoutMs, long long pollTimeoutNs, tl::optional<v1::Version> emulateKernelVersion) : _quitTimeoutMs(quitTimeoutMs), _entriesCount(static_cast<unsigned int>(responseEvents.size())), _pollTimeoutNs(pollTimeoutNs) {
-        for(auto &evt : responseEvents) {
-            releaseResponseEvent(&evt);
+    IOUringQueueBase::IOUringQueueBase(std::span<UringRequest> requests, uint64_t quitTimeoutMs, long long pollTimeoutNs, tl::optional<v1::Version> emulateKernelVersion) : _quitTimeoutMs(quitTimeoutMs), _entriesCount(static_cast<unsigned int>(requests.size())), _pollTimeoutNs(pollTimeoutNs) {
+        for(auto &request : requests) {
+            releaseRequest(&request);
         }
 
         if(io_uring_major_version() != 2 || io_uring_minor_version() != 14) {
@@ -747,10 +747,7 @@ namespace Ichor::v1::Detail {
         // Completions that aren't handled anymore. The requests that can still get more of them are handled below.
         while(!_completions.empty()) {
             auto const completion = _completions.pop();
-            if((completion.flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE) {
-                releaseResponseEvent(completion.request);
-                _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
-            }
+            releaseIfLast(completion.request, completion.flags);
         }
 
         // The loop above only submits every few events, so requests made while handling the last ones can still be in the submission queue.
@@ -805,15 +802,9 @@ namespace Ichor::v1::Detail {
                     handled++;
                     continue;
                 }
-                auto *evt = static_cast<UringResponseEvent*>(io_uring_cqe_get_data(cqe));
-//                fmt::println("last loop processing {}", evt->get_name());
-                if(evt != nullptr) {
-                    if((cqe->flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE) {
-                        releaseResponseEvent(evt);
-                        _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
-                    } else {
-                        stillInFlight = true;
-                    }
+                auto *request = static_cast<UringRequest*>(io_uring_cqe_get_data(cqe));
+                if(request != nullptr && !releaseIfLast(request, cqe->flags)) {
+                    stillInFlight = true;
                 }
                 handled++;
             }
@@ -879,36 +870,16 @@ namespace Ichor::v1::Detail {
     }
 
     io_uring_sqe* IOUringQueueBase::getSqeFor(ServiceIdType serviceId, tl::optional<CompletionDeadline> deadline, UringCallback &&fun) noexcept {
-        INTERNAL_IO_DEBUG("getSqeWithData");
+        INTERNAL_IO_DEBUG("getSqeFor");
         auto sqe = getSqe();
-        io_uring_sqe_set_data(sqe, acquireResponseEvent(serviceId, deadline, std::move(fun)));
+        io_uring_sqe_set_data(sqe, acquireRequest(serviceId, deadline, std::move(fun)));
         _pendingEvents.fetch_add(1, std::memory_order_acq_rel);
         return sqe;
     }
 
-    io_uring_sqe* IOUringQueueBase::getSqeWithData(IService *self, UringCallback fun) noexcept {
-        return getSqeFor(self->getServiceId(), getRequestDeadline(), std::move(fun));
-    }
-
-    io_uring_sqe* IOUringQueueBase::getSqeWithData(ServiceIdType serviceId, UringCallback fun) noexcept {
-        return getSqeFor(serviceId, getRequestDeadline(), std::move(fun));
-    }
-
-    io_uring_sqe* IOUringQueueBase::getSqeWithData(IService *self, RelativeDeadline deadline, UringCallback fun) noexcept {
-        return getSqeFor(self->getServiceId(), CompletionDeadline::afterCompletion(deadline), std::move(fun));
-    }
-
-    io_uring_sqe* IOUringQueueBase::getSqeWithData(ServiceIdType serviceId, RelativeDeadline deadline, UringCallback fun) noexcept {
-        return getSqeFor(serviceId, CompletionDeadline::afterCompletion(deadline), std::move(fun));
-    }
-
-    io_uring_sqe* IOUringQueueBase::getSqeWithImmediateCallback(ServiceIdType serviceId, UringCallback fun) noexcept {
-        return getSqeFor(serviceId, tl::nullopt, std::move(fun));
-    }
-
     void IOUringQueueBase::setRequestDeadline(uint64_t userData, RelativeDeadline deadline) noexcept {
         // NOLINTNEXTLINE(performance-no-int-to-ptr): getSqeFor() made it from this pointer, user_data can only be an integer
-        auto *request = reinterpret_cast<UringResponseEvent*>(userData);
+        auto *request = reinterpret_cast<UringRequest*>(userData);
         ICHOR_ASSERT(request != nullptr && request->fun, "setRequestDeadline() for a request that doesn't exist (anymore)");
         ICHOR_ASSERT(request->completionDeadline, "setRequestDeadline() for a request with an immediate callback");
         request->completionDeadline = CompletionDeadline::afterCompletion(deadline);
@@ -1066,10 +1037,6 @@ namespace Ichor::v1::Detail {
         return _crossThreadWakeupPending.load(std::memory_order_acquire) || io_uring_cq_ready(_eventQueuePtr) > 0 || shouldEnterKernel();
     }
 
-    CompletionDeadline IOUringQueueBase::getRequestDeadline() const noexcept {
-        return _currentDeadline ? CompletionDeadline::inherit(*_currentDeadline) : CompletionDeadline::afterCompletion(DEFAULT_DEADLINE);
-    }
-
     void IOUringQueueBase::enterKernel(bool wait) {
         auto space = io_uring_sq_space_left(_eventQueuePtr);
 #ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING
@@ -1121,7 +1088,7 @@ namespace Ichor::v1::Detail {
             if(io_uring_cqe_get_data64(cqe) == CROSS_THREAD_WAKEUP_DATA) {
                 continue;
             }
-            auto *request = static_cast<UringResponseEvent*>(io_uring_cqe_get_data(cqe));
+            auto *request = static_cast<UringRequest*>(io_uring_cqe_get_data(cqe));
             if(request == nullptr) {
                 continue;
             }
@@ -1144,38 +1111,46 @@ namespace Ichor::v1::Detail {
         cqe.res = completion.res;
         cqe.flags = completion.flags;
         completion.request->fun(&cqe);
-        if((completion.flags & IORING_CQE_F_MORE) != IORING_CQE_F_MORE) {
-            releaseResponseEvent(completion.request);
-            _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
-        }
+        releaseIfLast(completion.request, completion.flags);
     }
 
-    UringResponseEvent *IOUringQueueBase::acquireResponseEvent(ServiceIdType serviceId, tl::optional<CompletionDeadline> deadline, UringCallback &&fun) noexcept {
-        auto *evt = _freeResponseEventsHead;
-        if(evt == nullptr) [[unlikely]] {
-            // More requests in flight than pooled events (e.g. many open connections each with a pending recv), grow the pool.
+    UringRequest *IOUringQueueBase::acquireRequest(ServiceIdType serviceId, tl::optional<CompletionDeadline> deadline, UringCallback &&fun) noexcept {
+        auto *request = _freeRequestsHead;
+        if(request == nullptr) [[unlikely]] {
+            // More requests in flight than pooled ones (e.g. many open connections each with a pending recv), grow the pool.
             // Pending requests are not limited by the ring size, so this must not be fatal.
-            return _overflowResponseEvents.emplace_back(std::make_unique<UringResponseEvent>(getNextEventId(), serviceId, deadline, std::move(fun))).get();
+            request = _overflowRequests.emplace_back(std::make_unique<UringRequest>()).get();
+        } else {
+            _freeRequestsHead = request->nextFree;
+            if(_freeRequestsHead == nullptr) {
+                _freeRequestsTail = nullptr;
+            }
         }
-        _freeResponseEventsHead = evt->nextFree;
-        if(_freeResponseEventsHead == nullptr) {
-            _freeResponseEventsTail = nullptr;
-        }
-        // Event has const members, so re-construct instead of assigning
-        std::destroy_at(evt);
-        return std::construct_at(evt, getNextEventId(), serviceId, deadline, std::move(fun));
+        request->serviceId = serviceId;
+        request->completionDeadline = deadline;
+        request->fun = std::move(fun);
+        return request;
     }
 
-    void IOUringQueueBase::releaseResponseEvent(UringResponseEvent *evt) noexcept {
+    void IOUringQueueBase::releaseRequest(UringRequest *request) noexcept {
         // release resources held by the callback early
-        evt->fun.reset();
-        evt->nextFree = nullptr;
-        if(_freeResponseEventsTail == nullptr) {
-            _freeResponseEventsHead = evt;
+        request->fun.reset();
+        request->nextFree = nullptr;
+        if(_freeRequestsTail == nullptr) {
+            _freeRequestsHead = request;
         } else {
-            _freeResponseEventsTail->nextFree = evt;
+            _freeRequestsTail->nextFree = request;
         }
-        _freeResponseEventsTail = evt;
+        _freeRequestsTail = request;
+    }
+
+    bool IOUringQueueBase::releaseIfLast(UringRequest *request, uint32_t completionFlags) noexcept {
+        if((completionFlags & IORING_CQE_F_MORE) == IORING_CQE_F_MORE) {
+            return false;
+        }
+        releaseRequest(request);
+        _pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
+        return true;
     }
 
     tl::expected<IOUringBuf, v1::IOError> IOUringQueueBase::createProvidedBuffer(unsigned short entries, unsigned int entryBufferSize) noexcept {
@@ -1260,20 +1235,21 @@ namespace Ichor::v1::Detail {
 
 #ifdef ICHOR_ENABLE_INTERNAL_URING_DEBUGGING
 namespace {
-    void printOpcodes(Ichor::DependencyManager &dm, std::vector<std::pair<io_uring_op, Ichor::Event*>> const &opcodes) {
+    void printOpcodes(Ichor::DependencyManager &dm, std::vector<std::pair<io_uring_op, uint64_t>> const &opcodes) {
         for(auto const &op : opcodes) {
-            // same as for completions: requests without an event (e.g. from getSqe() or msg_ring wake-ups) have no Event* as user_data
-            auto data = reinterpret_cast<uint64_t>(op.second);
+            // same as for completions: those from getSqe() and msg_ring wake-ups have no UringRequest* as user_data
+            auto const data = op.second;
             if(data == 0 || data == Ichor::v1::Detail::CROSS_THREAD_WAKEUP_DATA) {
-                fmt::println("{} without event, user_data {}", op.first, data);
+                fmt::println("{} without callback, user_data {}", op.first, data);
                 continue;
             }
-            auto svc = dm.getIService(op.second->originatingService);
+            auto const serviceId = reinterpret_cast<Ichor::v1::Detail::UringRequest const *>(data)->serviceId;
+            auto svc = dm.getIService(serviceId);
             std::string_view svcName = "UNKNOWN";
             if(svc) {
                 svcName = (*svc)->getServiceName();
             }
-            fmt::println("{} from {}:{} with event type {}", op.first, op.second->originatingService, svcName, op.second->get_name());
+            fmt::println("{} from {}:{}", op.first, serviceId, svcName);
         }
     }
 }
