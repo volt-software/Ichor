@@ -4,6 +4,7 @@
 #include <ichor/coroutines/YieldIfUrgent.h>
 #include <ichor/events/RunFunctionEvent.h>
 #include <catch2/generators/catch_generators.hpp>
+#include <algorithm>
 #include <atomic>
 #include "TestEvents.h"
 #include "TestServices/UselessService.h"
@@ -936,6 +937,54 @@ TEST_CASE("QueueTests: yieldIfUrgent gives way to events of other threads") {
 
         REQUIRE(sawUrgent);
     });
+}
+
+TEST_CASE("QueueTests: the CondVarQueue doesn't miss events that are pushed while it goes to sleep") {
+    bool const spinlock = GENERATE(false, true);
+    CondVarQueue queue{5'000, spinlock};
+    Ichor::v1::Detail::_local_dm = nullptr; // This thread doesn't run the queue
+    std::thread t([&]() {
+        Ichor::v1::Detail::_local_dm = &queue.getManager();
+        queue.start(DoNotCaptureSigInt);
+    });
+
+    // Each round waits until everything is handled, so the queue is about to wait for more when the next one starts. A missed event is only
+    // handled when the wait times out after 500 ms, which can't happen unnoticed for so many rounds.
+    constexpr uint64_t ROUNDS = 5'000;
+    std::atomic<uint64_t> handled{};
+    std::atomic<uint64_t> round{};
+    std::atomic<bool> tooSlow{};
+    auto const pusher = [&](uint64_t delay) {
+        for(uint64_t i = 1; i <= ROUNDS && !tooSlow; i++) {
+            while(round.load(std::memory_order_acquire) < i && !tooSlow) {
+                std::this_thread::yield();
+            }
+            // Try different moments, from before the queue looks for events until after it fell asleep
+            auto const until = std::chrono::steady_clock::now() + std::chrono::nanoseconds((i * delay) % 20'000);
+            while(std::chrono::steady_clock::now() < until) {}
+            queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() { handled.fetch_add(1, std::memory_order_release); });
+        }
+    };
+    std::thread first{pusher, 97};
+    std::thread second{pusher, 211};
+    std::chrono::steady_clock::duration longest{};
+    for(uint64_t i = 1; i <= ROUNDS && !tooSlow; i++) {
+        auto const start = std::chrono::steady_clock::now();
+        round.store(i, std::memory_order_release);
+        while(handled.load(std::memory_order_acquire) < i * 2 && !tooSlow) {
+            std::this_thread::yield();
+            tooSlow = std::chrono::steady_clock::now() - start > 400ms;
+        }
+        longest = std::max(longest, std::chrono::steady_clock::now() - start);
+    }
+    first.join();
+    second.join();
+    queue.pushEvent<QuitEvent>(ServiceIdType{0});
+    t.join();
+
+    INFO("longest round took " << std::chrono::duration_cast<std::chrono::microseconds>(longest).count() << " us");
+    REQUIRE_FALSE(tooSlow);
+    REQUIRE(handled == ROUNDS * 2);
 }
 
 TEST_CASE("QueueTests: yieldIfUrgent lets the event loop quit after a signal") {

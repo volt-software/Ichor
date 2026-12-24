@@ -1,7 +1,7 @@
 #pragma once
 
-#include <ichor/stl/RealtimeReadWriteMutex.h>
-#include <ichor/stl/ConditionVariableAny.h>
+#include <ichor/stl/RealtimeMutex.h>
+#include <ichor/stl/ConditionVariable.h>
 #include <ichor/event_queues/BaseEventQueue.h>
 #include <ichor/ConstevalHash.h>
 #include <atomic>
@@ -36,8 +36,12 @@ namespace Ichor {
         [[nodiscard]] bool hasBefore(std::chrono::steady_clock::time_point at) const noexcept final;
         void shouldAddQuitEvent();
 
-        mutable v1::RealtimeReadWriteMutex _eventsMutex{}; // guards _events
-        v1::ConditionVariableAny<v1::RealtimeReadWriteMutex> _wakeup{};
+        // Guards _events and _waiting. Needs priority inheritance: a thread with a low priority that is pushing an event must not be able to keep the
+        // thread of the queue waiting because of threads with a priority in between.
+        mutable v1::RealtimeMutex _eventsMutex{};
+        v1::ConditionVariable _wakeup{};
+        // Whether the thread of the queue needs a notification to see a new event. Only the first push after it starts waiting gives one.
+        bool _waiting{false};
         std::atomic<bool> _quit{false};
         std::atomic<bool> _processingEvt{false};
         bool _quitEventSent{false};

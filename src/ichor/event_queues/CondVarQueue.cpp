@@ -1,5 +1,6 @@
 #include <csignal>
-#include <shared_mutex>
+#include <mutex>
+#include <utility>
 #include <ichor/event_queues/CondVarQueue.h>
 #include <ichor/DependencyManager.h>
 
@@ -41,25 +42,30 @@ namespace Ichor {
 //            }
 //#endif
 
+        bool wakeUp{};
         {
             std::scoped_lock const l(_eventsMutex);
             _events.push(std::move(event));
+            wakeUp = std::exchange(_waiting, false);
         }
-        _wakeup.notify_all();
+        // Without holding the mutex, the woken up thread needs it right away
+        if(wakeUp) {
+            _wakeup.notify_all();
+        }
     }
 
     bool CondVarQueue::empty() const noexcept {
-        std::shared_lock const l(_eventsMutex);
+        std::scoped_lock const l(_eventsMutex);
         return _events.empty() && !_processingEvt.load(std::memory_order_acquire);
     }
 
     uint64_t CondVarQueue::size() const noexcept {
-        std::shared_lock const l(_eventsMutex);
+        std::scoped_lock const l(_eventsMutex);
         return static_cast<uint64_t>(_events.size()) + _processingEvt.load(std::memory_order_acquire);
     }
 
     bool CondVarQueue::hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
-        std::shared_lock const l(_eventsMutex);
+        std::scoped_lock const l(_eventsMutex);
         return _events.hasBefore(at);
     }
 
@@ -100,8 +106,11 @@ namespace Ichor {
                 // Being woken up from another thread incurs a cost of ~0.4ms on my machine (see benchmarks/README.md for specs)
                 _wakeup.wait_for(l, 500ms, [this]() {
                     shouldAddQuitEvent();
-                    return shouldQuit() || !_events.empty();
+                    // Still holding _eventsMutex until it is waiting, so a push either is seen here or sees this
+                    _waiting = !shouldQuit() && _events.empty();
+                    return !_waiting;
                 });
+                _waiting = false; // after a timeout
             }
             spinlockBreak:
 
