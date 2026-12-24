@@ -28,6 +28,7 @@
 #include <iterator>
 #include <chrono>
 #include <limits>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -703,6 +704,82 @@ TEST_CASE("STL regression tests: errno mapping") {
     }
 
     REQUIRE(liveTracked.empty());
+}
+
+TEST_CASE("STL regression tests: ConditionVariable doesn't miss a notify") {
+    constexpr uint64_t ROUNDS = 20'000;
+    RealtimeMutex m;
+    ConditionVariable cv;
+    uint64_t turn{};
+    std::atomic<bool> timedOut{};
+    // Two threads that wait for each other, notifying after unlocking the mutex
+    auto const play = [&](uint64_t parity) {
+        for(uint64_t i = parity; i < ROUNDS && !timedOut; i += 2) {
+            {
+                std::unique_lock lock(m);
+                if(!cv.wait_for(lock, 10s, [&]() { return turn == i || timedOut; })) {
+                    timedOut = true;
+                }
+                turn++;
+            }
+            cv.notify_all();
+        }
+    };
+    std::thread other(play, 1);
+    play(0);
+    other.join();
+
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(turn == ROUNDS);
+}
+
+TEST_CASE("STL regression tests: ConditionVariable notify_all wakes up every waiting thread") {
+    constexpr uint64_t THREADS = 4;
+    RealtimeMutex m;
+    ConditionVariable cv;
+    uint64_t waiting{};
+    bool go{};
+    std::atomic<uint64_t> woken{};
+    std::vector<std::thread> threads;
+    threads.reserve(THREADS);
+    for(uint64_t i = 0; i < THREADS; i++) {
+        threads.emplace_back([&]() {
+            std::unique_lock lock(m);
+            waiting++;
+            if(cv.wait_for(lock, 10s, [&]() { return go; })) {
+                woken++;
+            }
+        });
+    }
+    auto const start = std::chrono::steady_clock::now();
+    for(bool all = false; !all;) {
+        std::scoped_lock const lock(m);
+        // They only release the mutex when they are waiting
+        all = waiting == THREADS;
+        go = all;
+    }
+    cv.notify_all();
+    for(auto &t : threads) {
+        t.join();
+    }
+
+    REQUIRE(woken == THREADS);
+    REQUIRE(std::chrono::steady_clock::now() - start < 5s);
+}
+
+TEST_CASE("STL regression tests: ConditionVariable wait_until waits until the given time") {
+    RealtimeMutex m;
+    ConditionVariable cv;
+    std::unique_lock lock(m);
+
+    // Already in the past
+    REQUIRE(cv.wait_until(lock, std::chrono::steady_clock::now() - 1s) == cv_status::timeout);
+    REQUIRE(lock.owns_lock());
+
+    auto const until = std::chrono::steady_clock::now() + 50ms;
+    while(cv.wait_until(lock, until) != cv_status::timeout) {} // may wake up without a reason
+    REQUIRE(std::chrono::steady_clock::now() >= until);
+    REQUIRE(lock.owns_lock());
 }
 
 TEST_CASE("STL regression tests: ConditionVariable wait_for doesn't extend its timeout on every notify") {

@@ -91,7 +91,7 @@ Ichor is meant to be usable with real-time thread priorities (e.g. `SCHED_FIFO` 
 * `std::mutex`, `std::shared_mutex` and spinlocks don't have priority inheritance, and are not a replacement. Not even if they are faster in a benchmark: a bounded worst case is more important than throughput.
 * Read/write locks don't have priority inheritance on Linux either, which includes [RealtimeReadWriteMutex](include/ichor/stl/RealtimeReadWriteMutex.h). That one only prevents readers from starving writers.
 
-Known exceptions are inside condition variables: the one of glibc has an internal lock without priority inheritance, which it holds for a few instructions. On Windows, macOS and musl, `ConditionVariable` is a `std::condition_variable_any`, which has a `std::mutex` inside.
+On Linux, with both glibc and musl, `ConditionVariable` is a futex without a lock of its own. The known exception is `ConditionVariable` on Windows and macOS, which is a `std::condition_variable_any` with a `std::mutex` inside.
 
 See the [realtime example](examples/realtime_example/main.cpp) for how to set up a thread with a real-time priority.
 

@@ -3,18 +3,23 @@
 #include <ichor/stl/RealtimeMutex.h>
 #include <chrono>
 #include <cstdint>
-#include <ctime>
-#include <mutex>
 
-#if (defined(WIN32) || defined(_WIN32) || defined(__WIN32) || defined(__APPLE__) || defined(ICHOR_MUSL)) && !defined(__CYGWIN__)
+#if defined(__linux__)
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <atomic>
+#include <ctime>
+#include <limits>
+#define ICHOR_USE_STD_CONDITION_VARIABLE 0
+#else
 #include <condition_variable>
 #define ICHOR_USE_STD_CONDITION_VARIABLE 1
-#else
-#include <pthread.h>
-#define ICHOR_USE_STD_CONDITION_VARIABLE 0
 #endif
 
-// Differs from std::condition_variable by working on steady clock only, using a reference instead of allocating memory and uses RealtimeMutex rather than needing std::condition_variable_any
+// Differs from std::condition_variable by working on steady clock only and with every type of mutex, without having a lock of its own.
+// The ones of glibc and musl do have one, without priority inheritance. A std::condition_variable_any even has a std::mutex, and waits on the
+// system clock with musl.
 namespace Ichor::v1 {
 #if ICHOR_USE_STD_CONDITION_VARIABLE
     using cv_status = std::cv_status;
@@ -44,18 +49,23 @@ namespace Ichor::v1 {
             }
             return std::chrono::steady_clock::now() + reltime;
         }
+
+        // The futex that takes a timespec with the size that the libc uses, 32-bit platforms can have both
+#if defined(SYS_futex_time64) && defined(SYS_futex)
+        inline constexpr long FUTEX_SYSCALL = sizeof(std::time_t) > sizeof(long) ? SYS_futex_time64 : SYS_futex;
+#elif defined(SYS_futex_time64)
+        inline constexpr long FUTEX_SYSCALL = SYS_futex_time64;
+#else
+        inline constexpr long FUTEX_SYSCALL = SYS_futex;
+#endif
     }
 
+    /// The state that is waited for has to be changed while holding the mutex. notify_all() may be called with or without holding it.
     struct ConditionVariable final {
-        explicit ConditionVariable() noexcept {
-            pthread_cond_init(&_cond, nullptr);
-        }
+        explicit ConditionVariable() noexcept = default;
+        ~ConditionVariable() noexcept = default;
 
-        ~ConditionVariable() noexcept {
-            pthread_cond_destroy(&_cond);
-        }
-
-        // pthread condition variables may not be copied or moved
+        // Threads wait on the address of _notifies
         ConditionVariable(const ConditionVariable&) = delete;
         ConditionVariable(ConditionVariable&&) = delete;
         ConditionVariable& operator=(const ConditionVariable&) = delete;
@@ -63,15 +73,23 @@ namespace Ichor::v1 {
 
         void notify_all() noexcept
         {
-            pthread_cond_broadcast(&_cond);
+            _notifies.fetch_add(1);
+            ::syscall(Detail::FUTEX_SYSCALL, &_notifies, FUTEX_WAKE_PRIVATE, std::numeric_limits<int>::max(), nullptr, nullptr, 0);
         }
 
-        template<typename DurationT>
-        cv_status wait_until(std::unique_lock<RealtimeMutex>& lock, const std::chrono::time_point<std::chrono::steady_clock, DurationT>& atime)
+        /// Can return before atime without a notify, like every condition variable.
+        template<typename LockT, typename DurationT>
+        cv_status wait_until(LockT& lock, const std::chrono::time_point<std::chrono::steady_clock, DurationT>& atime)
         {
             timespec const ts = Detail::toTimespec(atime);
 
-            pthread_cond_clockwait(&_cond, lock.mutex()->native_handle(), CLOCK_MONOTONIC, &ts);
+            // Read before unlocking the mutex: a thread that changes the state after this also changes _notifies after this. The kernel only lets
+            // this thread sleep if _notifies still has this value, so that notify can't be missed.
+            uint32_t const notifies = _notifies.load();
+            lock.unlock();
+            // Unlike FUTEX_WAIT, this has an absolute timeout. On the monotonic clock, which is the steady clock.
+            ::syscall(Detail::FUTEX_SYSCALL, &_notifies, FUTEX_WAIT_BITSET_PRIVATE, notifies, &ts, nullptr, FUTEX_BITSET_MATCH_ANY);
+            lock.lock();
 
             return (std::chrono::steady_clock::now() < atime
                     ? cv_status::no_timeout : cv_status::timeout);
@@ -90,7 +108,8 @@ namespace Ichor::v1 {
         }
 
     private:
-        pthread_cond_t _cond{};
+        std::atomic<uint32_t> _notifies{};
+        static_assert(sizeof(_notifies) == sizeof(uint32_t) && std::atomic<uint32_t>::is_always_lock_free, "a futex is 32 bits");
     };
 #endif
 }

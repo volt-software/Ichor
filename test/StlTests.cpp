@@ -18,7 +18,7 @@
 #include <string_view>
 #include <thread>
 #include <vector>
-#if defined(__linux__) && !defined(ICHOR_MUSL)
+#if defined(__linux__)
 #include <pthread.h>
 #include <sched.h>
 #include <sys/syscall.h>
@@ -354,7 +354,7 @@ TEST_CASE("StlTests: RealtimeMutex excludes other threads") {
     REQUIRE(counter == threadCount * rounds);
 }
 
-#if defined(__linux__) && !defined(ICHOR_MUSL)
+#if defined(__linux__)
 TEST_CASE("StlTests: RealtimeMutex has priority inheritance") {
     // Field 18 of /proc/self/task/<tid>/stat: the priority used by the scheduler, including an inherited one. -1 - rtprio for real-time.
     auto const getPriority = [](long tid) {
