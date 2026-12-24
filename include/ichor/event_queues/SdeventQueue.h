@@ -46,6 +46,7 @@ namespace Ichor {
         mutable v1::RealtimeMutex _otherThreadEventsMutex{};
         std::vector<std::unique_ptr<Event>> _otherThreadEvents{}; // in the order they were pushed
         sd_event* _eventQueue{};
+        std::atomic<uint64_t> _pendingEvents{}; // pushed by any thread and not done being handled
         std::atomic<bool> _quit{false};
         std::atomic<bool> _initializedSdevent{false};
         int _eventfd{};

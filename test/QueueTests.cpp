@@ -987,37 +987,74 @@ TEST_CASE("QueueTests: the CondVarQueue doesn't miss events that are pushed whil
     REQUIRE(handled == ROUNDS * 2);
 }
 
-TEST_CASE("QueueTests: the CondVarQueue isn't empty until a pushed event is handled") {
-    bool const spinlock = GENERATE(false, true);
-    CondVarQueue queue{5'000, spinlock};
-    Ichor::v1::Detail::_local_dm = nullptr; // This thread doesn't run the queue
+TEST_CASE("QueueTests: queues aren't empty until a pushed event is handled") {
+    auto const check = [](IEventQueue &queue) {
+        constexpr uint64_t ROUNDS = 20'000;
+        std::atomic<uint64_t> handled{};
+        uint64_t emptyTooEarly{};
+        uint64_t sizeTooEarly{};
+        std::thread pusher([&]() {
+            waitForRunning(queue.getManager());
+            for(uint64_t i = 1; i <= ROUNDS; i++) {
+                queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() { handled.fetch_add(1, std::memory_order_release); });
+                while(handled.load(std::memory_order_acquire) < i) {
+                    // The event may be handled in between, so look at handled again after the queue said that it is empty
+                    if(queue.empty() && handled.load(std::memory_order_acquire) < i) {
+                        emptyTooEarly++;
+                    }
+                    if(queue.size() == 0 && handled.load(std::memory_order_acquire) < i) {
+                        sizeTooEarly++;
+                    }
+                }
+            }
+            queue.pushEvent<QuitEvent>(ServiceIdType{0});
+        });
+        runQueue(queue);
+        pusher.join();
+
+        REQUIRE(emptyTooEarly == 0);
+        REQUIRE(sizeTooEarly == 0);
+    };
+
+    forEveryQueue(check);
+
     std::thread t([&]() {
+        INFO("CondVarQueue with spinlock");
+        CondVarQueue queue{5'000, true};
         Ichor::v1::Detail::_local_dm = &queue.getManager();
-        queue.start(DoNotCaptureSigInt);
+        check(queue);
     });
-
-    constexpr uint64_t ROUNDS = 20'000;
-    std::atomic<uint64_t> handled{};
-    uint64_t emptyTooEarly{};
-    uint64_t sizeTooEarly{};
-    for(uint64_t i = 1; i <= ROUNDS; i++) {
-        queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() { handled.fetch_add(1, std::memory_order_release); });
-        while(handled.load(std::memory_order_acquire) < i) {
-            // The event may be handled in between, so look at handled again after the queue said that it is empty
-            if(queue.empty() && handled.load(std::memory_order_acquire) < i) {
-                emptyTooEarly++;
-            }
-            if(queue.size() == 0 && handled.load(std::memory_order_acquire) < i) {
-                sizeTooEarly++;
-            }
-        }
-    }
-    queue.pushEvent<QuitEvent>(ServiceIdType{0});
     t.join();
-
-    REQUIRE(emptyTooEarly == 0);
-    REQUIRE(sizeTooEarly == 0);
 }
+
+#ifdef ICHOR_USE_SDEVENT
+TEST_CASE("QueueTests: the SdeventQueue counts the events that aren't handled yet") {
+    SdeventQueue queue{};
+    Ichor::v1::Detail::_local_dm = &queue.getManager();
+    auto *loop = queue.createEventLoop();
+    uint64_t sizeWhileHandlingFirst{};
+    uint64_t sizeWhileHandlingSecond{};
+    REQUIRE(queue.size() == 0);
+
+    queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10ms, [&]() { sizeWhileHandlingFirst = queue.size(); });
+    REQUIRE(queue.size() == 1);
+    REQUIRE_FALSE(queue.empty());
+
+    std::thread([&queue, &sizeWhileHandlingSecond]() {
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1min, [&]() { sizeWhileHandlingSecond = queue.size(); });
+    }).join();
+    REQUIRE(queue.size() == 2);
+
+    // Both events, and moving the second one from the other thread into the loop
+    for(int i = 0; i < 100 && sizeWhileHandlingSecond == 0; i++) {
+        REQUIRE(sd_event_run(loop, 10'000) >= 0);
+    }
+    REQUIRE(sizeWhileHandlingFirst == 2);
+    REQUIRE(sizeWhileHandlingSecond == 1);
+    REQUIRE(queue.size() == 0);
+    REQUIRE(queue.empty());
+}
+#endif
 
 TEST_CASE("QueueTests: yieldIfUrgent lets the event loop quit after a signal") {
     CondVarQueue queue{};

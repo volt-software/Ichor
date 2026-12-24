@@ -70,6 +70,9 @@ namespace Ichor {
 //            }
 //#endif
 
+        // Before the event can be handled, which subtracts it again
+        _pendingEvents.fetch_add(1, std::memory_order_acq_rel);
+
         if(std::this_thread::get_id() != _threadId) [[unlikely]] {
             {
                 std::scoped_lock const l(_otherThreadEventsMutex);
@@ -98,8 +101,7 @@ namespace Ichor {
 #endif
         }
 
-        auto state = sd_event_get_state(_eventQueue);
-        return state == SD_EVENT_INITIAL || state == SD_EVENT_ARMED || state == SD_EVENT_FINISHED;
+        return _pendingEvents.load(std::memory_order_acquire) == 0;
     }
 
     uint64_t SdeventQueue::size() const {
@@ -112,8 +114,7 @@ namespace Ichor {
 #endif
         }
 
-        auto state = sd_event_get_state(_eventQueue);
-        return state == SD_EVENT_INITIAL || state == SD_EVENT_ARMED || state == SD_EVENT_FINISHED ? 0 : 1;
+        return _pendingEvents.load(std::memory_order_acquire);
     }
 
     bool SdeventQueue::hasBefore(std::chrono::steady_clock::time_point at) const noexcept {
@@ -245,7 +246,8 @@ namespace Ichor {
                                           events.swap(q->_otherThreadEvents);
                                       }
                                       for(auto &event : events) {
-                                          q->pushEventInternal(std::move(event));
+                                          q->_events.push(std::move(event));
+                                          q->enableEventsSource();
                                       }
 
                                       return static_cast<int>(n);
@@ -322,6 +324,7 @@ namespace Ichor {
                 q->quit();
             }
 #endif
+            q->_pendingEvents.fetch_sub(1, std::memory_order_acq_rel);
 
             return 0;
         }, this);
