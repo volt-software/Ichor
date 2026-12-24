@@ -1392,7 +1392,7 @@ TEST_CASE("QueueTests: an exception from an event handler stops the SdeventQueue
             if(known) {
                 throw std::runtime_error("test");
             }
-            throw 1; // NOLINT(misc-throw-by-value-catch-by-reference,hicpp-exception-baseclass): something that isn't a std::exception
+            throw 1; // NOLINT(bugprone-std-exception-baseclass): something that isn't a std::exception
         });
         queue.start(DoNotCaptureSigInt);
         // Not sd_event_loop(), which wouldn't return if it doesn't stop

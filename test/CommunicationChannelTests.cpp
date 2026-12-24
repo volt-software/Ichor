@@ -146,6 +146,7 @@ TEST_CASE("CommunicationChannelTests") {
         channel.addManager(&origin.getManager());
         // More than there are slots
         std::vector<std::thread> pushers;
+        pushers.reserve(10);
         for(int i = 0; i < 10; i++) {
             pushers.emplace_back([&]() {
                 while(!stop) {
@@ -177,7 +178,7 @@ TEST_CASE("CommunicationChannelTests") {
             t.join();
         }
 
-        REQUIRE(pushed > 50 * 10);
+        REQUIRE(pushed > 500);
         REQUIRE_FALSE(pushedAfterRemoval);
     }
 }

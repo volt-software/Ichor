@@ -795,7 +795,7 @@ TEST_CASE("TcpTests_uring: receiving more than fits in the buffers while busy") 
 
     std::array<int, 2> sockets{};
     REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()) == 0);
-    std::vector<uint8_t> sent(64 * 1024);
+    std::vector<uint8_t> sent(size_t{64} * 1024);
     for(size_t i = 0; i < sent.size(); i++) {
         sent[i] = static_cast<uint8_t>(i * 31 + i / 256);
     }
