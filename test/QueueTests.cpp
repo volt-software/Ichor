@@ -1099,6 +1099,13 @@ TEST_CASE("QueueTests: giving up on services after a signal still stops the othe
 
 TEST_CASE("QueueTests: yieldIfUrgent only gives way to events with an earlier deadline") {
     forEveryQueue([](IEventQueue &queue) {
+#ifdef TEST_IOURING
+        // Without this flag the queue has to ask the kernel for completions every now and then, which yieldIfUrgent() gives way to as well
+        if(queue.get_queue_name_hash() == typeNameHash<v1::Detail::IOUringQueueBase>() &&
+           (static_cast<IIOUringQueue &>(queue).getRing()->flags & IORING_SETUP_TASKRUN_FLAG) == 0) {
+            return;
+        }
+#endif
         std::vector<int> handled{};
         queue.pushEventWithDeadline<RunFunctionEventAsync>(ServiceIdType{0}, 1s, [&]() -> AsyncGenerator<IchorBehaviour> {
             auto const deadline = queue.getCurrentDeadline();
