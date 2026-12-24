@@ -113,6 +113,8 @@ TEST_CASE(SERVICES_TESTS_NAME ": framework services") {
             handled = clock.steadyNow();
         });
         runOnDm(*queue, [&]() {
+            // Stops after services with the default deadline, to catch their events
+            REQUIRE(dm.getIService(statsId).value()->getServiceDeadline() == DEFAULT_DEADLINE * 2);
             auto const &statistics = dm.getService<IEventStatisticsService>(statsId)->first->getRecentStatistics();
             auto const runFunctionStatistics = statistics.find(RunFunctionEvent::TYPE);
             REQUIRE(runFunctionStatistics != statistics.end());

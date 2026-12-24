@@ -634,6 +634,67 @@ TEST_CASE(SERVICES_TESTS_NAME ": timer lifetimes") {
         t.join();
     }
 
+    SECTION("Timers call their callback with their deadline") {
+#if defined(TEST_URING)
+        auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);
+        using TimerType = IOUringTimer;
+        using QueueType = IIOUringQueue;
+#else
+        auto queue = std::make_unique<QIMPL>(500);
+        using TimerType = Timer;
+        using QueueType = IEventQueue;
+#endif
+        auto &dm = queue->getManager();
+        Ichor::v1::Detail::_local_dm = nullptr;
+
+        std::thread t([&]() {
+            Ichor::v1::Detail::_local_dm = &dm;
+#if defined(TEST_URING)
+            REQUIRE(queue->createEventLoop());
+#elif defined(TEST_SDEVENT)
+            auto *loop = queue->createEventLoop();
+            REQUIRE(loop);
+#endif
+            // only used on this thread
+            std::unique_ptr<TimerType> timer = std::make_unique<TimerType>(ScopedServiceProxy<QueueType*>{queue.get(), ServiceIdType{0}}, 1, ServiceIdType{0});
+            auto const push = [&queue](RelativeDeadline deadline, std::function<void()> fn) {
+                queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, deadline, std::move(fn));
+            };
+            std::string order{};
+            push(100ms, [&]() {
+                timer->setFireOnce(true);
+                timer->setChronoInterval(1ms);
+                timer->setCallback([&order]() { order += 't'; });
+                timer->setDeadline(20s);
+                REQUIRE(timer->getDeadline() == 20s);
+                REQUIRE(timer->startTimer());
+
+                // Has expired by the time that these are handled. Gives the event loop a few turns to notice.
+                for(int i = 0; i < 5; i++) {
+                    push(1s, []() { std::this_thread::sleep_for(10ms); });
+                }
+                push(10s, [&order]() { order += '1'; });
+                push(40s, [&]() {
+                    order += '2';
+                    timer->stopTimer({});
+                });
+                push(50s, [&]() {
+                    timer.reset();
+                    queue->pushEvent<QuitEvent>(ServiceIdType{0});
+                });
+            });
+
+            queue->start(CaptureSigInt);
+#if defined(TEST_SDEVENT)
+            int r = sd_event_loop(loop);
+            REQUIRE(r >= 0);
+#endif
+            REQUIRE(order == "1t2");
+        });
+
+        t.join();
+    }
+
     SECTION("Timers don't call their callback anymore after their stop callback") {
 #if defined(TEST_URING)
         auto queue = std::make_unique<QIMPL>(500, 100'000'000, emulateKernelVersion);

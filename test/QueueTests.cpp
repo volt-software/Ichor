@@ -26,7 +26,12 @@
 #include <ichor/event_queues/BoostAsioQueue.h>
 #endif
 
-#ifdef ICHOR_USE_LIBURING
+// running this inside docker for aarch64 may cause problems, but we still want to test compilation on those setups
+#if defined(ICHOR_USE_LIBURING) && !(defined(ICHOR_SKIP_EXTERNAL_TESTS) && defined(ICHOR_AARCH64))
+#define TEST_IOURING
+#endif
+
+#ifdef TEST_IOURING
 #include <ichor/events/RunFunctionEvent.h>
 #include <ichor/dependency_management/AdvancedService.h>
 #include <ichor/ichor_liburing.h>
@@ -252,8 +257,7 @@ TEST_CASE("QueueTests") {
     }
 #endif
 
-// running this inside docker for aarch64 may cause problems, but we still want to test compilation on those setups
-#if defined(ICHOR_USE_LIBURING) && !(defined(ICHOR_SKIP_EXTERNAL_TESTS) && defined(ICHOR_AARCH64))
+#ifdef TEST_IOURING
     SECTION("IOUringQueue") {
         auto queue = std::make_unique<IOUringQueue>();
         auto &dm = queue->getManager();
@@ -724,7 +728,7 @@ namespace {
             CondVarQueue queue{};
             fn(queue);
         });
-#ifdef ICHOR_USE_LIBURING
+#ifdef TEST_IOURING
         run("IOUringQueue", [](auto const &fn) {
             auto queue = std::make_unique<IOUringQueue>(10, 10'000);
             REQUIRE(queue->createEventLoop());
@@ -768,28 +772,29 @@ TEST_CASE("QueueTests: queues handle the event with the earliest deadline first"
             });
         };
 
+        // Seconds apart, so that it doesn't matter how long the pushes take
         push(NO_DEADLINE, "none");
-        push(1s, "1s");
+        push(1min, "1min");
         queue.pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {
             handled.push_back("default");
         });
-        push(50ms, "50ms");
+        push(20s, "20s");
         // What it pushes is ordered with what is already there
-        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10ms, [&]() {
-            handled.push_back("10ms");
-            push(1ms, "1ms, pushed while handling 10ms");
-            push(500ms, "500ms, pushed while handling 10ms");
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10s, [&]() {
+            handled.push_back("10s");
+            push(5s, "5s, pushed while handling 10s");
+            push(40s, "40s, pushed while handling 10s");
         });
         // Already late. No difference with the others, other than that it goes first.
         push(-1s, "late");
-        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
+        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 2min);
         // After the QuitEvent, not before everything because of an overflow
         queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, Deadline::fromNow(NO_DEADLINE), [&]() {
             handled.push_back("none 2");
         });
         runQueue(queue);
 
-        std::vector<std::string_view> const expected{"late", "10ms", "1ms, pushed while handling 10ms", "50ms", "default", "500ms, pushed while handling 10ms", "1s"};
+        std::vector<std::string_view> const expected{"late", "default", "10s", "5s, pushed while handling 10s", "20s", "40s, pushed while handling 10s", "1min"};
         REQUIRE(handled == expected);
     });
 }
@@ -819,7 +824,7 @@ TEST_CASE("QueueTests: queues handle events with the same deadline in the order 
 
 TEST_CASE("QueueTests: queues order events of other threads by deadline too") {
     forEveryQueue([](IEventQueue &queue) {
-#ifdef ICHOR_USE_LIBURING
+#ifdef TEST_IOURING
         if(queue.get_queue_name_hash() == typeNameHash<IOUringQueue>()) {
             auto version = Ichor::v1::kernelVersion();
             if(!version || *version < Version{.major=5, .minor=18, .patch=0}) {
@@ -879,6 +884,58 @@ namespace {
     }
 }
 
+namespace {
+    struct SlowEvent final : public Event {
+        explicit SlowEvent(uint64_t _id, ServiceIdType _originatingService, Deadline _deadline) noexcept : Event(_id, _originatingService, _deadline) {}
+        ~SlowEvent() final = default;
+
+        [[nodiscard]] std::string_view get_name() const noexcept final { return NAME; }
+        [[nodiscard]] NameHashType get_type() const noexcept final { return TYPE; }
+
+        static constexpr NameHashType TYPE = typeNameHash<SlowEvent>();
+        static constexpr std::string_view NAME = typeName<SlowEvent>();
+    };
+
+    struct YieldingHandlerService final : public AdvancedService<YieldingHandlerService> {
+        struct Config final {
+            std::vector<int> *handled{};
+        };
+        YieldingHandlerService(DependencyRegister &, Properties props, Config config) : AdvancedService(std::move(props)), _config(config) {}
+        ~YieldingHandlerService() final = default;
+        Task<tl::expected<void, StartError>> start() final {
+            _registration = GetThreadLocalManager().registerEventHandler<SlowEvent>(this, this);
+            co_return {};
+        }
+        Task<void> stop() final {
+            _registration.reset();
+            co_return;
+        }
+        AsyncGenerator<IchorBehaviour> handleEvent(SlowEvent const &) {
+            _config.handled->push_back(1);
+            // Due before the event that is being handled, but after the default deadline
+            GetThreadLocalEventQueue().pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 5s, [handled = _config.handled]() { handled->push_back(2); });
+            co_yield {};
+            _config.handled->push_back(3);
+            co_return {};
+        }
+        Config _config;
+        EventHandlerRegistration _registration{};
+    };
+}
+
+TEST_CASE("QueueTests: event handlers keep the deadline of the event they handle") {
+    forEveryQueue([](IEventQueue &queue) {
+        std::vector<int> handled{};
+        queue.getManager().createServiceManager<YieldingHandlerService>(YieldingHandlerService::Config{.handled = &handled});
+        queue.pushEventWithDeadline<SlowEvent>(ServiceIdType{0}, 10s);
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 20s, [&]() { handled.push_back(4); });
+        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
+        runQueue(queue);
+
+        REQUIRE(handled == std::vector<int>{1, 2, 3, 4});
+    });
+}
+
 TEST_CASE("QueueTests: yieldIfUrgent only gives way to events with an earlier deadline") {
     forEveryQueue([](IEventQueue &queue) {
         std::vector<int> handled{};
@@ -910,7 +967,7 @@ TEST_CASE("QueueTests: yieldIfUrgent only gives way to events with an earlier de
 
 TEST_CASE("QueueTests: yieldIfUrgent gives way to events of other threads") {
     forEveryQueue([](IEventQueue &queue) {
-#ifdef ICHOR_USE_LIBURING
+#ifdef TEST_IOURING
         if(queue.get_queue_name_hash() == typeNameHash<IOUringQueue>()) {
             auto version = Ichor::v1::kernelVersion();
             if(!version || *version < Version{.major=5, .minor=18, .patch=0}) {
@@ -1132,7 +1189,7 @@ TEST_CASE("QueueTests: SIGINT stops the services of an idle queue and then the q
 
     forEveryQueue(check);
 
-#ifdef ICHOR_USE_LIBURING
+#ifdef TEST_IOURING
     // With the default time to wait for completions, so that the signal interrupts that
     std::thread t([&]() {
         INFO("IOUringQueue with default settings");
@@ -1236,7 +1293,7 @@ TEST_CASE("QueueTests: other sources of an sd-event loop get their turn while th
 }
 #endif
 
-#ifdef ICHOR_USE_LIBURING
+#ifdef TEST_IOURING
 TEST_CASE("QueueTests: yieldIfUrgent submits requests and gives way to their completions") {
     bool const immediate = GENERATE(false, true);
     bool completed{};
@@ -1281,6 +1338,7 @@ namespace {
             queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, deadline, [&]() { test(*queue); });
             queue->start(DoNotCaptureSigInt);
             REQUIRE(queue->empty());
+            REQUIRE(queue->size() == 0);
         });
         t.join();
     }
@@ -1314,10 +1372,10 @@ TEST_CASE("QueueTests: the IOUringQueue orders completions and events by deadlin
 
 TEST_CASE("QueueTests: requests inherit the deadline of what made them") {
     std::vector<std::string_view> handled{};
-    onIOUringQueue(500ms, [&](IOUringQueue &queue) {
+    onIOUringQueue(20s, [&](IOUringQueue &queue) {
         // Pushed after the event that makes the request, due before and after it
-        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 450ms, [&]() { handled.push_back("event before"); });
-        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1s, [&]() { handled.push_back("event after"); });
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10s, [&]() { handled.push_back("event before"); });
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 40s, [&]() { handled.push_back("event after"); });
         io_uring_prep_nop(queue.getSqeWithData(ServiceIdType{0}, [&](io_uring_cqe *) {
             handled.push_back("request");
             // And so does a request made by a completion
@@ -1330,6 +1388,24 @@ TEST_CASE("QueueTests: requests inherit the deadline of what made them") {
 
     std::vector<std::string_view> const expected{"event before", "request", "request of request", "event after"};
     REQUIRE(handled == expected);
+}
+
+TEST_CASE("QueueTests: the IOUringQueue releases completions that aren't handled anymore when it stops") {
+    constexpr int REQUESTS = 5;
+    auto const captured = std::make_shared<int>(0);
+    onIOUringQueue(1s, [&](IOUringQueue &queue) {
+        for(int i = 0; i < REQUESTS; i++) {
+            // Completed before the queue quits, but due after it
+            io_uring_prep_nop(queue.getSqeWithData(ServiceIdType{0}, NO_DEADLINE, [captured](io_uring_cqe *) { (*captured)++; }));
+        }
+        queue.submitAndWait(REQUESTS);
+        queue.pushEvent<QuitEvent>(ServiceIdType{0});
+        // As are these events
+        queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, NO_DEADLINE, [captured]() { (*captured)++; });
+    });
+
+    REQUIRE(*captured == 0);
+    REQUIRE(captured.use_count() == 1);
 }
 
 TEST_CASE("QueueTests: deadlines of completions") {

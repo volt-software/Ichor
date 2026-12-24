@@ -1,4 +1,3 @@
-#include <fmt/chrono.h>
 #include "Common.h"
 #include "Support/FreePort.h"
 #include <ichor/events/RunFunctionEvent.h>
@@ -6,7 +5,12 @@
 #include <ichor/services/logging/LoggerFactory.h>
 #include <ichor/services/network/ClientFactory.h>
 #include <ichor/services/logging/CoutLogger.h>
+#include <ichor/services/logging/NullFrameworkLogger.h>
 #include "TestServices/TcpService.h"
+#include <array>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 using namespace Ichor;
 
@@ -19,12 +23,7 @@ std::atomic<uint64_t> evtGate;
 #include <ichor/event_queues/IOUringQueue.h>
 #include <ichor/stl/LinuxUtils.h>
 #include <catch2/generators/catch_generators.hpp>
-#include <ichor/services/logging/NullFrameworkLogger.h>
 #include <algorithm>
-#include <array>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #define QIMPL IOUringQueue
 #define CONNIMPL IOUringTcpConnectionService
@@ -539,7 +538,198 @@ TEST_CASE("TcpTests") {
     }
 }
 
+namespace {
+    /// Connects to a host on this machine, -1 if that failed
+    int connectTo(uint16_t port) {
+        int const client = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(port);
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if(::connect(client, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0) {
+            ::close(client);
+            return -1;
+        }
+        return client;
+    }
+
+#ifndef TEST_URING
+    /// Keeps the deadlines of the events for new connections
+    struct NewSocketInterceptor final : public AdvancedService<NewSocketInterceptor> {
+        struct Config final {
+            std::vector<RelativeDeadline> *deadlines{};
+        };
+        NewSocketInterceptor(DependencyRegister &, Properties props, Config config) : AdvancedService(std::move(props)), _config(config) {}
+        ~NewSocketInterceptor() final = default;
+        Task<tl::expected<void, StartError>> start() final {
+            _registration = GetThreadLocalManager().registerEventInterceptor<NewSocketEvent>(this, this);
+            co_return {};
+        }
+        Task<void> stop() final {
+            _registration.reset();
+            co_return;
+        }
+        bool preInterceptEvent(NewSocketEvent const &evt) {
+            _config.deadlines->push_back(evt.deadline.relative);
+            return AllowOthersHandling;
+        }
+        void postInterceptEvent(NewSocketEvent const &, bool) {}
+        Config _config;
+        EventInterceptorRegistration _registration{};
+    };
+#endif
+}
+
 #ifdef TEST_URING
+TEST_CASE("TcpTests_uring: new connections have the deadline of the host") {
+    auto version = Ichor::v1::kernelVersion();
+    REQUIRE(version);
+    if(version < v1::Version{.major=5, .minor=18, .patch=0}) {
+        SKIP("Kernel version too old to run test.");
+    }
+#else
+TEST_CASE("TcpTests: new connections have the deadline of the host") {
+#endif
+    auto const port = freeTcpPort();
+    int client{-1};
+    std::vector<RelativeDeadline> accepted{};
+#ifdef TEST_URING
+    size_t acceptedBefore{};
+#else
+    std::vector<RelativeDeadline> newSocketDeadlines{};
+#endif
+    std::thread t([&]() {
+#ifdef TEST_URING
+        auto queue = std::make_unique<QIMPL>(500, 1'000'000);
+        REQUIRE(queue->createEventLoop());
+#else
+        auto queue = std::make_unique<QIMPL>();
+#endif
+        auto &dm = queue->getManager();
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
+        dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_WARN)}});
+#ifndef TEST_URING
+        dm.createServiceManager<TimerFactoryFactory>();
+        dm.createServiceManager<NewSocketInterceptor>(NewSocketInterceptor::Config{.deadlines = &newSocketDeadlines});
+#endif
+        dm.createServiceManager<HOSTIMPL, IHostService>(Properties{{"Address", Ichor::v1::make_any<std::string>("127.0.0.1"s)}, {"Port", Ichor::v1::make_any<uint16_t>(port)},
+            {"Deadline", Ichor::v1::make_any<RelativeDeadline>(20s)}});
+
+        auto const start = std::chrono::steady_clock::now();
+        std::function<void()> const waitForConnection = [&]() {
+            for(auto &conn : dm.getStartedServices<IHostConnectionService>()) {
+                accepted.push_back(conn->getDeadline());
+            }
+            if(accepted.empty() && std::chrono::steady_clock::now() - start < 10s) {
+                std::this_thread::sleep_for(1ms);
+                queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1min, [&]() { waitForConnection(); });
+                return;
+            }
+            queue->pushEvent<QuitEvent>(ServiceIdType{0});
+        };
+        std::function<void()> const waitForHost = [&]() {
+            if(dm.getStartedServices<IHostService>().empty()) {
+                queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() { waitForHost(); });
+                return;
+            }
+#ifdef TEST_URING
+            queue->forceSubmit();
+#endif
+            client = connectTo(port);
+#ifdef TEST_URING
+            // Accepted while handling these, which are more urgent
+            for(int i = 0; i < 5; i++) {
+                queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1s, []() { std::this_thread::sleep_for(5ms); });
+            }
+            queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 10s, [&]() { acceptedBefore = dm.getAllServicesOfType<IHostConnectionService>().size(); });
+#endif
+            waitForConnection();
+        };
+        // After the host started
+        queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1s, [&]() { waitForHost(); });
+        queue->start(CaptureSigInt);
+    });
+    t.join();
+    if(client >= 0) {
+        ::close(client);
+    }
+
+    REQUIRE(client >= 0);
+    REQUIRE(accepted == std::vector<RelativeDeadline>{20s});
+#ifdef TEST_URING
+    REQUIRE(acceptedBefore == 0);
+#else
+    REQUIRE(newSocketDeadlines == std::vector<RelativeDeadline>{20s});
+#endif
+}
+
+#ifdef TEST_URING
+TEST_CASE("TcpTests_uring: received data has the deadline of the connection") {
+    auto version = Ichor::v1::kernelVersion();
+    REQUIRE(version);
+    if(version < v1::Version{.major=5, .minor=18, .patch=0}) {
+        SKIP("Kernel version too old to run test.");
+    }
+    // From the property, or changed after it already started receiving
+    bool const changed = GENERATE(false, true);
+    // An older kernel doesn't receive with provided buffers, and makes a new request after everything it receives
+    bool const providedBuffers = GENERATE(false, true);
+    if(providedBuffers && version < v1::Version{.major=6, .minor=0, .patch=0}) {
+        SKIP("Kernel version too old to run test.");
+    }
+    INFO("changed " << changed << " provided buffers " << providedBuffers);
+
+    std::array<int, 2> sockets{};
+    REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()) == 0);
+    std::string order{};
+    std::thread t([&]() {
+        auto queue = std::make_unique<QIMPL>(500, 1'000'000, providedBuffers ? tl::optional<v1::Version>{} : v1::Version{.major=5, .minor=18, .patch=0});
+        REQUIRE(queue->createEventLoop());
+        auto &dm = queue->getManager();
+        Ichor::v1::Detail::_local_dm = &dm;
+        dm.createServiceManager<NullFrameworkLogger, IFrameworkLogger>();
+        dm.createServiceManager<LoggerFactory<CoutLogger>, ILoggerFactory>(Properties{{"DefaultLogLevel", Ichor::v1::make_any<LogLevel>(LogLevel::LOG_WARN)}});
+        auto const connId = dm.createServiceManager<CONNIMPL<IConnectionService>, IConnectionService>(Properties{{"Socket", Ichor::v1::make_any<int>(sockets[0])},
+            {"Deadline", Ichor::v1::make_any<RelativeDeadline>(changed ? 1ms : 20s)}})->getServiceId();
+
+        // Handles only these events and what is more urgent than after, lets the kernel do things in between
+        auto const afterAWhile = [&queue](RelativeDeadline after, std::function<void()> fn) {
+            for(int i = 0; i < 5; i++) {
+                queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, after - 500ms, []() { std::this_thread::sleep_for(5ms); });
+            }
+            queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, after, std::move(fn));
+        };
+        auto const send = [&](std::string_view data) {
+            REQUIRE(std::cmp_equal(::send(sockets[1], data.data(), data.size(), MSG_NOSIGNAL), data.size()));
+        };
+        auto const checkOrder = [&]() {
+            send("r");
+            queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 40s, [&]() { order += '2'; });
+            queue->pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1min);
+            afterAWhile(10s, [&]() { order += '1'; });
+        };
+        afterAWhile(1s, [&]() {
+            auto conn = dm.getService<IConnectionService>(connId);
+            REQUIRE(conn);
+            conn->first->setReceiveHandler([&](std::span<uint8_t const> data) { order.append(data.begin(), data.end()); });
+            if(!changed) {
+                checkOrder();
+                return;
+            }
+            conn->first->setDeadline(20s);
+            // A receive that was already waiting keeps its deadline if it can't be cancelled
+            send("0");
+            afterAWhile(30s, [&]() { checkOrder(); });
+        });
+        queue->start(CaptureSigInt);
+    });
+    t.join();
+    ::close(sockets[1]);
+
+    REQUIRE(order == (changed ? "01r2" : "1r2"));
+}
+
 TEST_CASE("TcpTests_uring: receiving more than fits in the buffers while busy") {
     auto version = Ichor::v1::kernelVersion();
     REQUIRE(version);
@@ -665,12 +855,8 @@ TEST_CASE("TcpTests_uring: changing the deadline of a host keeps it accepting") 
     std::array<int, 3> clients{};
     bool connected{started};
     for(auto &client : clients) {
-        client = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        sockaddr_in address{};
-        address.sin_family = AF_INET;
-        address.sin_port = htons(port);
-        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        connected = connected && ::connect(client, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
+        client = connectTo(port);
+        connected = connected && client >= 0;
     }
     bool const accepted = connected && waitFor([&]() {
         queue->pushEvent<RunFunctionEvent>(ServiceIdType{0}, [&]() {

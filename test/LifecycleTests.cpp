@@ -565,6 +565,22 @@ TEST_CASE("LifecycleTests: starting many services lets more urgent events in bet
     f.quit();
 }
 
+TEST_CASE("LifecycleTests: services start with their own deadline, but never late") {
+    Fixture f{[](Fixture &) {}};
+    f.run([&]() {
+        auto const add = [&](std::string name, RelativeDeadline deadline) {
+            f.dm.createServiceManager<Scripted>(ScriptConfig{.name = std::move(name), .log = &f.log}, Properties{}, deadline);
+        };
+        f.queue->pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, 1s, [&]() { f.log.emplace_back("event"); });
+        // Others can depend on it
+        add("late", 1min);
+        // Nothing can be before it, however long this takes
+        add("urgent", -1min);
+    });
+    REQUIRE(f.took() == Log{"urgent start", "late start", "event"});
+    f.quit();
+}
+
 TEST_CASE("LifecycleTests: quitting stops services in the order of their deadlines") {
     std::vector<RelativeDeadline> stopped{};
     struct Service final : public AdvancedService<Service> {

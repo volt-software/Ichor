@@ -2244,3 +2244,36 @@ TEST_CASE("HttpHostRfcTests: errors to HEAD requests have no content") {
         REQUIRE(resp.body.empty());
     }
 }
+
+TEST_CASE("HttpHostRfcTests: events have the deadline of the host") {
+    auto props = timeouts(60'000, 5, 60'000);
+    props.emplace("Deadline", Ichor::v1::make_any<RelativeDeadline>(5s));
+    HttpHostFixture f{std::move(props), {}, true};
+    REQUIRE(f.service().getDeadline() == 5s);
+    auto const deadlinesSince = [&](size_t first) {
+        std::vector<RelativeDeadline> ret{};
+        for(auto i = first; i < f.qm.events.size(); i++) {
+            ret.push_back(f.qm.events[i]->deadline.relative);
+        }
+        return ret;
+    };
+
+    // Handling a request
+    f.receive("GET /missing HTTP/1.1\r\nHost: example.org\r\n\r\n");
+    REQUIRE(f.sent().size() == 1);
+    REQUIRE(deadlinesSince(0) == std::vector<RelativeDeadline>{5s});
+
+    // Handling the part of a request, and answering that it takes too long
+    f.service().setDeadline(3s);
+    f.receive("GET /missing HTTP/1.1\r\n");
+    f.clock().advance(5ms);
+    f.tick();
+    REQUIRE(f.sent().size() == 2);
+    REQUIRE(deadlinesSince(1) == std::vector<RelativeDeadline>{3s, 3s});
+
+    // Closing the connection
+    f.clock().advance(1min);
+    f.tick();
+    REQUIRE(f.stopped());
+    REQUIRE(deadlinesSince(1) == std::vector<RelativeDeadline>{3s, 3s, 3s});
+}
