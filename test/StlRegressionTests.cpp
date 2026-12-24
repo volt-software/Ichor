@@ -28,6 +28,7 @@
 #include <iterator>
 #include <chrono>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -765,6 +766,134 @@ TEST_CASE("STL regression tests: ConditionVariable notify_all wakes up every wai
 
     REQUIRE(woken == THREADS);
     REQUIRE(std::chrono::steady_clock::now() - start < 5s);
+}
+
+TEST_CASE("STL regression tests: ConditionVariable notify_one wakes up a thread for every notify") {
+    constexpr uint64_t PRODUCERS = 2;
+    constexpr uint64_t CONSUMERS = 4;
+    constexpr uint64_t ITEMS = 20'000; // per producer
+    RealtimeMutex m;
+    ConditionVariable cv;
+    uint64_t available{};
+    uint64_t consumed{};
+    bool timedOut{};
+    std::vector<std::thread> threads;
+    threads.reserve(PRODUCERS + CONSUMERS);
+    for(uint64_t i = 0; i < CONSUMERS; i++) {
+        threads.emplace_back([&]() {
+            std::unique_lock lock(m);
+            while(consumed < PRODUCERS * ITEMS && !timedOut) {
+                if(!cv.wait_for(lock, 10s, [&]() { return available > 0 || consumed == PRODUCERS * ITEMS || timedOut; })) {
+                    timedOut = true;
+                }
+                if(available > 0) {
+                    available--;
+                    consumed++;
+                }
+            }
+            // The others are waiting for something that doesn't come anymore
+            cv.notify_all();
+        });
+    }
+    for(uint64_t i = 0; i < PRODUCERS; i++) {
+        threads.emplace_back([&]() {
+            for(uint64_t item = 0; item < ITEMS; item++) {
+                {
+                    std::scoped_lock const lock(m);
+                    available++;
+                }
+                cv.notify_one();
+            }
+        });
+    }
+    for(auto &t : threads) {
+        t.join();
+    }
+
+    REQUIRE_FALSE(timedOut);
+    REQUIRE(consumed == PRODUCERS * ITEMS);
+    REQUIRE(available == 0);
+}
+
+TEST_CASE("STL regression tests: ConditionVariable can be destroyed right after a notify") {
+    constexpr uint64_t WAITERS = 3;
+    constexpr uint64_t ROUNDS = 3'000;
+    RealtimeMutex m;
+    std::unique_ptr<ConditionVariable> cv; // a new one for every round
+    uint64_t round{};
+    uint64_t waiting{};
+    bool go{};
+    std::vector<std::thread> threads;
+    threads.reserve(WAITERS);
+    for(uint64_t i = 0; i < WAITERS; i++) {
+        threads.emplace_back([&]() {
+            for(uint64_t r = 1; r <= ROUNDS; r++) {
+                std::unique_lock lock(m);
+                while(round != r) {
+                    lock.unlock();
+                    std::this_thread::yield();
+                    lock.lock();
+                }
+                waiting++;
+                cv->wait(lock, [&]() { return go; });
+                waiting--;
+            }
+        });
+    }
+    auto const waitForWaiting = [&](uint64_t count) {
+        std::unique_lock lock(m);
+        while(waiting != count) {
+            lock.unlock();
+            std::this_thread::yield();
+            lock.lock();
+        }
+        return lock;
+    };
+    for(uint64_t r = 1; r <= ROUNDS; r++) {
+        {
+            std::scoped_lock const lock(m);
+            cv = std::make_unique<ConditionVariable>();
+            go = false;
+            round = r;
+        }
+        {
+            auto const lock = waitForWaiting(WAITERS);
+            go = true;
+        }
+        cv->notify_all();
+        cv.reset();
+        auto const lock = waitForWaiting(0);
+    }
+    for(auto &t : threads) {
+        t.join();
+    }
+
+    REQUIRE(waiting == 0);
+}
+
+TEST_CASE("STL regression tests: ConditionVariable has the interface of std::condition_variable_any") {
+    RealtimeMutex m;
+    ConditionVariable cv;
+    bool go{};
+    std::thread notifier([&]() {
+        std::this_thread::sleep_for(20ms);
+        std::scoped_lock const lock(m);
+        go = true;
+        cv.notify_one();
+    });
+    std::unique_lock lock(m);
+    while(!go) {
+        cv.wait(lock);
+    }
+    cv.wait(lock, [&]() { return go; });
+    REQUIRE(cv.wait_until(lock, std::chrono::steady_clock::now() + 10s, [&]() { return go; }));
+    REQUIRE_FALSE(cv.wait_until(lock, std::chrono::steady_clock::now() + 10ms, []() { return false; }));
+    auto const start = std::chrono::steady_clock::now();
+    while(cv.wait_for(lock, 20ms) != cv_status::timeout) {} // may wake up without a reason
+    REQUIRE(std::chrono::steady_clock::now() - start >= 20ms);
+    REQUIRE(lock.owns_lock());
+    lock.unlock();
+    notifier.join();
 }
 
 TEST_CASE("STL regression tests: ConditionVariable wait_until waits until the given time") {
