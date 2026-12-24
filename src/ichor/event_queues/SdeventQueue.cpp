@@ -95,6 +95,12 @@ namespace Ichor {
         scheduleNextEvent();
     }
 
+    void SdeventQueue::reserveEvents(uint64_t amount) {
+        BaseEventQueue::reserveEvents(amount);
+        _otherThreadEvents.reserve(amount);
+        _otherThreadEventsTaken.reserve(amount);
+    }
+
     bool SdeventQueue::empty() const {
         if(!_initializedSdevent.load(std::memory_order_acquire)) [[unlikely]] {
 #if ICHOR_EXCEPTIONS_ENABLED

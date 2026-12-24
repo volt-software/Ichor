@@ -14,6 +14,10 @@ namespace Ichor {
         return _dm;
     }
 
+    void BaseEventQueue::reserveEvents(uint64_t amount) {
+        _events.reserve(amount);
+    }
+
     void BaseEventQueue::startDm() {
         _dm.start();
     }

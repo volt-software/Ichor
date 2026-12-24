@@ -82,6 +82,12 @@ namespace Ichor {
         _otherThreadEventsTaken.clear();
     }
 
+    void CondVarQueue::reserveEvents(uint64_t amount) {
+        BaseEventQueue::reserveEvents(amount);
+        _otherThreadEvents.reserve(amount);
+        _otherThreadEventsTaken.reserve(amount);
+    }
+
     bool CondVarQueue::empty() const noexcept {
         return _pendingEvents.load(std::memory_order_acquire) == 0;
     }

@@ -43,6 +43,16 @@ namespace Ichor {
                 return static_cast<uint64_t>(_heap.size());
             }
 
+            /// Calls fn(at, value) for all of them, which can change at. Takes linear time.
+            template <typename Fn>
+            void update(Fn &&fn) {
+                _heap.update([&fn](Entry &entry) { fn(entry.at, entry.value); });
+            }
+
+            void reserve(uint64_t amount) {
+                _heap.reserve(amount);
+            }
+
             void clear() noexcept {
                 // Destroying an event can push a new one
                 while(!_heap.empty()) {
@@ -96,6 +106,10 @@ namespace Ichor {
                 return _events.size();
             }
 
+            void reserve(uint64_t amount) {
+                _events.reserve(amount);
+            }
+
             void clear() noexcept {
                 _events.clear();
             }
@@ -119,6 +133,11 @@ namespace Ichor {
         DependencyManager& getManager() override;
         [[nodiscard]] Deadline getCurrentDeadline() const noexcept final;
         [[nodiscard]] bool shouldYield() const noexcept final;
+
+        /// Allocates memory for this many events that wait to be handled at the same time. With more than that pushing one can take longer, as all
+        /// of those waiting are moved to a larger allocation. Allocating the events themselves is not included.
+        /// Call this before start(), when no other thread can push events.
+        virtual void reserveEvents(uint64_t amount);
 
     protected:
         void startDm();

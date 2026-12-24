@@ -799,6 +799,22 @@ TEST_CASE("QueueTests: queues handle the event with the earliest deadline first"
     });
 }
 
+TEST_CASE("QueueTests: reserving memory for events doesn't change how they are handled") {
+    forEveryQueue([](IEventQueue &queue) {
+        static_cast<BaseEventQueue &>(queue).reserveEvents(100);
+        std::vector<int> handled{};
+        // More than there is room for
+        for(int i = 200; i > 0; i--) {
+            queue.pushEventWithDeadline<RunFunctionEvent>(ServiceIdType{0}, std::chrono::seconds(i), [&handled, i]() { handled.push_back(i); });
+        }
+        queue.pushEventWithDeadline<QuitEvent>(ServiceIdType{0}, 1h);
+        runQueue(queue);
+
+        REQUIRE(handled.size() == 200);
+        REQUIRE(std::ranges::is_sorted(handled));
+    });
+}
+
 TEST_CASE("QueueTests: queues handle events with the same deadline in the order they were pushed") {
     forEveryQueue([](IEventQueue &queue) {
         std::vector<uint64_t> handled{};

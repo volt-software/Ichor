@@ -591,6 +591,8 @@ Some things to know about them:
 * Handling an event is never interrupted. How late an urgent event can be therefore depends on the longest time that a handler runs without `co_await` or `co_yield`, see [below](#long-running-handlers).
 * A coroutine keeps the deadline of the event that started it. Suspending with `co_yield {}` lets the events go first that are due before that, not all of them. A coroutine that yields in a loop without end eventually is the most urgent thing there is and doesn't let anything else run: use a timer or push a new event instead.
 
+All queues allocate more memory when more events wait at the same time than ever before, which makes one push take longer. Call `queue->reserveEvents(amount)` before `start()` to do that up front.
+
 Timers and network connections have a deadline as well, with `setDeadline()` or the `"Deadline"` property (a `RelativeDeadline`): how soon an event should be handled after the timer expired or something was received. The deadline of a service, the last parameter of `createServiceManager()`, is used for starting and stopping it. Dependency related events are due in 10 ms (`INTERNAL_DEPENDENCY_DEADLINE`) or less.
 
 The `IOUringQueue` handles completed requests by deadline as well, in between the events:

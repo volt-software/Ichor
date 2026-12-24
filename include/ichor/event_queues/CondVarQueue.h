@@ -24,6 +24,7 @@ namespace Ichor {
         ~CondVarQueue() final;
 
         void pushEventInternal(std::unique_ptr<Event> &&event) final;
+        void reserveEvents(uint64_t amount) final;
 
         [[nodiscard]] bool empty() const noexcept final;
         [[nodiscard]] uint64_t size() const noexcept final;

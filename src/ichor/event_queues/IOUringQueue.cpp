@@ -541,6 +541,13 @@ namespace Ichor::v1::Detail {
         }
     }
 
+    void IOUringQueueBase::reserveEvents(uint64_t amount) {
+        BaseEventQueue::reserveEvents(amount);
+        _completions.reserve(amount);
+        _crossThreadEvents.reserve(amount);
+        _crossThreadEventsTaken.reserve(amount);
+    }
+
     bool IOUringQueueBase::empty() const {
         if(!_initializedQueue.load(std::memory_order_acquire)) [[unlikely]] {
             fmt::println("IOUringQueue not initialized. Call createEventLoop or useEventLoop first.");
