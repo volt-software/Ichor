@@ -783,8 +783,8 @@ namespace {
     }
 
     /// start() of an SdeventQueue only prepares it, its event loop is run by the user
-    void runQueue(IEventQueue &queue) {
-        queue.start(DoNotCaptureSigInt);
+    void runQueue(IEventQueue &queue, bool captureSigInt = DoNotCaptureSigInt) {
+        REQUIRE(queue.start(captureSigInt));
 #ifdef ICHOR_USE_SDEVENT
         if(queue.get_queue_name_hash() == typeNameHash<SdeventQueue>()) {
             sd_event_loop(static_cast<SdeventQueue &>(queue).getLoop());
@@ -1327,11 +1327,9 @@ namespace {
 }
 
 TEST_CASE("QueueTests: SIGINT stops the services of an idle queue and then the queue") {
-    ScopeGuard const reset{[]() noexcept {
-        ::signal(SIGINT, SIG_DFL);
-        Ichor::v1::Detail::sigintQuit = false;
-    }};
+    ScopeGuard const reset{[]() noexcept { Ichor::v1::Detail::sigintQuit = false; }};
 
+    // One queue after another, each of them has to capture the signal again
     auto const check = [](IEventQueue &queue) {
 #ifdef ICHOR_USE_BOOST_BEAST
         // Doesn't give services any time to stop after a signal
@@ -1340,8 +1338,6 @@ TEST_CASE("QueueTests: SIGINT stops the services of an idle queue and then the q
         }
 #endif
         Ichor::v1::Detail::sigintQuit = false;
-        // Not by the queue, which only does so for the first one of a process
-        REQUIRE(::signal(SIGINT, Ichor::v1::Detail::on_sigint) != SIG_ERR);
         std::atomic<bool> stopped{};
         queue.getManager().createServiceManager<SlowlyStoppingService>(SlowlyStoppingService::Config{.stopped = &stopped});
 
@@ -1353,7 +1349,7 @@ TEST_CASE("QueueTests: SIGINT stops the services of an idle queue and then the q
             std::this_thread::sleep_for(50ms);
             pthread_kill(queueThread, SIGINT);
         });
-        runQueue(queue);
+        runQueue(queue, CaptureSigInt);
         t.join();
 
         REQUIRE(stopped);
@@ -1374,6 +1370,44 @@ TEST_CASE("QueueTests: SIGINT stops the services of an idle queue and then the q
     });
     t.join();
 #endif
+}
+
+TEST_CASE("QueueTests: SIGINT is captured until the last queue that does so is destroyed") {
+    auto const handler = []() {
+        struct sigaction action{};
+        REQUIRE(sigaction(SIGINT, nullptr, &action) == 0);
+        return action.sa_handler;
+    };
+    auto *const ofUser = +[](int) {};
+    auto *const original = ::signal(SIGINT, ofUser);
+    REQUIRE(original != SIG_ERR);
+    ScopeGuard const reset{[original]() noexcept { ::signal(SIGINT, original); }};
+    auto const runWith = [](IEventQueue &queue, bool captureSigInt) {
+        queue.pushEvent<QuitEvent>(ServiceIdType{0});
+        runQueue(queue, captureSigInt);
+    };
+
+    forEveryQueue([&](IEventQueue &queue) {
+        runWith(queue, CaptureSigInt);
+        REQUIRE(handler() == Ichor::v1::Detail::on_sigint);
+        // Others that end earlier, on a thread of their own
+        for(bool const captureSigInt : {CaptureSigInt, DoNotCaptureSigInt}) {
+            std::thread([&]() {
+                CondVarQueue other{};
+                Ichor::v1::Detail::_local_dm = &other.getManager();
+                runWith(other, captureSigInt);
+                Ichor::v1::Detail::_local_dm = nullptr;
+            }).join();
+            REQUIRE(handler() == Ichor::v1::Detail::on_sigint);
+        }
+    });
+    // The queues are gone
+    REQUIRE(handler() == ofUser);
+
+    forEveryQueue([&](IEventQueue &queue) {
+        runWith(queue, DoNotCaptureSigInt);
+        REQUIRE(handler() == ofUser);
+    });
 }
 #endif
 

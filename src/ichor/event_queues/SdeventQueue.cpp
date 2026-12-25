@@ -11,8 +11,6 @@
 
 namespace Ichor::v1::Detail {
     extern std::atomic<bool> sigintQuit;
-    extern std::atomic<bool> registeredSignalHandler;
-    void on_sigint([[maybe_unused]] int sig);
 }
 
 namespace Ichor {
@@ -35,12 +33,6 @@ namespace Ichor {
             sd_event_source_unref(_quitSource);
         } else {
             close(_eventfd);
-        }
-
-        if(v1::Detail::registeredSignalHandler) {
-            if (::signal(SIGINT, SIG_DFL) == SIG_ERR) {
-                fmt::print("Couldn't unset signal handler\n");
-            }
         }
     }
 
@@ -168,11 +160,8 @@ namespace Ichor {
             std::terminate();
         }
 
-        if(captureSigInt && !Ichor::v1::Detail::registeredSignalHandler.exchange(true)) {
-            if (::signal(SIGINT, Ichor::v1::Detail::on_sigint) == SIG_ERR) {
-                fmt::println("Couldn't set signal");
-                return false;
-            }
+        if(captureSigInt && !startCapturingSigInt()) {
+            return false;
         }
 
         addInternalServiceManager(std::make_unique<v1::Detail::InternalServiceLifecycleManager<ISdeventQueue>>(this));

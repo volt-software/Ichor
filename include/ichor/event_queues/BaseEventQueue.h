@@ -88,7 +88,7 @@ namespace Ichor {
     class BaseEventQueue : public IEventQueue {
     public:
         BaseEventQueue();
-        ~BaseEventQueue() override = default;
+        ~BaseEventQueue() override;
 
         DependencyManager& getManager() override;
         [[nodiscard]] Deadline getCurrentDeadline() const noexcept final;
@@ -100,6 +100,8 @@ namespace Ichor {
         virtual void reserveEvents(uint64_t amount);
 
     protected:
+        /// Makes SIGINT quit every queue of the process, until all queues that called this are destroyed. False if that isn't possible.
+        [[nodiscard]] bool startCapturingSigInt();
         void startDm();
         void processEvent(std::unique_ptr<Event> &evt);
         void stopDm();
@@ -117,5 +119,8 @@ namespace Ichor {
         v1::Detail::ByDeadline<std::unique_ptr<Event>> _events{};
         /// Of what is being handled now, if anything
         tl::optional<Deadline> _currentDeadline{};
+
+    private:
+        bool _capturesSigInt{};
     };
 }

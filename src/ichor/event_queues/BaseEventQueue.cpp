@@ -1,13 +1,61 @@
 #include <ichor/event_queues/BaseEventQueue.h>
 #include <ichor/ScopeGuard.h>
+#include <ichor/stl/RealtimeMutex.h>
 #include <atomic>
+#include <csignal>
+#include <mutex>
 
 namespace Ichor::v1::Detail {
     extern std::atomic<bool> sigintQuit;
+    void on_sigint(int sig);
+}
+
+namespace {
+    struct SigIntCapture final {
+        Ichor::v1::RealtimeMutex mutex{};
+        uint64_t queues{}; // that capture it
+        void (*previous)(int){SIG_DFL};
+    };
+
+    SigIntCapture &getSigIntCapture() {
+        // Never destroyed, a queue can have static storage duration as well
+        static auto &capture = *new SigIntCapture{};
+        return capture;
+    }
 }
 
 namespace Ichor {
     BaseEventQueue::BaseEventQueue() : _dm(*this) {
+    }
+
+    BaseEventQueue::~BaseEventQueue() {
+        if(!_capturesSigInt) {
+            return;
+        }
+        auto &capture = getSigIntCapture();
+        std::scoped_lock const lock{capture.mutex};
+        if(--capture.queues == 0 && ::signal(SIGINT, capture.previous) == SIG_ERR) {
+            fmt::println("Couldn't unset signal handler");
+        }
+    }
+
+    bool BaseEventQueue::startCapturingSigInt() {
+        if(_capturesSigInt) {
+            return true;
+        }
+        auto &capture = getSigIntCapture();
+        std::scoped_lock const lock{capture.mutex};
+        if(capture.queues == 0) {
+            auto *const previous = ::signal(SIGINT, v1::Detail::on_sigint);
+            if(previous == SIG_ERR) {
+                fmt::println("Couldn't set signal");
+                return false;
+            }
+            capture.previous = previous;
+        }
+        capture.queues++;
+        _capturesSigInt = true;
+        return true;
     }
 
     DependencyManager &BaseEventQueue::getManager() {

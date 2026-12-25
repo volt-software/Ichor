@@ -2,7 +2,6 @@
 #error "Boost not enabled."
 #endif
 
-#include <csignal>
 #include <mutex>
 #include <boost/asio/steady_timer.hpp>
 #include <ichor/event_queues/BoostAsioQueue.h>
@@ -16,8 +15,6 @@ static_assert(false, "exceptions have to be enabled to work with boost");
 
 namespace Ichor::v1::Detail {
     extern std::atomic<bool> sigintQuit;
-    extern std::atomic<bool> registeredSignalHandler;
-    void on_sigint([[maybe_unused]] int sig);
 }
 
 Ichor::BoostAsioQueue::BoostAsioQueue() : _context(BOOST_ASIO_CONCURRENCY_HINT_UNSAFE_IO) {
@@ -32,12 +29,6 @@ Ichor::BoostAsioQueue::~BoostAsioQueue() {
     stopDm();
     // These can contain sockets, which have to be gone before _context is
     _events.clear();
-
-    if(Ichor::v1::Detail::registeredSignalHandler) {
-        if(::signal(SIGINT, SIG_DFL) == SIG_ERR) {
-            //                fmt::println("Couldn't unset signal handler");
-        }
-    }
 }
 
 net::io_context& Ichor::BoostAsioQueue::getContext() noexcept {
@@ -135,11 +126,8 @@ void Ichor::BoostAsioQueue::shouldAddQuitEvent() {
 }
 
 bool Ichor::BoostAsioQueue::start(bool captureSigInt) {
-    if(captureSigInt && !Ichor::v1::Detail::registeredSignalHandler.exchange(true)) {
-        if(::signal(SIGINT, Ichor::v1::Detail::on_sigint) == SIG_ERR) {
-            fmt::println("Couldn't set signal");
-            return false;
-        }
+    if(captureSigInt && !startCapturingSigInt()) {
+        return false;
     }
     _threadId = std::this_thread::get_id();
 

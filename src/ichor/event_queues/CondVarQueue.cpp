@@ -1,4 +1,3 @@
-#include <csignal>
 #include <mutex>
 #include <utility>
 #include <ichor/event_queues/CondVarQueue.h>
@@ -7,8 +6,6 @@
 
 namespace Ichor::v1::Detail {
     extern std::atomic<bool> sigintQuit;
-    extern std::atomic<bool> registeredSignalHandler;
-    void on_sigint([[maybe_unused]] int sig);
 }
 
 namespace Ichor {
@@ -22,12 +19,6 @@ namespace Ichor {
         while(!_events.empty() || _hasOtherThreadEvents.load(std::memory_order_acquire)) {
             _events.clear();
             takeOtherThreadEvents();
-        }
-
-        if(v1::Detail::registeredSignalHandler) {
-            if (::signal(SIGINT, SIG_DFL) == SIG_ERR) {
-                fmt::print("Couldn't unset signal handler\n");
-            }
         }
     }
 
@@ -110,11 +101,8 @@ namespace Ichor {
     }
 
     bool CondVarQueue::start(bool captureSigInt) {
-        if(captureSigInt && !Ichor::v1::Detail::registeredSignalHandler.exchange(true)) {
-            if (::signal(SIGINT, Ichor::v1::Detail::on_sigint) == SIG_ERR) {
-                fmt::println("Couldn't set signal");
-                return false;
-            }
+        if(captureSigInt && !startCapturingSigInt()) {
+            return false;
         }
 
         _threadId.store(std::this_thread::get_id(), std::memory_order_relaxed);

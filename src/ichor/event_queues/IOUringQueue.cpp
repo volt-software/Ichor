@@ -48,8 +48,6 @@ extern "C" void AnnotateHappensAfter(const char* f, int l, void* addr);
 
 namespace Ichor::v1::Detail {
     extern std::atomic<bool> sigintQuit;
-    extern std::atomic<bool> registeredSignalHandler;
-    void on_sigint([[maybe_unused]] int sig);
 }
 
 template<>
@@ -441,12 +439,6 @@ namespace Ichor::v1::Detail {
                 io_uring_queue_exit(_eventQueue.get());
             }
         }
-
-        if(v1::Detail::registeredSignalHandler) {
-            if(::signal(SIGINT, SIG_DFL) == SIG_ERR) {
-//                fmt::println("Couldn't unset signal handler");
-            }
-        }
     }
 
     void IOUringQueueBase::pushEventInternal(std::unique_ptr<Event> &&event) {
@@ -681,11 +673,8 @@ namespace Ichor::v1::Detail {
         }
 //        fmt::println("start() {} {}", std::hash<std::thread::id>{}(std::this_thread::get_id()), std::hash<std::thread::id>{}(_threadId));
 
-        if(captureSigInt && !Ichor::v1::Detail::registeredSignalHandler.exchange(true)) {
-            if(::signal(SIGINT, Ichor::v1::Detail::on_sigint) == SIG_ERR) {
-                fmt::println("Couldn't set signal");
-                return false;
-            }
+        if(captureSigInt && !startCapturingSigInt()) {
+            return false;
         }
 
         addInternalServiceManager(std::make_unique<v1::Detail::InternalServiceLifecycleManager<IIOUringQueue>>(this));
